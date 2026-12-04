@@ -23,7 +23,7 @@ A local vision model can supply labels or captions. A local Vosk model can suppl
 | Enter or `n` | Discard this draft. |
 | `q` | Stop review. Earlier explicit saves persist. |
 
-The review terminal displays sensitive descriptions and feature values. The review process holds source descriptors in RAM. Participants can discard a piece that contains someone else's speech. This control happens after acquisition. A deployment still needs a bystander consent and recording-indicator procedure.
+The review terminal displays sensitive descriptions and feature values. The review process holds source descriptors in RAM. Participants can discard a piece that contains someone else's speech. In a field session, `--bystander-control` opens a separate window with a stop action that discards the remaining unsaved pieces. Position the public control within reach and keep the owner's review terminal private. Establish bystander consent and verify that people can see the recording state on the actual apparatus. [Field procedure](field.md)
 
 ## Boundaries and evidence
 

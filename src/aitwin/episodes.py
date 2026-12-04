@@ -346,12 +346,29 @@ def _groups(indexed, grouped, cuts, options):
         yield grouper.finish(), sources
 
 
-def _review_choice(draft, sources):
+class ReviewStopped(Exception):
+    """The session controller withdrew permission to present or persist pending drafts."""
+
+
+def _allow(action):
+    return action()
+
+
+def _review_choice(draft, sources, guard):
+    def display(text):
+        guard(lambda: print(text))
+
+    def ask(prompt):
+        # A human can leave the terminal waiting indefinitely. Never hold a gate during input.
+        answer = input(prompt)
+        guard(lambda: None)
+        return answer
+
     split = " / inspect and split original samples [x]" if len(sources) > 1 else ""
     while True:
-        print(json.dumps(draft, ensure_ascii=False, indent=2))
+        display(json.dumps(draft, ensure_ascii=False, indent=2))
         choice = (
-            input(
+            ask(
                 f"Save / edit / clear features / reaction / tags / uses / next / quit [s/e/c/r/t/u/N/q]{split}: "
             )
             .strip()
@@ -360,7 +377,7 @@ def _review_choice(draft, sources):
         if choice in {"s", "", "n", "q"}:
             return choice
         if choice == "e":
-            text = input("Replacement description: ").strip()
+            text = ask("Replacement description: ").strip()
             if 0 < len(text) <= 32_000:
                 draft["description"] = text
                 episode = draft["features"].get("episode")
@@ -372,7 +389,7 @@ def _review_choice(draft, sources):
             draft["features"] = {}
         elif choice == "r":
             reaction = (
-                input("Reaction (positive, neutral, negative, unspecified): ").strip().lower()
+                ask("Reaction (positive, neutral, negative, unspecified): ").strip().lower()
             )
             if reaction in REACTIONS:
                 draft["reaction"] = reaction
@@ -381,7 +398,7 @@ def _review_choice(draft, sources):
         elif choice == "t":
             tags = [
                 t.strip()
-                for t in input("Comma-separated tags (blank clears): ").split(",")
+                for t in ask("Comma-separated tags (blank clears): ").split(",")
                 if t.strip()
             ]
             if len(tags) <= 64 and all(len(t) <= 100 for t in tags):
@@ -390,7 +407,7 @@ def _review_choice(draft, sources):
                 print("Supply up to 64 tags of at most 100 characters each.")
         elif choice == "u":
             uses = set(
-                input("Allowed uses (recall create, blank clears): ").strip().lower().split()
+                ask("Allowed uses (recall create, blank clears): ").strip().lower().split()
             )
             if uses <= set(USES):
                 draft["uses"] = [p for p in USES if p in uses]
@@ -398,8 +415,8 @@ def _review_choice(draft, sources):
                 print("Choose recall, create, both or a blank line.")
         elif choice == "x" and split:
             for index, sample in sources.items():
-                print(json.dumps({"slot": index, "original": sample}, ensure_ascii=False))
-            cut = input(
+                display(json.dumps({"slot": index, "original": sample}, ensure_ascii=False))
+            cut = ask(
                 "First slot of new episode (rebuilds from originals, blank cancels): "
             ).strip()
             if cut.isascii() and cut.isdigit() and len(cut) <= 12:
@@ -429,8 +446,9 @@ def review(
     max_samples=60,
     cuts=(),
     save=None,
+    guard=None,
 ):
-    """Review streamed samples; save(edited, original) may implement replay-safe persistence."""
+    """Review samples. Optional guard(action) may raise ReviewStopped before display or save."""
     if isinstance(default_uses, str):
         raise ValueError("Choose only recall or create permissions.")
     default_uses = frozenset(default_uses)
@@ -446,7 +464,23 @@ def review(
     }
     indexed = enumerate(drafts) if slots is None else zip(slots, drafts, strict=True)
     result = {"reviewed": 0, "episode_count": 0, "saved_ids": [], "slot_ids": {}, "quit": False}
-    for original, samples in _groups(indexed, grouped, cuts, options):
+
+    def checked_samples():
+        for sample in indexed:
+            guard(lambda: None)
+            yield sample
+
+    groups = _groups(checked_samples() if guard is not None else indexed, grouped, cuts, options)
+    persist = save if save is not None else lambda draft, _original: vault.add(draft)
+    try:
+        _review_groups(groups, result, default_uses, options, persist, guard or _allow)
+    except ReviewStopped:
+        result["quit"] = True
+    return result
+
+
+def _review_groups(groups, result, default_uses, options, save, guard):
+    for original, samples in groups:
         queue = deque([(original, samples, default_uses, False)])
         result["episode_count"] += 1
         while queue:
@@ -457,15 +491,15 @@ def review(
                 draft["features"] = {}
             result["reviewed"] += 1
             try:
-                choice = _review_choice(draft, samples)
+                choice = _review_choice(draft, samples, guard)
             except (EOFError, KeyboardInterrupt):
                 choice = "q"
             if choice == "q":
                 result["quit"] = True
-                return result
+                return
             cuts = (choice,) if type(choice) is int else ()
             if choice == "s":
-                saved = save(draft, source) if save is not None else vault.add(draft)
+                saved = guard(lambda: save(draft, source))
                 if isinstance(saved, ReviewSplit):
                     cuts = saved.cuts
                     if not cuts or any(
@@ -491,4 +525,3 @@ def review(
                     for part, evidence in reversed(pieces)
                 )
                 result["episode_count"] += len(pieces) - 1
-    return result

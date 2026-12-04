@@ -21,7 +21,9 @@ def _conditions(brief, records, *, weights, seed, size):
     if any(not isinstance(q, dict) for q in quotes) or [q.get("id") for q in quotes] != ids:
         raise ValueError("The evidence IDs and quotes must agree. Generate a fresh brief.")
     current = {row["id"]: row for row, _weight in creation_sources(records, ids, weights)}
-    guide, provenance = render_visual(current.values(), ids, seed=seed, size=size, weights=weights)
+    guide, provenance = render_visual(
+        current.values(), ids, seed=seed, size=size, weights=weights
+    )
     descriptions = []
     for q in quotes:
         if q["id"] not in current:

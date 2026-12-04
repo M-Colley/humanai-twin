@@ -5,6 +5,7 @@ import json
 import math
 import wave
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -58,7 +59,8 @@ def observation(
     }
 
 
-def _visual_labels(image, folder):
+@lru_cache(maxsize=1)
+def _classifier(folder):
     try:
         import onnxruntime as ort
     except ImportError as exc:
@@ -71,6 +73,11 @@ def _visual_labels(image, folder):
     session = ort.InferenceSession(
         str(folder / "squeezenet1.1-7.onnx"), providers=["CPUExecutionProvider"]
     )
+    return session, classes
+
+
+def _visual_labels(image, folder):
+    session, classes = _classifier(Path(folder).resolve())
     cropped = ImageOps.fit(image, (224, 224), method=Image.Resampling.BILINEAR)
     pixels = np.asarray(cropped, dtype=np.float32) / 255.0
     mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
@@ -82,7 +89,7 @@ def _visual_labels(image, folder):
     return [classes[idx].split(" ", 1)[1].split(",")[0] for idx in np.argsort(-scores)[:3]]
 
 
-def encode_image(source, vision_model=None):
+def encode_image(source, vision_model=None, *, visual_memory=False):
     """Encode a path or binary stream without retaining pixels, EXIF or the filename."""
     with Image.open(source) as opened:
         if opened.width * opened.height > MAX_PIXELS:
@@ -97,14 +104,36 @@ def encode_image(source, vision_model=None):
         for _, index in sorted(indexed.getcolors(), reverse=True)
     ]
     features = {"palette": colors}
-    if vision_model:
+    if vision_model and (Path(vision_model) / "model.safetensors").is_file():
+        from .caption import caption
+
+        text = "Suggested visual description: " + caption(image, vision_model)
+        encoder = "smolvlm-256m-instruct+palette-v1"
+    elif vision_model:
         labels = _visual_labels(image, vision_model)
         text = "Image classifier candidates: " + ", ".join(labels) + "."
         encoder = "squeezenet1.1-7+palette-v1"
     else:
         text = "Observed image colors: " + ", ".join(colors) + "."
         encoder = "palette-v1"
+    if visual_memory:
+        from .visual_memory import encode_visual
+
+        features["visual_memory"] = encode_visual(image)
+        encoder += "+visual-memory-v1"
     return observation(text, modality="image", features=features, encoder=encoder)
+
+
+@lru_cache(maxsize=1)
+def _speech(folder):
+    try:
+        from vosk import KaldiRecognizer, Model, SetLogLevel
+    except ImportError as exc:
+        raise ValueError("Install the sense extra to use local transcription.") from exc
+    if not folder.is_dir():
+        raise ValueError("Choose an unpacked local Vosk model directory.")
+    SetLogLevel(-1)
+    return KaldiRecognizer, Model(str(folder))
 
 
 def encode_audio(source, speech_model=None):
@@ -131,15 +160,9 @@ def encode_audio(source, speech_model=None):
     if speech_model:
         from scipy.signal import resample_poly
 
-        try:
-            from vosk import KaldiRecognizer, Model, SetLogLevel
-        except ImportError as exc:
-            raise ValueError("Install the sense extra to use local transcription.") from exc
-        folder = Path(speech_model)
-        if not folder.is_dir():
-            raise ValueError("Choose an unpacked local Vosk model directory.")
-        SetLogLevel(-1)
-        recognizer = KaldiRecognizer(Model(str(folder.resolve())), 16_000)
+        folder = Path(speech_model).resolve()
+        recognizer_type, model = _speech(folder)
+        recognizer = recognizer_type(model, 16_000)
         if rate != 16_000:
             gcd = math.gcd(rate, 16_000)
             scaled = resample_poly(samples, 16_000 // gcd, rate // gcd) * 32768
@@ -155,9 +178,11 @@ def encode_audio(source, speech_model=None):
     return observation(text, modality="audio", features=features, encoder=encoder)
 
 
-def encode_episode(image_source, audio_source, *, vision_model=None, speech_model=None):
+def encode_episode(
+    image_source, audio_source, *, vision_model=None, speech_model=None, visual_memory=False
+):
     """Combine an owner-paired frame and clip from one event into a single review draft."""
-    visual = encode_image(image_source, vision_model)
+    visual = encode_image(image_source, vision_model, visual_memory=visual_memory)
     audio = encode_audio(audio_source, speech_model)
     return observation(
         visual["description"] + "\n" + audio["description"],

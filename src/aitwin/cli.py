@@ -20,7 +20,8 @@ from .capture import (
     observation,
 )
 from .history import select_history, timeline
-from .model import PersonalModel, render_scene
+from .images import save_generated_png
+from .model import PersonalModel, generate_scene
 from .vault import Vault
 
 
@@ -47,7 +48,7 @@ def _metadata(p):
 
 
 def parser():
-    from . import field
+    from . import field, journey
     from .aria import add_arguments
 
     p = argparse.ArgumentParser(prog="aitwin", description=__doc__)
@@ -58,11 +59,16 @@ def parser():
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("desktop", help="open the participant interface")
     sub.add_parser("init", help="create an encrypted vault")
+    journey.add_arguments(
+        sub.add_parser("journey", help="review a stream, teach a preference and act on it")
+    )
     field.add_arguments(
         sub.add_parser("session", help="review observations from a bounded live field session")
     )
     add_arguments(
-        sub.add_parser("aria", help="review sampled RGB frames from a Project Aria VRS file")
+        sub.add_parser(
+            "aria", help="review RGB and optional synchronized audio from a Project Aria VRS"
+        )
     )
     demo = sub.add_parser("demo", help="render the same cue for two synthetic owners")
     demo.add_argument("directory", type=Path, help="new output directory")
@@ -86,6 +92,11 @@ def parser():
     sources.add_argument("--microphone", type=int, metavar="SECONDS")
     cap.add_argument("--with-audio", type=Path, help="mono PCM16 WAV paired with --image")
     cap.add_argument("--vision-model", type=Path)
+    cap.add_argument(
+        "--visual-memory",
+        action="store_true",
+        help="include a compact spatial and color descriptor",
+    )
     cap.add_argument("--speech-model", type=Path)
     cap.add_argument("--description", help="owner's replacement for the generated description")
     cap.add_argument(
@@ -99,6 +110,9 @@ def parser():
         "backup", help="make a consistent encrypted copy with the same password"
     )
     backup.add_argument("destination", type=Path)
+    sub.add_parser("migrate", help="copy an older vault to the current format").add_argument(
+        "destination", type=Path
+    )
     for cmd in ["timeline", "recall", "brief", "draw"]:
         q = sub.add_parser(cmd)
         q.add_argument("--since", help="include events from this ISO 8601 time with UTC offset")
@@ -153,16 +167,24 @@ def _capture(args):
             args.with_audio,
             vision_model=args.vision_model,
             speech_model=args.speech_model,
+            visual_memory=args.visual_memory,
         )
     if args.image or args.camera is not None:
         source = args.image or io.BytesIO(camera_frame(args.camera))
-        return encode_image(source, args.vision_model)
+        return encode_image(source, args.vision_model, visual_memory=args.visual_memory)
     source = args.audio or io.BytesIO(microphone_clip(args.microphone))
     return encode_audio(source, args.speech_model)
 
 
 def _unlocked(args, vault):
     cmd = args.command
+    if cmd == "journey":
+        from .journey import run
+
+        return run(args, vault)
+    if cmd == "migrate":
+        vault.migrate(args.destination)
+        return {"migrated_vault": str(args.destination)}
     if cmd == "session":
         from .field import review_session
 
@@ -186,6 +208,8 @@ def _unlocked(args, vault):
         return vault.records()
     if cmd == "edit":
         original = vault.get(args.id)
+        if original.get("kind") == "comparison":
+            raise ValueError("Forget the comparison or record a new choice for this activity.")
         vault.replace(args.id, _updated(original, args), expected=original)
         return {"updated": args.id}
     if cmd == "forget":
@@ -195,9 +219,8 @@ def _unlocked(args, vault):
     if cmd == "backup":
         vault.backup(args.destination)
         return {"encrypted_backup": str(args.destination)}
-    history = select_history(
-        vault.records(), since=args.since, before=args.before, modality=args.modality
-    )
+    revision, rows = vault.records_with_revision()
+    history = select_history(rows, since=args.since, before=args.before, modality=args.modality)
     if cmd == "timeline":
         return timeline(history)
     model = PersonalModel(history, semantic_model=args.semantic_model)
@@ -206,12 +229,16 @@ def _unlocked(args, vault):
         return model.recall(query, limit=args.limit)
     brief = model.brief(query, limit=args.limit)
     if cmd == "draw":
+        if args.output.exists():
+            raise FileExistsError(args.output)
         if args.flux_model:
-            from .generation import render_flux
+            from .generation import generate_flux
 
-            render_flux(brief, args.flux_model, args.output, device=args.device, seed=args.seed)
+            image = generate_flux(brief, args.flux_model, device=args.device, seed=args.seed)
         else:
-            render_scene(brief, args.output)
+            image = generate_scene(brief)
+        with vault.guard_revision(revision):
+            save_generated_png(image, args.output)
     return brief
 
 

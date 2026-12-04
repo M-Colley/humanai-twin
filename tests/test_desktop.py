@@ -172,3 +172,26 @@ def test_file_preview_model_selection_and_cancel(participant, tmp_path, monkeypa
     ui.preview("note")
     assert ui.base["modality"] == "image"
     assert not ui.vault.records()
+
+
+def test_activity_choice_and_lock_clear_personal_controls(participant):
+    ui = participant.session
+    a, b = [
+        ui.vault.add(desktop.capture.observation(f"river {word}", uses=["recall"]))
+        for word in ("stone", "reed")
+    ]
+    panel = ui.activity
+    panel.query.set("river")
+    panel.context.set("planning my walk")
+    panel.run()
+    assert {s["source"]["id"] for s in panel.brief["alternatives"]} == {a, b}
+    winner = panel.brief["alternatives"][1]["source"]["id"]
+    panel.choose(1)
+    assert panel.brief["evidence_ids"][0] == winner
+    assert len(ui.tree.get_children()) == 3
+    panel.context.set("another activity")
+    assert panel.brief is None
+    panel.run()
+    assert all(not r["feedback"] for r in panel.brief["ranking"])
+    participant.lock()
+    assert not panel.query.get() and not panel.context.get() and panel.live.snapshot is None

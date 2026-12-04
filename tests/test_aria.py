@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import os
+import wave
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -150,3 +151,94 @@ def test_upstream_synthetic_vrs_fixture():
     offsets = [draft["features"]["rgb_offset_ns"] for draft in drafts]
     assert offsets[0] == 0
     assert all(b - a >= 40000000 for a, b in zip(offsets, offsets[1:]))
+
+
+def test_native_pcm_reader_selects_channel_and_preserves_coverage():
+    times = np.arange(13) * 125000
+    channels = np.column_stack((np.arange(13), -np.arange(13))) * 65536
+    muted = [0, 0]
+
+    def chunk(stream, index):
+        subset = slice(0, 5) if index == 0 else slice(5, None)
+        return (
+            SimpleNamespace(data=channels[subset].ravel()),
+            SimpleNamespace(capture_timestamps_ns=times[subset], audio_muted=muted[index]),
+        )
+
+    provider = SimpleNamespace(
+        get_stream_id_from_label=lambda name: "mic",
+        get_num_data=lambda s: 2,
+        get_audio_configuration=lambda s: SimpleNamespace(
+            num_channels=2, sample_rate=8000, sample_format=13
+        ),
+        get_index_by_time_ns=lambda *args: 0,
+        get_audio_data_by_index=chunk,
+    )
+    mic = aria._Microphone(provider, "device", "after", 1)
+    clip, coverage = mic.clip(125000, 0.001, 125000)
+    with clip, wave.open(clip) as wav:
+        assert wav.getframerate() == 8000 and wav.getnframes() == 8
+        assert np.frombuffer(wav.readframes(8), "<i2").tolist() == list(range(-1, -9, -1))
+    assert coverage == {
+        "audio_status": "complete",
+        "audio_channel": 1,
+        "audio_offset_ns": 0,
+        "audio_last_offset_ns": 875000,
+    }
+    muted[1] = 1
+    assert mic.clip(125000, 0.001, 0)[1]["audio_status"] == "muted"
+    muted[1] = 0
+    times[5:] += 250000
+    assert mic.clip(125000, 0.001, 0)[1]["audio_status"] == "discontinuous"
+    assert mic.clip(2500000, 0.001, 0)[1]["audio_status"] == "uncovered"
+    with pytest.raises(ValueError, match="microphone channel"):
+        aria._Microphone(provider, "device", "after", 2)
+
+
+def test_reviewed_rgb_and_mic_episodes_from_physical_calibration_fixture(tmp_path, monkeypatch):
+    path = os.environ.get("AITWIN_ARIA_CALIBRATION_VRS")
+    if not path:
+        pytest.skip(
+            "Set AITWIN_ARIA_CALIBRATION_VRS to pinned aria_unit_test_sequence_calib.vrs."
+        )
+    assert hashlib.sha256(Path(path).read_bytes()).hexdigest() == (
+        "c92c30697b07833728bcfb64f9a5f4c735125f6d3f05232e0e380148c470b5c4"
+    )
+    parser = argparse.ArgumentParser()
+    aria.add_arguments(parser)
+    args = parser.parse_args(
+        [
+            path,
+            "--first-frame-at",
+            "2026-01-01T12:00:00Z",
+            "--interval-seconds",
+            "0.04",
+            "--max-frames",
+            "7",
+            "--audio-seconds",
+            "0.03",
+            "--visual-memory",
+            "--episodes",
+            "--use",
+            "recall",
+        ]
+    )
+    # First group precedes microphone coverage. Save the next group and skip further proposals.
+    answers = iter(["n", "s"])
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers, "n"))
+    destination = tmp_path / "owner.db"
+    with Vault.create(destination, "owner") as vault:
+        outcome = aria.review_import(args, vault)
+    with Vault.open(destination, "owner") as vault:
+        (event,) = vault.records()
+    assert event["id"] == outcome["saved_ids"][0] and event["uses"] == ["recall"]
+    features = event["features"]
+    assert "aria-rgb-mic+" in features["episode"]["representative_encoder"]
+    assert features["visual_memory"]["version"] == 1 and features["audio_status"] == "complete"
+    assert (
+        features["episode"]["first_rgb_offset_ns"] == 100000625 and features["audio_channel"] == 0
+    )
+    assert 0 <= features["audio_offset_ns"] - features["rgb_offset_ns"] < 22000
+    assert 29970000 <= features["audio_last_offset_ns"] - features["audio_offset_ns"] < 30000000
+    assert features["duration_seconds"] == 0.03 and -65 < features["rms_dbfs"] < -35
+    assert str(path) not in str(event) and 0 not in outcome["slot_ids"]

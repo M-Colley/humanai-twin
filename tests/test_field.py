@@ -258,3 +258,46 @@ def test_explicit_start_and_selected_review(tmp_path, monkeypatch):
 def test_unbounded_or_overlapping_requests_fail_before_open(plan):
     with pytest.raises(ValueError):
         plan.offsets()
+
+
+def test_review_groups_before_persistence_and_splits_across_missed_slots(tmp_path, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    parser = argparse.ArgumentParser()
+    field.add_arguments(parser)
+    args = parser.parse_args(
+        [
+            "--mode",
+            "image",
+            "--duration-seconds",
+            "4",
+            "--interval-seconds",
+            "1",
+            "--episodes",
+            "--visual-memory",
+        ]
+    )
+
+    def collect(plan, **_kwargs):
+        drafts = [field._encode(plan, _synthetic_image(), None) for _ in range(3)]
+        for index, draft in zip((0, 1, 3), drafts, strict=True):
+            draft["occurred_at"] = (
+                datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=index)
+            ).isoformat()
+        return drafts, {
+            "slots": [{"status": s} for s in ("completed", "completed", "failed", "completed")]
+        }
+
+    monkeypatch.setattr(field, "collect", collect)
+    answers = iter(
+        ["START", "e", "My forest", "r", "positive", "t", "birch, snow", "u", "create", "s", "n"]
+    )
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    with Vault.create(tmp_path / "episodes.db", "owner") as vault:
+        report = field.review_session(args, vault)
+        (row,) = vault.records()
+    assert row["description"] == "My forest" and row["reaction"] == "positive"
+    assert row["tags"] == ["birch", "snow"] and row["uses"] == ["create"]
+    assert row["features"]["visual_memory"]["version"] == 1
+    assert report["episode_count"] == 2 and report["saved_ids"] == [row["id"]]
+    assert [s.get("saved_id") for s in report["slots"]] == [row["id"], row["id"], None, None]

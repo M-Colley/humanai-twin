@@ -10,7 +10,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import capture
-from .model import PersonalModel, render_scene
+from .images import save_generated_png
+from .model import PersonalModel, generate_scene
 from .vault import Vault
 
 
@@ -186,6 +187,10 @@ class Workspace(ttk.Frame):
         self._build_editor()
         self._build_library()
         self._build_search()
+        from .activity_ui import ActivityPanel
+
+        self.activity = ActivityPanel(self.tabs, vault, self.status, self.refresh)
+        self.tabs.add(self.activity, text="Personal activity")
         self.load_draft({})
         self.refresh()
 
@@ -210,7 +215,14 @@ class Workspace(ttk.Frame):
             self._button(inputs, label, lambda src=source: self.preview(src))
         options = ttk.Menubutton(inputs, text="Local models ▾")
         menu = tk.Menu(options, tearoff=False)
-        for modality, label in (("image", "SqueezeNet folder…"), ("audio", "Vosk folder…")):
+        self.visual_capture = tk.BooleanVar(self, value=False)
+        menu.add_checkbutton(
+            label="Encode spatial patterns for personal images", variable=self.visual_capture
+        )
+        for modality, label in (
+            ("image", "Visual classifier or caption model…"),
+            ("audio", "Vosk folder…"),
+        ):
             menu.add_command(label=label, command=lambda m=modality: self.choose_model(m))
         menu.add_command(label="Clear model folders", command=self.clear_models)
         options.configure(menu=menu)
@@ -396,12 +408,13 @@ class Workspace(ttk.Frame):
             try:
                 encoder = capture.encode_image if visual else capture.encode_audio
                 model = self.models["image" if visual else "audio"] or None
+                options = {"visual_memory": True} if visual and self.visual_capture.get() else {}
                 if source in ("image", "audio"):
-                    draft = encoder(Path(path), model)
+                    draft = encoder(Path(path), model, **options)
                 else:
                     data = capture.camera_frame() if visual else capture.microphone_clip(5)
                     with io.BytesIO(data) as stream:
-                        draft = encoder(stream, model)
+                        draft = encoder(stream, model, **options)
             finally:
                 self.status.set("")
             self.load_draft(draft)
@@ -437,6 +450,7 @@ class Workspace(ttk.Frame):
 
     def refresh(self):
         self.clear_results()
+        self.activity.reset()
         children = self.tree.get_children()
         if children:
             self.tree.delete(*children)
@@ -448,7 +462,11 @@ class Workspace(ttk.Frame):
                 values=(
                     record["occurred_at"][:16].replace("T", " "),
                     record["modality"],
-                    " ".join(record["description"].split())[:100],
+                    (
+                        f"Choice for {record['context']} ({record['purpose']})"
+                        if record.get("kind") == "comparison"
+                        else " ".join(record["description"].split())[:100]
+                    ),
                     ", ".join(record["uses"]) or "none",
                 ),
             )
@@ -461,8 +479,14 @@ class Workspace(ttk.Frame):
 
     def review(self):
         uid = self._selected()
+        selected = self.vault.get(uid)
+        if selected.get("kind") == "comparison":
+            messagebox.showinfo(
+                "Activity choice", json.dumps(selected, indent=2, ensure_ascii=False), parent=self
+            )
+            return
         if self._can_discard():
-            self.load_draft(self.vault.get(uid))
+            self.load_draft(selected)
             self.tabs.select(self.editor)
             self.description.focus_set()
 
@@ -517,15 +541,19 @@ class Workspace(ttk.Frame):
         )
         if path:
             # Re-read permissions in case another owner connection changed the vault.
-            brief = PersonalModel(self.vault.records()).brief(self.brief_query)
+            token, rows = self.vault.records_with_revision()
+            brief = PersonalModel(rows).brief(self.brief_query)
             if brief != self.displayed_brief:
                 self.run_query(True)
                 self.status.set("The sources changed. Review the updated brief before saving.")
                 return
-            render_scene(brief, path)
+            image = generate_scene(brief)
+            with self.vault.guard_revision(token):
+                save_generated_png(image, path)
             self.status.set(f"Saved {Path(path).name}.")
 
     def end(self):
+        self.activity.close()
         self.vault.close()
         self.query.trace_remove("write", self.trace)
         self.query.set("")

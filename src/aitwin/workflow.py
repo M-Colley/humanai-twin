@@ -1,0 +1,169 @@
+"""An activity links current permissions, approved memories, creation and owner feedback."""
+
+from math import exp
+
+from .history import neighbors, select_history
+from .model import PersonalModel, grounded_brief
+from .preferences import context_name, instant, rank, source_ref
+from .semantic import DocumentEmbeddings, MiniLMEncoder
+from .visual_memory import describe_visual, descriptor_from
+
+
+class Twin:
+    """A consistent owner snapshot. Alive only as long as the owning application holds it."""
+
+    def __init__(
+        self,
+        records,
+        *,
+        semantic_model=None,
+        since=None,
+        before=None,
+        modality=None,
+        _document_cache=None,
+    ):
+        records = list(records)
+        self.choices = [r for r in records if r.get("kind") == "comparison"]
+        observations = (r for r in records if r.get("kind") != "comparison")
+        history = select_history(observations, since=since, before=before, modality=modality)
+        self.records = {r["id"]: r for r in history}
+        self.visual_ids = {
+            r["id"] for r in history if r.get("uses") and descriptor_from(r) is not None
+        }
+        self.before = instant(before) if before else None
+        self.revision = None
+        if self.before:
+            self.choices = [r for r in self.choices if instant(r["occurred_at"]) < self.before]
+        self.model = PersonalModel(
+            history, semantic_model=semantic_model, _document_cache=_document_cache
+        )
+
+    def assist(
+        self,
+        query,
+        context,
+        *,
+        purpose="create",
+        limit=3,
+        visual=False,
+        require_guide=False,
+        around_seconds=None,
+    ):
+        if type(limit) is not int or not 1 <= limit <= 64:
+            raise ValueError("Choose between 1 and 64 sources.")
+        context = context_name(context)
+        if around_seconds is not None and purpose != "recall":
+            raise ValueError("Temporal context requires recall permission.")
+        sources = {
+            uid: r
+            for uid, r in self.records.items()
+            if purpose in r.get("uses", ())
+            and not (purpose == "create" and r.get("reaction") == "negative")
+        }
+        ids = {uid for uid, r in sources.items() if not visual or uid in self.visual_ids}
+        eligible = self.model.candidates(
+            query, purpose, limit=max(32, 4 * limit), allowed_ids=ids
+        )
+        excluded = []
+        if purpose == "create":
+            denied = {
+                uid
+                for uid, r in self.records.items()
+                if purpose in r.get("uses", ()) and r.get("reaction") == "negative"
+            }
+            if denied:
+                excluded = [
+                    r["id"]
+                    for r in self.model.candidates(
+                        query, purpose, limit=limit, allowed_ids=denied
+                    )
+                ]
+        hits, alternatives = rank(
+            eligible,
+            sources,
+            self.choices,
+            context=context,
+            purpose=purpose,
+            at=self.before or instant(),
+        )
+        selected = hits[:limit]
+        if require_guide:
+
+            def has_guide(row):
+                return row["id"] in self.visual_ids
+
+            if not any(has_guide(row) for row in selected):
+                visual_ids = sources.keys() & self.visual_ids
+                guide_candidates = self.model.candidates(
+                    query, purpose, limit=max(32, 4 * limit), allowed_ids=visual_ids
+                )
+                guides, _ = rank(
+                    guide_candidates,
+                    sources,
+                    self.choices,
+                    context=context,
+                    purpose=purpose,
+                    at=self.before or instant(),
+                )
+                selected = [*selected[: limit - 1], guides[0]] if guides else []
+                if not guides:
+                    alternatives = []
+        result = grounded_brief(query, selected, excluded[:limit])
+        result["purpose"] = purpose
+        result["revision"] = self.revision
+        result["context"] = context
+        result["ranking"] = [
+            {k: row[k] for k in ("id", "score", "base_score", "choice_utility", "feedback")}
+            for row in selected
+        ]
+        # Normalize across selected observations. A choice can change mixture weights without
+        # removing a relevant, permitted source from the result.
+        masses = {
+            r["id"]: max(1e-12, r["base_score"]) * exp(max(-8, min(8, r["choice_utility"])))
+            for r in selected
+        }
+        total = sum(masses.values())
+        result["weights"] = {uid: mass / total for uid, mass in masses.items()}
+        result["alternatives"] = [
+            {
+                "source": source_ref(sources[r["id"]]),
+                "description": r["description"],
+                "occurred_at": r["occurred_at"],
+                "visual": r["id"] in self.visual_ids,
+                "appearance": describe_visual(sources[r["id"]]["features"]["visual_memory"])
+                if r["id"] in self.visual_ids
+                else None,
+            }
+            for r in alternatives
+        ]
+        result["source_refs"] = [source_ref(sources[r["id"]]) for r in selected]
+        if around_seconds is not None:
+            result["temporal_context"] = neighbors(
+                self.records.values(), result["evidence_ids"], around_seconds
+            )
+        return result
+
+
+class LiveTwin:
+    """Share a fit across interactions while the authenticated vault revision remains current."""
+
+    def __init__(self, vault, **options):
+        self.vault, self.options = vault, options
+        semantic = options.get("semantic_model")
+        if semantic is not None and not isinstance(semantic, MiniLMEncoder):
+            self.options["semantic_model"] = MiniLMEncoder(semantic)
+        self.embeddings = DocumentEmbeddings() if semantic is not None else None
+        self.token = self.snapshot = None
+
+    def current(self):
+        if self.snapshot is None or self.token != self.vault.revision():
+            token, rows = self.vault.records_with_revision()
+            snapshot = Twin(rows, _document_cache=self.embeddings, **self.options)
+            snapshot.revision = token
+            self.token, self.snapshot = token, snapshot
+        return self.snapshot
+
+    def clear(self):
+        self.token = self.snapshot = None
+        if self.embeddings is not None:
+            self.embeddings.retain(())

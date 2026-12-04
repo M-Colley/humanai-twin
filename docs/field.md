@@ -8,6 +8,8 @@ uv run --extra devices aitwin --vault owner.vault session --mode paired --durati
 
 Initialize the vault first with `aitwin --vault owner.vault init`. The example schedules six slots. Each slot requests a two-second mono clip and one frame. Use `--mode audio` or `--mode image` for one sensor. The microphone uses the system input by default. `--microphone-index` selects a PortAudio device index. The session accepts up to 120 slots over at most one hour. Each audio clip must fit within its sampling interval and the session duration.
 
+Add `--episodes` to review consecutive samples together. Add `--visual-memory` to retain the appearance descriptor from the representative frame of each accepted group. The owner can split a group, edit tags, record a reaction, and grant separate recall and creation permissions. Each contributing slot maps to the approved episode ID. [Episode review and validation](episodes.md)
+
 ## Acquisition and retention
 
 The foreground command supervises a single worker process. This process opens the camera handle and microphone stream once. It starts the microphone at the beginning of each selected slot and aborts the stream after collecting the clip. The camera can remain active between slots. The participant should observe the recording state directly. A physical bystander indicator and bystander consent require a study-specific implementation. [OpenCV VideoCapture](https://docs.opencv.org/4.13.0/d8/dfe/classcv_1_1VideoCapture.html) · [Sounddevice stream lifecycle](https://python-sounddevice.readthedocs.io/en/latest/api/streams.html)

@@ -256,10 +256,11 @@ def run(args, vault):
 
     brief = suggest()
     if args.teach and brief["alternatives"]:
-        for i, alt in enumerate(brief["alternatives"], 1):
-            print(f"{i}. {alt['occurred_at']}  {alt['description']} [{alt['source']['id']}]")
-            if alt.get("appearance"):
-                print(alt["appearance"])
+        with vault.guard_revision(brief["revision"]):
+            for i, alt in enumerate(brief["alternatives"], 1):
+                print(f"{i}. {alt['occurred_at']}  {alt['description']} [{alt['source']['id']}]")
+                if alt.get("appearance"):
+                    print(alt["appearance"])
         choice = input(f"For {args.context}, prefer source 1 or 2? Enter skips. ").strip()
         if choice in ("1", "2"):
             winner = brief["alternatives"][int(choice) - 1]["source"]["id"]

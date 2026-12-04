@@ -2,10 +2,12 @@
 
 import hashlib
 import json
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from itertools import combinations
+from itertools import combinations, islice
 
 import numpy as np
+from scipy import sparse
 from scipy.special import expit
 from sklearn.feature_extraction.text import HashingVectorizer
 from sklearn.linear_model import LogisticRegression
@@ -19,6 +21,7 @@ _TEXT = HashingVectorizer(
     dtype=np.float64,
 )
 HALF_LIFE_DAYS = 30.0
+_BATCH_SIZE = 64
 
 
 def instant(value=None):
@@ -42,22 +45,17 @@ def digest(record):
 
 
 def _vectors(rows):
-    from .visual_memory import descriptor_from, visual_vector
+    from .visual_memory import VECTOR_SIZE, descriptor_from, visual_vector
 
     text = _TEXT.transform(
         [r["description"] + " " + " ".join(r.get("tags", ())) for r in rows]
     ).toarray()
-    appearances = {}
+    visual = np.zeros((len(rows), VECTOR_SIZE))
     for i, r in enumerate(rows):
         descriptor = descriptor_from(r)
         if descriptor is not None:
-            appearances[i] = visual_vector(descriptor)
-    if not appearances:
-        return text
-    visual = np.zeros((len(rows), len(next(iter(appearances.values())))))
-    for i, v in appearances.items():
-        visual[i] = v
-    return normalize(np.column_stack([text, normalize(visual)]))
+            visual[i] = visual_vector(descriptor)
+    return normalize(np.column_stack([text, visual]))
 
 
 def source_ref(record):
@@ -101,22 +99,29 @@ def comparison(vault, offer, winner):
     return vault.add_checked(record, expected=originals, expected_revision=offer.get("revision"))
 
 
-def rank(candidates, sources, choices, *, context, purpose, at):
-    """Rank relevant candidates and select an informative comparison within the current activity."""
-    if not candidates:
-        return [], []
-    context = context_name(context)
+def _valid_choices(choices, sources, context, purpose, at):
     valid = []
-    row_ids = dict.fromkeys(hit["id"] for hit in candidates)
     fingerprints = {}
     for d in choices:
-        if d["purpose"] != purpose or d["context"] != context:
+        if d.get("purpose") != purpose or d.get("context") != context:
             continue
-        age = (at - instant(d["occurred_at"])).total_seconds() / 86400
+        try:
+            age = (at - instant(d["occurred_at"])).total_seconds() / 86400
+        except (TypeError, ValueError, KeyError):
+            continue
         if age < 0:
             continue
-        refs = d["references"]
-        if len(refs) != 2:
+        refs = d.get("references")
+        if (
+            not isinstance(refs, list)
+            or len(refs) != 2
+            or not all(
+                isinstance(ref, dict)
+                and isinstance(ref.get("id"), str)
+                and isinstance(ref.get("digest"), str)
+                for ref in refs
+            )
+        ):
             continue
         for ref in refs:
             uid = ref["id"]
@@ -128,52 +133,57 @@ def rank(candidates, sources, choices, *, context, purpose, at):
                 break
         else:
             ids = [ref["id"] for ref in refs]
-            if d["winner"] not in ids or ids[0] == ids[1]:
+            if d.get("winner") not in ids or ids[0] == ids[1]:
                 continue
             loser = ids[1] if ids[0] == d["winner"] else ids[0]
-            valid.append((d["id"], d["winner"], loser, 2 ** (-age / HALF_LIFE_DAYS)))
-            row_ids.update(dict.fromkeys(ids))
-    positions = {uid: i for i, uid in enumerate(row_ids)}
-    x = _vectors([sources[uid] for uid in positions])
-    utilities = np.zeros(len(x))
-    contributions = None
-    if valid:
-        delta = np.array(
-            [x[positions[winner]] - x[positions[loser]] for _, winner, loser, _ in valid]
-        )
-        weights = np.array([item[3] for item in valid])
-        # Mirrored examples fit a paired logistic choice model with zero intercept.
-        learner = LogisticRegression(C=4, fit_intercept=False, tol=1e-9, max_iter=250)
-        learner.fit(
-            np.concatenate([delta, -delta]),
-            np.repeat([1, 0], len(delta)),
-            sample_weight=np.tile(weights / 2, 2),
-        )
-        utilities = x @ learner.coef_[0]
-        # At the regularized optimum the coefficient vector is the sum of these influences.
-        contributions = 4 * weights * expit(-(delta @ learner.coef_[0]))
-    hits = []
-    for hit in candidates:
-        i = positions[hit["id"]]
-        u = float(utilities[i])
-        influence = []
-        if contributions is not None:
-            effects = (delta @ x[i]) * contributions
-            influence = [
-                {"comparison_id": valid[j][0], "effect": float(effects[j])}
-                for j in np.argsort(-np.abs(effects))[:3]
-                if abs(effects[j]) > 1e-8
-            ]
-        hits.append(
-            {
-                **hit,
-                "base_score": hit["score"],
-                "score": hit["score"] * (1 + 0.75 * np.tanh(u)),
-                "choice_utility": u,
-                "feedback": influence,
-            }
-        )
-    hits.sort(key=lambda r: (-r["score"], r["id"]))
+            weight = 2 ** (-age / HALF_LIFE_DAYS)
+            if weight:
+                valid.append((d["id"], d["winner"], loser, weight))
+    return valid
+
+
+@dataclass
+class _ChoiceFit:
+    coefficients: np.ndarray
+    differences: sparse.csr_matrix
+    pair_index: np.ndarray
+    influence: np.ndarray
+
+    def effects(self, vector):
+        return (self.differences @ vector)[self.pair_index] * self.influence
+
+
+def _fit(valid, sources):
+    ids = list(dict.fromkeys(uid for _, winner, loser, _ in valid for uid in (winner, loser)))
+    positions = {uid: i for i, uid in enumerate(ids)}
+    blocks = []
+    for offset in range(0, len(ids), _BATCH_SIZE):
+        group = [sources[uid] for uid in ids[offset : offset + _BATCH_SIZE]]
+        blocks.append(sparse.csr_matrix(_vectors(group)))
+    vectors = sparse.vstack(blocks, format="csr")
+    # Repeated choices of the same ordered pair have an identical logistic-loss term.
+    # Pool the fit weight while retaining each original decision for its individual attribution.
+    pairs = list(dict.fromkeys((winner, loser) for _, winner, loser, _ in valid))
+    pair_positions = {pair: i for i, pair in enumerate(pairs)}
+    pair_index = np.array([pair_positions[winner, loser] for _, winner, loser, _ in valid])
+    winners = [positions[winner] for winner, _ in pairs]
+    losers = [positions[loser] for _, loser in pairs]
+    delta = vectors[winners] - vectors[losers]
+    weights = np.array([item[3] for item in valid])
+    pair_weights = np.bincount(pair_index, weights=weights, minlength=len(pairs))
+    # Mirrored examples fit a paired logistic choice model with zero intercept.
+    learner = LogisticRegression(C=4, fit_intercept=False, tol=1e-9, max_iter=250)
+    learner.fit(
+        sparse.vstack((delta, -delta), format="csr"),
+        np.repeat([1, 0], len(pairs)),
+        sample_weight=np.tile(pair_weights / 2, 2),
+    )
+    coefficients = learner.coef_[0]
+    contributions = 4 * weights * expit(-(delta @ coefficients))[pair_index]
+    return _ChoiceFit(coefficients, delta, pair_index, contributions)
+
+
+def _alternatives(hits, vectors, valid):
     # Ask about plausible, different candidates whose order is still uncertain.
     asked = {}
     for _, winner, loser, weight in valid:
@@ -181,7 +191,7 @@ def rank(candidates, sources, choices, *, context, purpose, at):
         asked[pair] = asked.get(pair, 0) + weight
     best, alternatives = -1, []
     for a, b in combinations(hits[:8], 2):
-        distance = np.linalg.norm(x[positions[a["id"]]] - x[positions[b["id"]]])
+        distance = np.linalg.norm(vectors[a["id"]] - vectors[b["id"]])
         if distance < 1e-9:
             continue
         p = expit(a["choice_utility"] - b["choice_utility"])
@@ -189,4 +199,70 @@ def rank(candidates, sources, choices, *, context, purpose, at):
         value /= 1 + asked.get(frozenset([a["id"], b["id"]]), 0)
         if value > best:
             best, alternatives = value, [a, b]
-    return hits, alternatives
+    return alternatives
+
+
+def _order(hit):
+    return -hit["score"], hit["id"]
+
+
+def rank(candidates, sources, choices, *, context, purpose, at, limit, guide_ids=None):
+    """Return the exact top sources from a descending nonnegative base-score stream."""
+    candidates = iter(candidates)
+    capacity = max(limit, 8)
+    batch = list(islice(candidates, _BATCH_SIZE))
+    if not batch:
+        return [], []
+    valid = _valid_choices(choices, sources, context_name(context), purpose, at)
+    fitted = _fit(valid, sources) if valid else None
+    top, guide = [], None
+    while batch:
+        if fitted is None:
+            utilities = np.zeros(len(batch))
+        else:
+            x = _vectors([sources[hit["id"]] for hit in batch])
+            utilities = x @ fitted.coefficients
+        scored = []
+        for hit, utility in zip(batch, utilities, strict=True):
+            row = {
+                **hit,
+                "base_score": hit["score"],
+                "score": float(hit["score"] * (1 + 0.75 * np.tanh(utility))),
+                "choice_utility": float(utility),
+                "feedback": [],
+            }
+            scored.append(row)
+            if guide_ids is not None and row["id"] in guide_ids:
+                if guide is None or _order(row) < _order(guide):
+                    guide = row
+        top = sorted([*top, *scored], key=_order)[:capacity]
+        if len(top) == capacity and (guide_ids is None or guide is not None):
+            if fitted is None:
+                # The stream already follows the exact score and ID order.
+                break
+            cutoff = (
+                min(top[-1]["score"], guide["score"]) if guide is not None else top[-1]["score"]
+            )
+            # Remaining base scores cannot rise. A learned multiplier never exceeds 1.75.
+            # Strict inequality preserves deterministic ID order for score ties.
+            if 1.75 * batch[-1]["score"] < cutoff:
+                break
+        batch = list(islice(candidates, _BATCH_SIZE))
+
+    selected = top[:limit]
+    if guide_ids is not None and not any(r["id"] in guide_ids for r in selected):
+        if guide is None:
+            return [], []
+        selected = [*selected[: limit - 1], guide]
+    # Reconstruct only the output and comparison vectors for evidence attribution and pair selection.
+    ids = dict.fromkeys(r["id"] for r in [*selected, *top[:8]])
+    vectors = dict(zip(ids, _vectors([sources[uid] for uid in ids]), strict=True))
+    if fitted is not None:
+        for row in selected:
+            effects = fitted.effects(vectors[row["id"]])
+            row["feedback"] = [
+                {"comparison_id": valid[j][0], "effect": float(effects[j])}
+                for j in np.argsort(-np.abs(effects))[:3]
+                if abs(effects[j]) > 1e-8
+            ]
+    return selected, _alternatives(top, vectors, valid)

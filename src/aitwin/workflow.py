@@ -33,7 +33,15 @@ class Twin:
         self.before = instant(before) if before else None
         self.revision = None
         if self.before:
-            self.choices = [r for r in self.choices if instant(r["occurred_at"]) < self.before]
+            historical_choices = []
+            for choice in self.choices:
+                try:
+                    recorded = instant(choice["occurred_at"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if recorded < self.before:
+                    historical_choices.append(choice)
+            self.choices = historical_choices
         self.model = PersonalModel(
             history, semantic_model=semantic_model, _document_cache=_document_cache
         )
@@ -61,9 +69,7 @@ class Twin:
             and not (purpose == "create" and r.get("reaction") == "negative")
         }
         ids = {uid for uid, r in sources.items() if not visual or uid in self.visual_ids}
-        eligible = self.model.candidates(
-            query, purpose, limit=max(32, 4 * limit), allowed_ids=ids
-        )
+        eligible = self.model.iter_candidates(query, purpose, allowed_ids=ids)
         excluded = []
         if purpose == "create":
             denied = {
@@ -78,36 +84,16 @@ class Twin:
                         query, purpose, limit=limit, allowed_ids=denied
                     )
                 ]
-        hits, alternatives = rank(
+        selected, alternatives = rank(
             eligible,
             sources,
             self.choices,
             context=context,
             purpose=purpose,
             at=self.before or instant(),
+            limit=limit,
+            guide_ids=self.visual_ids if require_guide else None,
         )
-        selected = hits[:limit]
-        if require_guide:
-
-            def has_guide(row):
-                return row["id"] in self.visual_ids
-
-            if not any(has_guide(row) for row in selected):
-                visual_ids = sources.keys() & self.visual_ids
-                guide_candidates = self.model.candidates(
-                    query, purpose, limit=max(32, 4 * limit), allowed_ids=visual_ids
-                )
-                guides, _ = rank(
-                    guide_candidates,
-                    sources,
-                    self.choices,
-                    context=context,
-                    purpose=purpose,
-                    at=self.before or instant(),
-                )
-                selected = [*selected[: limit - 1], guides[0]] if guides else []
-                if not guides:
-                    alternatives = []
         result = grounded_brief(query, selected, excluded[:limit])
         result["purpose"] = purpose
         result["revision"] = self.revision

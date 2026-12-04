@@ -269,7 +269,17 @@ def main(argv=None):
                 print(path)
         else:
             with Vault.open(path, password) as vault:
-                _print(_unlocked(args, vault))
+                revision = (
+                    vault.revision() if args.command in {"recall", "brief", "timeline"} else None
+                )
+                result = _unlocked(args, vault)
+                if args.command == "journey" and "assistance" in result:
+                    revision = result["assistance"]["revision"]
+                if revision:
+                    with vault.guard_revision(revision):
+                        _print(result)
+                else:
+                    _print(result)
         return 0
     except (OSError, EOFError, ValueError, KeyError, wave.Error, RuntimeError) as exc:
         print(f"aitwin: {exc}", file=sys.stderr)

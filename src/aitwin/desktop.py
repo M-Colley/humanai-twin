@@ -193,6 +193,7 @@ class Workspace(ttk.Frame):
         self.tabs.add(self.activity, text="Personal activity")
         self.load_draft({})
         self.refresh()
+        self.poll = self.after(1500, self._check_library)
 
     def _button(self, parent, label, fn):
         button = ttk.Button(parent, text=label, command=_action(self, fn))
@@ -451,10 +452,16 @@ class Workspace(ttk.Frame):
     def refresh(self):
         self.clear_results()
         self.activity.reset()
+        self.library_revision, rows = self.vault.records_with_revision()
+        if (
+            self.activity.live.snapshot is not None
+            and self.activity.live.token != self.library_revision
+        ):
+            self.activity.live.current()
         children = self.tree.get_children()
         if children:
             self.tree.delete(*children)
-        for record in reversed(self.vault.records()):
+        for record in reversed(rows):
             self.tree.insert(
                 "",
                 "end",
@@ -470,6 +477,14 @@ class Workspace(ttk.Frame):
                     ", ".join(record["uses"]) or "none",
                 ),
             )
+
+    def _check_library(self):
+        try:
+            if self.library_revision != self.vault.revision():
+                self.refresh()
+                self.status.set("The vault changed. Review the current sources.")
+        finally:
+            self.poll = self.after(1500, self._check_library)
 
     def _selected(self):
         selected = self.tree.selection()
@@ -504,7 +519,8 @@ class Workspace(ttk.Frame):
     def run_query(self, create):
         self.clear_results()
         query = self.query.get()
-        model = PersonalModel(self.vault.records())
+        revision, rows = self.vault.records_with_revision()
+        model = PersonalModel(rows)
         if create:
             brief = model.brief(query)
             lines = [brief["text"]]
@@ -527,7 +543,8 @@ class Workspace(ttk.Frame):
             lines = [f"[{hit['id']}] {hit['description']}" for hit in hits]
             if not lines:
                 lines = ["No eligible personal evidence matched."]
-        _display(self.results, "\n\n".join(lines))
+        with self.vault.guard_revision(revision):
+            _display(self.results, "\n\n".join(lines))
 
     def export(self):
         if self.brief_query is None or self.brief_query != self.query.get():
@@ -553,6 +570,7 @@ class Workspace(ttk.Frame):
             self.status.set(f"Saved {Path(path).name}.")
 
     def end(self):
+        self.after_cancel(self.poll)
         self.activity.close()
         self.vault.close()
         self.query.trace_remove("write", self.trace)

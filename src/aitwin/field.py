@@ -18,7 +18,7 @@ import numpy as np
 from PIL import Image
 
 from . import capture
-from .episodes import review
+from .episodes import ReviewStopped, review
 
 
 @dataclass(frozen=True)
@@ -93,10 +93,12 @@ class _Microphone:
         while self.used < len(self.pcm):
             if stop.wait(0.01):
                 raise InterruptedError("Participant stopped the audio clip.")
-            if time.perf_counter() > deadline:
-                raise TimeoutError(
-                    "Microphone returned an incomplete clip at the session deadline."
-                )
+            if self.used == len(self.pcm):
+                break
+            if not self.stream.active:
+                raise OSError("Microphone stream became inactive during the clip.")
+            if time.perf_counter() >= deadline:
+                raise TimeoutError("Microphone returned an incomplete clip at the slot deadline.")
         if self.overflow:
             raise RuntimeError("PortAudio reported input overflow. The draft was dropped.")
         with io.BytesIO() as out:
@@ -189,11 +191,14 @@ def _sample_slots(plan, devices, emit, stop, clock=time.perf_counter):
             continue
         emit(("slot", index, {"status": "started", **timing}))
         try:
-            image, audio, measured = devices.sample(stop, deadline, start)
+            slot_deadline = min(start + offset + plan.interval, deadline)
+            image, audio, measured = devices.sample(stop, slot_deadline, start)
             timing.update(measured)
             if stop.is_set():
                 break
             draft = _encode(plan, image, audio)
+            if stop.is_set():
+                break
             draft["occurred_at"] = (origin + timedelta(seconds=actual)).isoformat()
             draft["uses"] = []
             timing["encoded_s"] = clock() - start
@@ -212,8 +217,10 @@ def _worker(plan, sender, stop):
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
         with ExitStack() as resources:
-            devices = _Devices(plan, resources)
-            reason = _sample_slots(plan, devices, sender.send, stop)
+            reason = "participant stopped"
+            if not stop.is_set():
+                devices = _Devices(plan, resources)
+                reason = _sample_slots(plan, devices, sender.send, stop)
         sender.send(("end", reason))
     except Exception as exc:  # noqa: BLE001
         sender.send(("end", f"Device session failed: {exc}"))
@@ -221,7 +228,16 @@ def _worker(plan, sender, stop):
         sender.close()
 
 
-def collect(plan, *, worker=_worker, progress=None):
+def _retract(report, saved_slots=()):
+    report["reason"] = "bystander veto"
+    report["completed"] = len(saved_slots)
+    for index, slot in enumerate(report.get("slots", ())):
+        slot.pop("reason", None)
+        if index not in saved_slots and slot["status"] in {"started", "completed", "incomplete"}:
+            slot["status"] = "retracted"
+
+
+def collect(plan, *, worker=_worker, progress=None, vetoed=None):
     """Run a foreground-supervised capture worker. Return derived drafts and slot timings."""
     offsets = plan.offsets()
     report = {
@@ -230,6 +246,9 @@ def collect(plan, *, worker=_worker, progress=None):
         "slots": [{"offset_s": offset, "status": "unattempted"} for offset in offsets],
     }
     drafts = []
+    if vetoed is not None and vetoed():
+        _retract(report)
+        return drafts, report
     context = mp.get_context("spawn")
     receiver, sender = context.Pipe(duplex=False)
     stop = context.Event()
@@ -244,6 +263,8 @@ def collect(plan, *, worker=_worker, progress=None):
     deadline = time.perf_counter() + 15  # Upper bound on device initialization.
     try:
         while True:
+            if vetoed is not None and vetoed():
+                break
             if receiver.poll(0.05):
                 try:
                     event = receiver.recv()
@@ -283,6 +304,11 @@ def collect(plan, *, worker=_worker, progress=None):
         report["worker_exit_code"] = process.exitcode
         process.close()
         receiver.close()
+    # Include vetoes during driver teardown or while its final message was in flight.
+    if vetoed is not None and vetoed():
+        drafts.clear()
+        _retract(report)
+        return drafts, report
     for slot in report["slots"]:
         if slot["status"] == "started":
             slot["status"] = "incomplete"
@@ -297,6 +323,11 @@ def add_arguments(parser):
     parser.add_argument("--clip-seconds", type=float, default=2)
     parser.add_argument("--camera-index", type=int, default=0)
     parser.add_argument("--microphone-index", type=int, help="default is the system input device")
+    parser.add_argument(
+        "--bystander-control",
+        action="store_true",
+        help="open a local stop-and-discard control for people nearby",
+    )
     parser.add_argument("--vision-model", type=Path)
     parser.add_argument("--speech-model", type=Path)
     parser.add_argument(
@@ -330,6 +361,20 @@ def review_session(args, vault):
         args.visual_memory,
     )
     count = len(plan.offsets())
+    if getattr(args, "bystander_control", False):
+        from .field_control import BystanderControl, FieldVeto
+
+        with BystanderControl(mode=plan.mode) as control:
+            try:
+                control.set_phase("ready")
+                return _run_session(args, vault, plan, count, control)
+            except FieldVeto:
+                # A veto before START has no capture report or accepted observations.
+                return {"reason": "bystander veto", "saved_ids": []}
+    return _run_session(args, vault, plan, count)
+
+
+def _run_session(args, vault, plan, count, control=None):
     print(f"{plan.mode} session: up to {count} drafts over {plan.duration:g} seconds.")
     if plan.mode != "audio":
         print(f"Camera {plan.camera} will be active during the session.")
@@ -337,12 +382,42 @@ def review_session(args, vault):
         device = "system default" if plan.microphone is None else str(plan.microphone)
         print(f"Microphone ({device}) will acquire {plan.clip:g}-second clips.")
     print("Ctrl+C stops capture. You can review or discard completed drafts after capture ends.")
-    if input("Type START to begin capture: ").strip() != "START":
+    if control is not None:
+        print(
+            "The bystander control can stop capture and discard all pending drafts through review."
+        )
+        control.check()
+    start = input("Type START to begin capture: ").strip()
+    if control is not None:
+        control.check()
+    if start != "START":
         return {"reason": "start declined", "saved_ids": []}
-    drafts, report = collect(plan, progress=print)
+    options = {}
+    if control is not None:
+        control.set_phase("capturing")
+        options["vetoed"] = control.vetoed
+    drafts, report = collect(plan, progress=print, **options)
     print("Capture stopped. Device worker closed.")
-    print(json.dumps(report, indent=2))
     completed = (i for i, slot in enumerate(report["slots"]) if slot["status"] == "completed")
+    guard = None
+    if control is not None:
+        from .field_control import FieldVeto
+
+        def guard(action):
+            try:
+                return control.commit(action)
+            except FieldVeto as exc:
+                raise ReviewStopped from exc
+
+        try:
+            control.set_phase("review")
+            control.commit(lambda: print(json.dumps(report, indent=2)))
+        except FieldVeto:
+            drafts.clear()
+            _retract(report)
+            return {**report, "saved_ids": [], "slot_ids": {}, "quit": True}
+    else:
+        print(json.dumps(report, indent=2))
     result = review(
         drafts,
         vault,
@@ -351,7 +426,12 @@ def review_session(args, vault):
         default_uses=args.use,
         max_gap_seconds=max(30.0, 1.5 * plan.interval),
         semantic_model=args.episode_text_model,
+        guard=guard,
     )
     for index, uid in result["slot_ids"].items():
         report["slots"][index]["saved_id"] = uid
+    if control is not None and control.vetoed():
+        drafts.clear()
+        _retract(report, result["slot_ids"])
+        result["quit"] = True
     return {**report, **result}

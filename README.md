@@ -67,7 +67,7 @@ uv run aitwin forget ID
 
 ## Verification
 
-Field researchers can start a time-limited laptop or rucksack session with selected devices, review the timing report and save individual drafts after the sensors stop. For an existing Aria recording, the importer uses each sampled frame's device timestamp and a supplied wall-clock anchor. [Field collection](docs/field.md) · [Glasses recording import](docs/aria.md)
+Field researchers can start a time-limited laptop or rucksack session, review the timing report and save drafts after the sensors stop. Add `--bystander-control` to give people nearby a separate window where they can stop acquisition and discard every pending draft without a vault passphrase. For an existing Aria recording, the importer uses each sampled frame's device timestamp and a supplied wall-clock anchor. [Field collection](docs/field.md) · [Glasses recording import](docs/aria.md)
 
 The study instrument prepares counterbalanced assignments and scoring materials for testing delayed recall. The analysis reports participant-level differences and the number of usable paired observations. [Study instrument](docs/study.md)
 
@@ -82,4 +82,4 @@ The software has no account or hosted inference endpoint. Installing dependencie
 
 ## What remains open
 
-The encrypted vault handled 65,536 synthetic records across 32 acquisition sessions with corrections and deletion. A controlled two-day replay tests how one activity-specific choice affects later retrieval and image generation. Lifelong use still needs multi-year measurements of memory growth, query latency and preference changes in the field. A glasses system also needs measurements of battery life and temperature, bystander controls and recovery after disconnection. Cognitive and creative benefits require participant evidence. [Vault benchmark](docs/storage.md) · [Workflow experiment](docs/workflow-evaluation.md) · [Research evidence and outstanding experiments](docs/landscape.md) · [Evaluation protocol](docs/evaluation.md)
+The encrypted vault handled 65,536 synthetic records across 32 acquisition sessions with corrections and deletion. A controlled two-day replay tests how one activity-specific choice affects later retrieval and image generation. Lifelong use still needs multi-year measurements of memory growth, query latency and preference changes in the field. A glasses study must also measure battery life, temperature, recovery after physical disconnection, and whether bystanders can see and use the stop control in time. Cognitive and creative benefits require participant evidence. [Vault benchmark](docs/storage.md) · [Workflow experiment](docs/workflow-evaluation.md) · [Research evidence and outstanding experiments](docs/landscape.md) · [Evaluation protocol](docs/evaluation.md)

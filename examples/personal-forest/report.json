@@ -1,0 +1,216 @@
+{
+  "synthetic": true,
+  "cue": "Generate a photograph of a stream in a forest.",
+  "activity": "illustrating my walks",
+  "seed": 23,
+  "observation_times": [
+    "2026-01-06T12:00:00+00:00",
+    "2026-01-07T12:00:00+00:00"
+  ],
+  "evaluation_cutoff": "2026-01-08T12:00:00+00:00",
+  "inputs": {
+    "autumn": {
+      "lesson_input": "examples/forest-stream/rowan.png",
+      "lesson_sha256": "d73c9e1f22c7dd601b8fa53b274cadfef6cf3fc7dea479e02464d3a9399324f2",
+      "later_input": "later-autumn.png",
+      "later_sha256": "4f8473b192066842b06c55a2f391efa65954d31818f1f9896b263abc6b6cbef3",
+      "lesson_description": "I stopped at a footbridge on my walk.",
+      "later_description": "A forest stream among birch trees, amber leaves and ochre stones."
+    },
+    "winter": {
+      "lesson_input": "examples/forest-stream/linden.png",
+      "lesson_sha256": "6ae0830670debc5902eb072af96f5f39a7f759a4626935619681fcd62e376311",
+      "later_input": "later-winter.png",
+      "later_sha256": "985385f0a22904f463ed7007cd50f7f20a74bc8f34f350a64c0c465dbac2c561",
+      "lesson_description": "I stopped at a footbridge on my walk.",
+      "later_description": "A forest stream among pine trees, deep snow and blue shadows."
+    }
+  },
+  "owners": {
+    "rowan": {
+      "lesson_ids": {
+        "autumn": "c05b9dfa-04ac-4eee-9216-f34aaa77eb1d",
+        "winter": "f2f956b8-df78-47fb-b25c-bd98c8ae9640"
+      },
+      "later_ids": {
+        "autumn": "e909a822-5db9-4aeb-9e5f-d30cb9f46398",
+        "winter": "96b730f7-93b1-45e3-83e9-bb8d815c9725"
+      },
+      "comparison_id": "666aa29d-88f2-4e66-a6d9-fd5383086734",
+      "lesson_winner": "autumn",
+      "neutral_activity_base_scores": [
+        0.4255540142380635,
+        0.4255540142380635
+      ],
+      "selected_later_stimulus": "autumn",
+      "selected_evidence": [
+        {
+          "id": "e909a822-5db9-4aeb-9e5f-d30cb9f46398",
+          "description": "A forest stream among birch trees, amber leaves and ochre stones.",
+          "reaction": "unspecified"
+        }
+      ],
+      "ranking": [
+        {
+          "id": "e909a822-5db9-4aeb-9e5f-d30cb9f46398",
+          "score": 0.48220887941010915,
+          "base_score": 0.4255540142380635,
+          "choice_utility": 0.17940983496102594,
+          "feedback": [
+            {
+              "comparison_id": "666aa29d-88f2-4e66-a6d9-fd5383086734",
+              "effect": 0.17940983495164806
+            }
+          ]
+        }
+      ],
+      "generation": {
+        "model": "Flux2KleinPipeline",
+        "guide": {
+          "model": "directional-color-field-v1",
+          "evidence_ids": [
+            "e909a822-5db9-4aeb-9e5f-d30cb9f46398"
+          ],
+          "weights": {
+            "e909a822-5db9-4aeb-9e5f-d30cb9f46398": 1.0
+          },
+          "size": 512,
+          "seed": 23,
+          "statistics": {
+            "frequency_mass": [
+              0.248046875,
+              0.0859375,
+              0.220703125,
+              0.130859375,
+              0.146484375,
+              0.1171875,
+              0.05078125
+            ],
+            "orientation_mass": [
+              0.1376953125,
+              0.0712890625,
+              0.05859375,
+              0.033203125,
+              0.49609375,
+              0.064453125,
+              0.0556640625,
+              0.0830078125
+            ],
+            "trend": [
+              0.03125,
+              -0.625
+            ],
+            "color_count": 6
+          }
+        },
+        "evidence_ids": [
+          "e909a822-5db9-4aeb-9e5f-d30cb9f46398"
+        ],
+        "weights": {
+          "e909a822-5db9-4aeb-9e5f-d30cb9f46398": 1.0
+        },
+        "seed": 23,
+        "size": 512,
+        "steps": 4,
+        "device": "cuda",
+        "prompt_tokens": 81
+      },
+      "output": "rowan.png",
+      "sha256": "c6bc98a8c7aa7fcc904610f94dd2c842ddde1c32c73106b32c3365fa3d1a6858"
+    },
+    "linden": {
+      "lesson_ids": {
+        "autumn": "6dd35aca-f8bd-4599-9369-bdb1290207c2",
+        "winter": "30851263-5405-43b9-8be4-1612952261f3"
+      },
+      "later_ids": {
+        "autumn": "1dfa1a09-7f77-4ae6-8a39-fdb7c45b8b59",
+        "winter": "5746d010-83b6-4d90-90af-44039003586d"
+      },
+      "comparison_id": "a48bc15d-f9b4-45be-8297-ae922dd63bc5",
+      "lesson_winner": "winter",
+      "neutral_activity_base_scores": [
+        0.4255540142380635,
+        0.4255540142380635
+      ],
+      "selected_later_stimulus": "winter",
+      "selected_evidence": [
+        {
+          "id": "5746d010-83b6-4d90-90af-44039003586d",
+          "description": "A forest stream among pine trees, deep snow and blue shadows.",
+          "reaction": "unspecified"
+        }
+      ],
+      "ranking": [
+        {
+          "id": "5746d010-83b6-4d90-90af-44039003586d",
+          "score": 0.45900265069614643,
+          "base_score": 0.4255540142380635,
+          "choice_utility": 0.10518651064012408,
+          "feedback": [
+            {
+              "comparison_id": "a48bc15d-f9b4-45be-8297-ae922dd63bc5",
+              "effect": 0.10518651063462588
+            }
+          ]
+        }
+      ],
+      "generation": {
+        "model": "Flux2KleinPipeline",
+        "guide": {
+          "model": "directional-color-field-v1",
+          "evidence_ids": [
+            "5746d010-83b6-4d90-90af-44039003586d"
+          ],
+          "weights": {
+            "5746d010-83b6-4d90-90af-44039003586d": 1.0
+          },
+          "size": 512,
+          "seed": 23,
+          "statistics": {
+            "frequency_mass": [
+              0.2392578125,
+              0.185546875,
+              0.193359375,
+              0.1396484375,
+              0.1181640625,
+              0.0859375,
+              0.0380859375
+            ],
+            "orientation_mass": [
+              0.140625,
+              0.0947265625,
+              0.0302734375,
+              0.0380859375,
+              0.44921875,
+              0.0791015625,
+              0.080078125,
+              0.087890625
+            ],
+            "trend": [
+              0.0,
+              -0.03125
+            ],
+            "color_count": 6
+          }
+        },
+        "evidence_ids": [
+          "5746d010-83b6-4d90-90af-44039003586d"
+        ],
+        "weights": {
+          "5746d010-83b6-4d90-90af-44039003586d": 1.0
+        },
+        "seed": 23,
+        "size": 512,
+        "steps": 4,
+        "device": "cuda",
+        "prompt_tokens": 79
+      },
+      "output": "linden.png",
+      "sha256": "bb92f0f7172c4de43741b7c7e8b6fef59628ae6c40dcc079cee709a97be5d49a"
+    }
+  },
+  "python_network_attempts": 0,
+  "changed_pixel_fraction": 0.9995384216308594,
+  "mean_absolute_channel_difference_0_255": 98.31201680501302
+}

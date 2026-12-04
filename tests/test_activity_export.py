@@ -70,7 +70,8 @@ def panel(tmp_path, display):
         observation(
             "river through a forest",
             features={
-                "visual_memory": encode_visual(Image.new("RGB", (8, 8), "green")),
+                "visual_memory": encode_visual(Image.new("RGB", (8, 8), "green"))
+                | {"private-control": "unused nested metadata"},
                 "private-control": "unused sensory detail",
             },
             uses=["create", "recall"],

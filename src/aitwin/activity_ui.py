@@ -15,7 +15,7 @@ from .desktop import _action, _display, _text
 from .images import save_generated_png
 from .journey import export
 from .preferences import comparison
-from .visual_memory import creation_sources, render_visual
+from .visual_memory import creation_sources, descriptor_from, render_visual
 from .workflow import LiveTwin
 
 _SIZE = 512
@@ -33,16 +33,19 @@ def _generation_input(twin, brief):
     selection = creation_sources(selected, ids, brief["weights"])
     records = []
     for record, _ in selection:
-        features = record.get("features", {})
+        descriptor = descriptor_from(record)
+        features = {}
+        if descriptor is not None:
+            features["visual_memory"] = {
+                key: descriptor[key] for key in ("version", "colors", "spectrum", "trend")
+            }
         records.append(
             {
                 "id": record["id"],
                 "description": record["description"],
                 "reaction": record.get("reaction", "unspecified"),
                 "uses": ["create"],
-                "features": {"visual_memory": features["visual_memory"]}
-                if "visual_memory" in features
-                else {},
+                "features": features,
             }
         )
     brief_input = {

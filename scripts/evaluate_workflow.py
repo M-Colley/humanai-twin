@@ -29,9 +29,11 @@ PASSWORD = "only synthetic vaults use this passphrase"
 class StudyClock(datetime):
     """Reproduce the instant when the simulated owner records a preference."""
 
+    current = TRAIN_TIME
+
     @classmethod
     def now(cls, tz=None):
-        return TRAIN_TIME.astimezone(tz)
+        return cls.current.astimezone(tz)
 
 
 def command(vault, args, answers=()):
@@ -209,6 +211,24 @@ def trial(folder, variant, swap):
             "target_weight_after_60_more_days": round(late["weights"][uid], 6),
             "pixel_gradient_balance": round(balance, 6),
         }
+    context = CONTEXTS[0]
+    original = goals[context]
+    opposite = next(layout for layout in LAYOUTS if layout != original)
+    with patch.object(StudyClock, "current", TEST_TIME + timedelta(days=60)):
+        new_choice = teach(vault, context, train[opposite])
+        updated = journey(vault, "exhibit", context)["assistance"]
+        checks["recent_opposing_choice_changes_same_activity"] = (
+            updated["evidence_ids"][0] == probe[opposite]
+        )
+        historical = journey(vault, "exhibit", context, *cutoff)["assistance"]
+        checks["later_choice_excluded_from_earlier_cutoff"] = (
+            historical["evidence_ids"][0] == probe[original]
+        )
+        command(vault, ["forget", new_choice])
+        undone = journey(vault, "exhibit", context)["assistance"]
+        checks["forgetting_recent_choice_restores_old_preference"] = (
+            undone["evidence_ids"][0] == probe[original]
+        )
     command(vault, ["edit", train["vertical"], "--use", "recall"])
     after = command(vault, ["list"])
     checks["decisions_removed_on_withdrawal"] = not any(

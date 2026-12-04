@@ -12,11 +12,13 @@ Run the controlled two-day experiment from a checkout with `uv run --locked pyth
 
 ## One cue, two owners
 
-Both synthetic owners received the cue “Generate a picture of a stream in a forest.” Rowan approved a memory of autumn birches and ochre stones. Linden approved a memory of snow, dusk and pines. The procedural renderer holds the composition fixed. The approved observations supply the palette, season, trees and water details. Removing each owner's forest observation makes the next brief abstain. The generated scenes illustrate the model's behavior. [Source observations and citation trace](examples/forest-stream/evidence.json)
+Both synthetic owners received the cue “Generate a photograph of a stream in a forest.” Both saw the same two training images with the same caption. Rowan chose the autumn scene for the activity “illustrating my walks.” Linden chose the winter scene. The next day, each model ranked two new variants with equal base relevance. The learned choice selected a different source for each owner. The same local FLUX.2 Klein checkpoint and seed 23 produced the two images below. [Inputs, decisions and generation traces](examples/personal-forest/report.json) · [Reproduce the example](docs/neural.md)
 
 | Rowan | Linden |
 | --- | --- |
-| ![Generated forest with amber birch trees and an ochre bank](examples/forest-stream/rowan.png) | ![Generated forest with snow, pines and a dusk sky](examples/forest-stream/linden.png) |
+| ![Generated stream between autumn birches and ochre stones](examples/personal-forest/rowan.png) | ![Generated stream between snow-covered pine trees in blue shade](examples/personal-forest/linden.png) |
+
+The small offline demo uses the original procedural renderer and requires the base installation. Its source records show which observation supplied each visual control. [Procedural comparison](examples/forest-stream/evidence.json)
 
 ## Run it
 

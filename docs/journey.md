@@ -59,3 +59,17 @@ uv run --locked python scripts/evaluate_workflow.py --check
 ```
 
 The experiment runs two simulated days using ordinary CLI commands and actual image and audio encoders. It exercises source correction, different activities, transfer to a new recording, generation, permission withdrawal and a fresh vault session. The result tests prescribed software behavior. Participant relevance, delayed recall, review burden and bystander control require field measurements. [Evaluation data](workflow-evaluation.md) · [Participant study instrument](study.md)
+
+## Run the complete pretrained pipeline
+
+A second instrument takes a public dog photograph, a mirrored copy and an unrelated public speech recording. It constructs two synthetic episodes. One pairs the photograph with spoken digits. The other includes an invented note about a woodland stream. SmolVLM captions the images, Vosk transcribes the clip and MiniLM retrieves the episodes. The script reviews both, records an activity comparison, and exports a scene through the four-step Klein model. It then withdraws the chosen source and reopens the vault to verify that the dependent decision has disappeared.
+
+```sh
+uv sync --locked --python 3.12 --extra sense --extra semantic --extra caption --extra generation
+uv run --no-sync python scripts/prepare_models.py --dest .models fixtures speech semantic
+uv run --no-sync python scripts/prepare_neural.py caption .models/caption
+uv run --no-sync python scripts/prepare_neural.py klein .models/klein
+uv run --no-sync python scripts/verify_sensor_journey.py .models .models/caption .research-output/sensor-journey --klein .models/klein --device cuda
+```
+
+On an RTX 5090 the released example used 144 prompt tokens and both source IDs. The preferred source's weight was 0.5974. After withdrawal, the next query returned just the other source and zero dependent choices. Python-level DNS and socket connection attempts were zero during this exercise. The generated white dog beside a stream combines the image description with the invented note. Its appearance and background illustrate why generated scenes need a distinct label in recall studies. [Generated image](../examples/sensor-journey/generated.png) · [Source trace and output digest](../examples/sensor-journey/report.json)

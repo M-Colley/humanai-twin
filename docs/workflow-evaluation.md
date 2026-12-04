@@ -20,6 +20,8 @@ The script creates ordinary PNG and mono 16 kHz PCM16 WAV files, writes chronolo
 
 ## Observed results
 
+Each simulated owner makes the opposite choice for the same activity 61 days after the initial lesson. The script queries the held-out exhibits at that later time and at the original January 7 cutoff. It then forgets the new comparison and queries the later activity again.
+
 | Outcome | Result |
 | --- | ---: |
 | Next-day first-ranked source agrees with target, untaught activity | 6/12 |
@@ -27,6 +29,9 @@ The script creates ordinary PNG and mono 16 kHz PCM16 WAV files, writes chronolo
 | Exported image has target orientation by pixel gradients | 12/12 |
 | Target source weight one day after feedback | 0.6814 to 0.6816 |
 | Target source weight 61 days after feedback | 0.5646 to 0.5647 |
+| New opposite choice changes the same activity's first result | 6/6 owners |
+| Earlier cutoff preserves the original result after the later choice | 6/6 owners |
+| Forgetting the later choice restores the earlier preference | 6/6 owners |
 | Source weights in each activity after withdrawal | 0.5 and 0.5 |
 | New PNG matches untaught output after withdrawal | 12/12 |
 

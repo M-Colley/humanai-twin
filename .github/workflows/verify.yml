@@ -38,6 +38,11 @@ jobs:
           uv run --no-sync pytest -q tests/test_aria.py
       - run: uv run python scripts/evaluate.py
       - run: uv run python scripts/evaluate_workflow.py --check
+      - name: Rehearse the item-level delayed recall analysis
+        if: runner.os == 'Linux'
+        env:
+          OPENBLAS_NUM_THREADS: 1
+        run: uv run --locked --script scripts/study_mixed.py smoke --participants 36 --draws 1000
       - run: uv run aitwin demo .research-output
       - run: uv build
 

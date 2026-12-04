@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "humanai-twin"
+version = "0.1.0"
+description = "Local, owner-controlled multimodal memory and personal generation for HCI research"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["cryptography>=45", "numpy>=1.26", "Pillow>=11.3", "scikit-learn>=1.7"]
+
+[project.urls]
+Repository = "https://github.com/M-Colley/humanai-twin"
+Issues = "https://github.com/M-Colley/humanai-twin/issues"
+
+[project.optional-dependencies]
+sense = ["onnxruntime>=1.20", "vosk>=0.3.45", "scipy>=1.11"]
+semantic = ["onnxruntime>=1.20", "tokenizers>=0.20"]
+devices = ["opencv-python>=4.10", "sounddevice>=0.5"]
+generation = ["diffusers>=0.43", "torch>=2.6", "transformers>=4.52",
+              "accelerate>=1", "sentencepiece>=0.2", "protobuf>=5"]
+
+[dependency-groups]
+dev = ["pytest>=8.3", "ruff>=0.12"]
+
+[project.scripts]
+aitwin = "aitwin.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/aitwin"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 98
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP"]

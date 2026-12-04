@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "license": "MIT",
+  "description": "Artificial observations and paired preference judgments. Each owner encounters the same six new scenes after recording six independent reactions.",
+  "history_date": "2026-01-01T14:00:00+00:00",
+  "observation_date": "2026-01-08T14:00:00+00:00",
+  "arrival_date": "2026-01-15T14:00:00+00:00",
+  "histories": [
+    {"key": "h1", "description": "The park marker named the pine.", "modality": "note"},
+    {"key": "h2", "description": "The park marker named the birch.", "modality": "note"},
+    {"key": "h3", "description": "A student played the cello at lunchtime.", "modality": "audio"},
+    {"key": "h4", "description": "A student played the flute at lunchtime.", "modality": "audio"},
+    {"key": "h5", "description": "The fabric sample used cobalt pigment.", "modality": "image"},
+    {"key": "h6", "description": "The fabric sample used ochre pigment.", "modality": "image"}
+  ],
+  "unrated": [
+    {"key": "a1", "description": "A forest stream passes a pine.", "modality": "image", "tags": ["pine"]},
+    {"key": "b1", "description": "A forest stream passes a birch.", "modality": "image", "tags": ["birch"]},
+    {"key": "a2", "description": "The rehearsal featured a cello solo.", "modality": "audio"},
+    {"key": "b2", "description": "The rehearsal featured a flute solo.", "modality": "audio"},
+    {"key": "a3", "description": "The pottery class used a cobalt glaze.", "modality": "note"},
+    {"key": "b3", "description": "The pottery class used an ochre glaze.", "modality": "note"}
+  ],
+  "cues": ["forest stream", "rehearsal", "pottery"],
+  "owners": [
+    {"id": "fen", "positive": ["h1", "h3", "h5"], "targets": ["a1", "a2", "a3"], "late_word": "clavichord"},
+    {"id": "ridge", "positive": ["h2", "h4", "h6"], "targets": ["b1", "b2", "b3"], "late_word": "astrolabe"},
+    {"id": "mill", "positive": ["h1", "h4", "h6"], "targets": ["a1", "b2", "b3"], "late_word": "celadon"},
+    {"id": "quay", "positive": ["h2", "h3", "h5"], "targets": ["b1", "a2", "a3"], "late_word": "sundial"}
+  ],
+  "empty_queries": ["saltwater aquarium", "glacial moraine"],
+  "challenge": [
+    {"query": "wooded watercourse", "outcome": "retrieve", "candidate_keys": ["a1", "b1"]},
+    {"query": "stream a video", "outcome": "abstain", "candidate_keys": []}
+  ]
+}

@@ -1,0 +1,543 @@
+"""Participant-facing desktop application. Importing this module opens no devices."""
+
+from __future__ import annotations
+
+import io
+import json
+import tkinter as tk
+from copy import deepcopy
+from pathlib import Path
+from tkinter import filedialog, messagebox, simpledialog, ttk
+
+from . import capture
+from .model import PersonalModel, render_scene
+from .vault import Vault
+
+
+def _text(parent, *, height, readonly=False):
+    widget = tk.Text(
+        parent,
+        height=height,
+        width=32,
+        wrap="word",
+        undo=False,
+        exportselection=False,
+        font="TkTextFont",
+        padx=6,
+        pady=4,
+    )
+    # Tab moves between fields throughout the participant interface.
+    widget.bind("<Tab>", lambda event: _focus(event.widget.tk_focusNext()))
+    widget.bind("<Shift-Tab>", lambda event: _focus(event.widget.tk_focusPrev()))
+    if readonly:
+        widget.configure(state="disabled")
+    return widget
+
+
+def _focus(widget):
+    widget.focus_set()
+    return "break"
+
+
+def _display(widget, value):
+    widget.configure(state="normal")
+    widget.delete("1.0", "end")
+    widget.insert("1.0", value)
+    widget.configure(state="disabled")
+
+
+def _action(parent, fn):
+    def run():
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001
+            # Present backend and device driver errors at the participant action boundary.
+            messagebox.showerror("AI Twin", str(exc) or type(exc).__name__, parent=parent)
+
+    return run
+
+
+class Desktop:
+    def __init__(self, root, path):
+        self.root = root
+        self.path = tk.StringVar(root, value=str(Path(path).expanduser()))
+        self.password = tk.StringVar(root)
+        self.session = None
+        self.gate = None
+        root.title("AI Twin")
+        root.geometry("900x690")
+        root.minsize(700, 550)
+        root.columnconfigure(0, weight=1)
+        root.rowconfigure(0, weight=1)
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        root.bind("<Control-l>", lambda _: self.lock())
+        self._show_gate()
+
+    def _show_gate(self):
+        self.gate = ttk.Frame(self.root, padding=24)
+        self.gate.grid(sticky="nsew")
+        panel = ttk.Frame(self.gate)
+        panel.pack(anchor="center", expand=True, fill="x", padx=32)
+        panel.columnconfigure(0, weight=1)
+        ttk.Label(panel, text="Your experience vault", font="TkHeadingFont").grid(
+            row=0, column=0, sticky="w", pady=(0, 12)
+        )
+        ttk.Label(panel, text="Vault file").grid(row=1, column=0, sticky="w")
+        ttk.Entry(panel, textvariable=self.path).grid(row=2, column=0, sticky="ew")
+        paths = ttk.Frame(panel)
+        paths.grid(row=2, column=1, padx=(6, 0))
+        for text, create in (("Open file…", False), ("New file…", True)):
+            ttk.Button(paths, text=text, command=lambda c=create: self._browse(c)).pack(
+                side="left"
+            )
+        ttk.Label(panel, text="Passphrase").grid(row=3, column=0, sticky="w", pady=(12, 0))
+        entry = ttk.Entry(panel, textvariable=self.password, show="●", exportselection=False)
+        entry.grid(row=4, column=0, sticky="ew")
+        buttons = ttk.Frame(panel)
+        buttons.grid(row=5, column=0, sticky="w", pady=12)
+        for text, create in (("Unlock vault", False), ("Create vault", True)):
+            ttk.Button(
+                buttons, text=text, command=_action(panel, lambda c=create: self.unlock(c))
+            ).pack(side="left", padx=(0, 6))
+        entry.bind("<Return>", lambda _: _action(panel, lambda: self.unlock(False))())
+        entry.focus_set()
+
+    def _browse(self, create):
+        if create:
+            chosen = filedialog.asksaveasfilename(
+                parent=self.root,
+                title="New vault file",
+                defaultextension=".db",
+                confirmoverwrite=False,
+            )
+        else:
+            chosen = filedialog.askopenfilename(parent=self.root, title="Open vault file")
+        if chosen:
+            self.path.set(chosen)
+
+    def unlock(self, create):
+        password = self.password.get()
+        self.password.set("")
+        path = Path(self.path.get()).expanduser()
+        if create:
+            repeated = simpledialog.askstring(
+                "Create vault", "Repeat your new passphrase", show="●", parent=self.root
+            )
+            if repeated is None:
+                return
+            if repeated != password:
+                raise ValueError("The passphrases must match.")
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        vault = (Vault.create if create else Vault.open)(path, password)
+        try:
+            self.session = Workspace(self.root, vault, path, self.lock)
+        except BaseException:
+            vault.close()
+            raise
+        self.gate.destroy()
+        self.gate = None
+        self.session.grid(sticky="nsew")
+
+    def lock(self):
+        if self.session is not None:
+            self.session.end()
+            self.session = None
+            self._show_gate()
+        self.password.set("")
+
+    def close(self):
+        if self.session is not None:
+            self.session.end()
+            self.session = None
+        self.password.set("")
+        self.root.destroy()
+
+
+class Workspace(ttk.Frame):
+    def __init__(self, root, vault, path, lock):
+        super().__init__(root, padding=10)
+        self.vault = vault
+        self.edit_id = None
+        self.base = {}
+        self.brief_query = None
+        self.models = {"image": "", "audio": ""}
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(1, weight=1)
+        bar = ttk.Frame(self)
+        bar.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        ttk.Label(bar, text=path.name, font="TkHeadingFont").pack(side="left")
+        ttk.Button(bar, text="Lock vault  (Ctrl+L)", command=lock).pack(side="right")
+        self.tabs = ttk.Notebook(self)
+        self.tabs.grid(row=1, column=0, sticky="nsew")
+        self.tabs.enable_traversal()
+        self.editor, self.library, self.search = (
+            ttk.Frame(self.tabs, padding=10) for _ in range(3)
+        )
+        for pane, label in (
+            (self.editor, "Capture and review"),
+            (self.library, "Library"),
+            (self.search, "Recall and create"),
+        ):
+            self.tabs.add(pane, text=label, underline=0)
+        self.status = tk.StringVar(self)
+        ttk.Label(self, textvariable=self.status, anchor="w").grid(
+            row=2, sticky="ew", pady=(7, 0)
+        )
+        self._build_editor()
+        self._build_library()
+        self._build_search()
+        self.load_draft({})
+        self.refresh()
+
+    def _button(self, parent, label, fn):
+        button = ttk.Button(parent, text=label, command=_action(self, fn))
+        button.pack(side="left", padx=(0, 4))
+        return button
+
+    def _build_editor(self):
+        pane = self.editor
+        pane.columnconfigure(0, weight=1)
+        pane.rowconfigure(4, weight=1)
+        inputs = ttk.Frame(pane)
+        inputs.grid(row=0, sticky="w")
+        for label, source in (
+            ("New note", "note"),
+            ("Open image…", "image"),
+            ("Open WAV…", "audio"),
+            ("Camera frame", "camera"),
+            ("Record 5 seconds", "microphone"),
+        ):
+            self._button(inputs, label, lambda src=source: self.preview(src))
+        options = ttk.Menubutton(inputs, text="Local models ▾")
+        menu = tk.Menu(options, tearoff=False)
+        for modality, label in (("image", "SqueezeNet folder…"), ("audio", "Vosk folder…")):
+            menu.add_command(label=label, command=lambda m=modality: self.choose_model(m))
+        menu.add_command(label="Clear model folders", command=self.clear_models)
+        options.configure(menu=menu)
+        options.pack(side="left")
+        self.heading = tk.StringVar(pane)
+        ttk.Label(pane, textvariable=self.heading, font="TkHeadingFont", wraplength=660).grid(
+            row=1, sticky="w", pady=(12, 2)
+        )
+        self.details = tk.StringVar(pane)
+        ttk.Label(pane, textvariable=self.details, wraplength=660).grid(row=2, sticky="w")
+        ttk.Label(pane, text="Description").grid(row=3, sticky="w", pady=(8, 0))
+        self.description = _text(pane, height=4)
+        self.description.grid(row=4, sticky="nsew")
+        ttk.Label(pane, text="Tags (one per line)").grid(row=5, sticky="w", pady=(6, 0))
+        self.tag_text = _text(pane, height=2)
+        self.tag_text.grid(row=6, sticky="ew")
+        choices = ttk.Frame(pane)
+        choices.grid(row=7, sticky="w", pady=6)
+        self.reaction = tk.StringVar(pane)
+        ttk.Label(choices, text="Your reaction").pack(side="left")
+        ttk.Combobox(
+            choices,
+            textvariable=self.reaction,
+            values=capture.REACTIONS,
+            state="readonly",
+            width=12,
+        ).pack(side="left", padx=(4, 16))
+        self.permissions = {p: tk.BooleanVar(pane) for p in capture.USES}
+        for name, label in (("recall", "Use for recall"), ("create", "Use for creation")):
+            ttk.Checkbutton(choices, text=label, variable=self.permissions[name]).pack(
+                side="left"
+            )
+        feature_bar = ttk.Frame(pane)
+        feature_bar.grid(row=8, sticky="ew")
+        ttk.Label(feature_bar, text="Encoded features").pack(side="left")
+        ttk.Button(feature_bar, text="Clear features", command=self.clear_features).pack(
+            side="right"
+        )
+        self.features = _text(pane, height=2, readonly=True)
+        self.features.grid(row=9, sticky="ew")
+        actions = ttk.Frame(pane)
+        actions.grid(row=10, sticky="w", pady=(8, 0))
+        self.save_button = self._button(actions, "Save experience", self.save)
+        self._button(actions, "Discard draft", self.discard)
+
+    def _build_library(self):
+        pane = self.library
+        pane.rowconfigure(0, weight=1)
+        pane.columnconfigure(0, weight=1)
+        self.tree = ttk.Treeview(
+            pane,
+            columns=("time", "kind", "description", "uses"),
+            show="headings",
+            selectmode="browse",
+            height=7,
+        )
+        for key, name, width in (
+            ("time", "Recorded (UTC)", 142),
+            ("kind", "Type", 55),
+            ("description", "Description", 300),
+            ("uses", "Allowed uses", 110),
+        ):
+            self.tree.heading(key, text=name)
+            self.tree.column(key, width=width, minwidth=45, stretch=key == "description")
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(pane, orient="vertical", command=self.tree.yview)
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.tree.configure(yscrollcommand=scroll.set)
+        bar = ttk.Frame(pane)
+        bar.grid(row=1, column=0, sticky="w", pady=(8, 0))
+        self._button(bar, "Review selected", self.review)
+        self._button(bar, "Forget selected…", self.forget)
+        self._button(bar, "Refresh library", self.refresh)
+        for event in ("<Double-1>", "<Return>"):
+            self.tree.bind(event, lambda _: _action(self, self.review)())
+
+    def _build_search(self):
+        pane = self.search
+        pane.columnconfigure(0, weight=1)
+        pane.rowconfigure(3, weight=1)
+        ttk.Label(pane, text="What would you like to recall or create?").grid(row=0, sticky="w")
+        self.query = tk.StringVar(pane)
+        entry = ttk.Entry(pane, textvariable=self.query, exportselection=False)
+        entry.grid(row=1, sticky="ew", pady=(4, 8))
+        entry.bind("<Return>", lambda _: _action(self, lambda: self.run_query(False))())
+        actions = ttk.Frame(pane)
+        actions.grid(row=2, sticky="w", pady=(0, 8))
+        self._button(actions, "Recall experiences", lambda: self.run_query(False))
+        self._button(actions, "Create brief", lambda: self.run_query(True))
+        self.export_button = self._button(actions, "Save scene PNG…", self.export)
+        self.results = _text(pane, height=8, readonly=True)
+        self.results.grid(row=3, sticky="nsew")
+        self.trace = self.query.trace_add("write", lambda *_: self.clear_results())
+        self.clear_results()
+
+    def clear_results(self):
+        self.brief_query = None
+        self.displayed_brief = None
+        self.export_button.state(["disabled"])
+        _display(self.results, "")
+
+    def _form(self):
+        return (
+            self.description.get("1.0", "end-1c"),
+            self.tag_text.get("1.0", "end-1c"),
+            self.reaction.get(),
+            tuple(p for p, flag in self.permissions.items() if flag.get()),
+            json.dumps(self.base.get("features", {}), ensure_ascii=False),
+        )
+
+    def _can_discard(self):
+        if self._form() == self.baseline and (self.edit_id or not self._form()[0].strip()):
+            return True
+        return messagebox.askyesno(
+            "Discard draft", "Discard the unsaved experience draft?", parent=self
+        )
+
+    def load_draft(self, draft):
+        self.base = dict(draft)
+        self.edit_id = self.base.pop("id", None)
+        self.original = deepcopy(draft) if self.edit_id else None
+        self.description.delete("1.0", "end")
+        self.description.insert("1.0", draft.get("description", ""))
+        self.tag_text.delete("1.0", "end")
+        self.tag_text.insert("1.0", "\n".join(draft.get("tags", [])))
+        self.reaction.set(draft.get("reaction", "unspecified"))
+        # A participant grants each downstream use when saving a new experience.
+        for name, flag in self.permissions.items():
+            flag.set(self.edit_id is not None and name in draft.get("uses", ()))
+        self.heading.set(
+            f"Review experience {self.edit_id}" if self.edit_id else "Unsaved experience"
+        )
+        details = [
+            draft.get("modality", "note"),
+            draft.get("encoder", "owner"),
+            draft.get("occurred_at"),
+        ]
+        self.details.set("  ·  ".join(part for part in details if part))
+        self.save_button.configure(text="Save changes" if self.edit_id else "Save experience")
+        self._show_features()
+        self.baseline = self._form()
+
+    def _show_features(self):
+        _display(self.features, json.dumps(self.base.get("features", {}), ensure_ascii=False))
+
+    def clear_features(self):
+        self.base["features"] = {}
+        self._show_features()
+        self.status.set("Features cleared from draft. Save to apply.")
+
+    def choose_model(self, modality):
+        path = filedialog.askdirectory(parent=self, title=f"Local {modality} model folder")
+        if path:
+            self.models[modality] = path
+            self.status.set(f"Using {Path(path).name} for the next {modality} preview.")
+
+    def clear_models(self):
+        self.models = {"image": "", "audio": ""}
+        self.status.set("Model folders cleared.")
+
+    def preview(self, source):
+        if not self._can_discard():
+            return
+        if source == "note":
+            self.load_draft({})
+        else:
+            visual = source in ("image", "camera")
+            if source in ("image", "audio"):
+                path = filedialog.askopenfilename(
+                    parent=self, title=f"Choose {source} to preview"
+                )
+                if not path:
+                    return
+            self.status.set(
+                {
+                    "camera": "Capturing one camera frame…",
+                    "microphone": "Recording five seconds…",
+                    "image": "Encoding image…",
+                    "audio": "Encoding audio…",
+                }[source]
+            )
+            self.update_idletasks()
+            try:
+                encoder = capture.encode_image if visual else capture.encode_audio
+                model = self.models["image" if visual else "audio"] or None
+                if source in ("image", "audio"):
+                    draft = encoder(Path(path), model)
+                else:
+                    data = capture.camera_frame() if visual else capture.microphone_clip(5)
+                    with io.BytesIO(data) as stream:
+                        draft = encoder(stream, model)
+            finally:
+                self.status.set("")
+            self.load_draft(draft)
+        self.tabs.select(self.editor)
+        self.description.focus_set()
+        self.status.set("Review the description, features and allowed uses before saving.")
+
+    def discard(self):
+        if self._can_discard():
+            self.load_draft({})
+            self.status.set("Draft discarded.")
+
+    def save(self):
+        description, tags, reaction, uses, _ = self._form()
+        record = capture.observation(
+            description,
+            tags=tags.splitlines(),
+            reaction=reaction,
+            uses=uses,
+            modality=self.base.get("modality", "note"),
+            occurred_at=self.base.get("occurred_at"),
+            features=self.base.get("features", {}),
+            encoder=self.base.get("encoder", "owner"),
+        )
+        if self.edit_id:
+            uid = self.edit_id
+            self.vault.replace(uid, record, expected=self.original)
+        else:
+            uid = self.vault.add(record)
+        self.load_draft({**record, "id": uid})
+        self.refresh()
+        self.status.set(f"Saved. Allowed uses: {', '.join(uses) or 'none'}.")
+
+    def refresh(self):
+        self.clear_results()
+        children = self.tree.get_children()
+        if children:
+            self.tree.delete(*children)
+        for record in reversed(self.vault.records()):
+            self.tree.insert(
+                "",
+                "end",
+                iid=record["id"],
+                values=(
+                    record["occurred_at"][:16].replace("T", " "),
+                    record["modality"],
+                    " ".join(record["description"].split())[:100],
+                    ", ".join(record["uses"]) or "none",
+                ),
+            )
+
+    def _selected(self):
+        selected = self.tree.selection()
+        if not selected:
+            raise ValueError("Select an experience in the library.")
+        return selected[0]
+
+    def review(self):
+        uid = self._selected()
+        if self._can_discard():
+            self.load_draft(self.vault.get(uid))
+            self.tabs.select(self.editor)
+            self.description.focus_set()
+
+    def forget(self):
+        uid = self._selected()
+        if messagebox.askyesno(
+            "Forget experience", f"Delete {uid} from this vault?", parent=self
+        ):
+            self.vault.forget(uid)
+            if self.edit_id == uid:
+                self.load_draft({})
+            self.refresh()
+            self.status.set("Experience removed from this vault.")
+
+    def run_query(self, create):
+        self.clear_results()
+        query = self.query.get()
+        model = PersonalModel(self.vault.records())
+        if create:
+            brief = model.brief(query)
+            lines = [brief["text"]]
+            for control, uid in brief["scene"]["sources"].items():
+                lines.append(f"{control} = {brief['scene']['controls'][control]} [{uid}]")
+            for excluded in brief["exclusions"]:
+                lines.append(f"Excluded [{excluded['id']}] {excluded['reason']}")
+            if (
+                brief["evidence_ids"]
+                and brief["scene"]["subjects"]
+                and brief["scene"]["controls"]
+            ):
+                self.brief_query = query
+                self.displayed_brief = brief
+                self.export_button.state(["!disabled"])
+            elif brief["evidence_ids"] and brief["scene"]["subjects"]:
+                lines.append("Add a scene tag or a captured palette to personalize a PNG.")
+        else:
+            hits = model.recall(query)
+            lines = [f"[{hit['id']}] {hit['description']}" for hit in hits]
+            if not lines:
+                lines = ["No eligible personal evidence matched."]
+        _display(self.results, "\n\n".join(lines))
+
+    def export(self):
+        if self.brief_query is None or self.brief_query != self.query.get():
+            raise ValueError("Create a brief for the current query first.")
+        path = filedialog.asksaveasfilename(
+            parent=self,
+            title="Save a new scene image",
+            defaultextension=".png",
+            filetypes=[("PNG image", "*.png")],
+            confirmoverwrite=False,
+        )
+        if path:
+            # Re-read permissions in case another owner connection changed the vault.
+            brief = PersonalModel(self.vault.records()).brief(self.brief_query)
+            if brief != self.displayed_brief:
+                self.run_query(True)
+                self.status.set("The sources changed. Review the updated brief before saving.")
+                return
+            render_scene(brief, path)
+            self.status.set(f"Saved {Path(path).name}.")
+
+    def end(self):
+        self.vault.close()
+        self.query.trace_remove("write", self.trace)
+        self.query.set("")
+        self.clear_results()
+        self.load_draft({})
+        self.models.clear()
+        self.status.set("")
+        self.destroy()
+
+
+def launch(path: Path) -> None:
+    """Open the local participant interface for the selected or a new vault."""
+    root = tk.Tk()
+    Desktop(root, path)
+    root.mainloop()

@@ -1,0 +1,36 @@
+# Import RGB experiences from Project Aria
+
+The `aria` command turns selected RGB frames from a local glasses recording into editable experience descriptions. It reads the participant’s VRS file on the computer and shows each descriptor before saving. The original recording remains at its source. The upstream SDK can print its path to the terminal. Each accepted descriptor enters the same encrypted vault as a desktop capture.
+
+## Install the recording reader
+
+Use a Python environment that includes HumanAI Twin and a compatible Project Aria Tools wheel. The 2.4.1 release provides Linux and Apple Silicon macOS wheels. For Windows x64 with CPython 3.11 or 3.12, install 1.7.1. The integration test below used Windows and CPython 3.12. [2.4.1 distribution files](https://pypi.org/project/projectaria-tools/2.4.1/#files) · [1.7.1 distribution files](https://pypi.org/project/projectaria-tools/1.7.1/#files)
+
+```sh
+# Linux or Apple Silicon macOS, with a matching wheel
+uv pip install projectaria-tools==2.4.1
+
+# Windows x64, CPython 3.11 or 3.12
+uv pip install projectaria-tools==1.7.1
+```
+
+## Review a bounded segment
+
+Supply the known date, time, and UTC offset of the **first RGB frame**. Obtain this anchor from synchronized study instrumentation or a known event aligned to that frame. Device time describes the capture instant on the glasses’ clock. A correct wall time depends on the accuracy of the anchor. [Aria timestamp definitions](https://facebookresearch.github.io/projectaria_tools/docs/data_formats/aria_vrs/timestamps_in_aria_vrs) · [VRS provider bindings at release 2.4.1](https://github.com/facebookresearch/projectaria_tools/blob/e13fb966a443a7465b6fc0f68f7169bc0187a0b8/core/python/VrsDataProviderPyBind.h)
+
+```sh
+aitwin --vault owner.vault init
+aitwin --vault owner.vault aria recording.vrs --first-frame-at 2026-01-02T09:00:00+01:00 --offset-seconds 30 --interval-seconds 10 --max-frames 6 --use recall
+```
+
+This example requests the first RGB frame at least 30 seconds after the anchor. The reader uses `TimeDomain.DEVICE_TIME` and `TimeQueryOptions.AFTER`. Each subsequent target is 10 seconds after the last returned frame. Missing frames increase the observed interval. The reader stops at the end of the RGB stream or after six drafts. It converts each returned capture offset into a UTC timestamp with microsecond precision. The feature `rgb_offset_ns` preserves the exact device-clock difference in nanoseconds. [Provider interface at release 1.7.1](https://github.com/facebookresearch/projectaria_tools/blob/6fd6c8a06ded9638c8848683da1ed81668b3f384/core/data_provider/VrsDataProvider.h) · [Aria sensor access](https://facebookresearch.github.io/projectaria_tools/docs/data_utilities/core_code_snippets/data_provider)
+
+Press Enter to skip, `e` to edit the description, `c` to clear all features, `s` to save, or `q` to stop. The default permissions are empty. Repeat `--use` to grant recall and creation. The desktop library supports later corrections, permission changes, and deletion. Repeating an import creates a new experience ID for each newly accepted draft. Participant review should use a private terminal because the prompts display the descriptors.
+
+The reader accepts decoded 8-bit RGB arrays and extracts colors. A local `--vision-model` directory enables the optional SqueezeNet classifier. Some recording profiles require debayering before they can supply RGB pixels. [Upstream image utilities](https://facebookresearch.github.io/projectaria_tools/docs/data_utilities/advanced_code_snippets/image_utilities)
+
+## Reproduce the recording test
+
+Download the upstream synthetic RGB fixture into a temporary directory outside the repository. The integration test verifies its SHA-256 digest before decoding it. Set `AITWIN_ARIA_TEST_VRS` to the absolute path of the downloaded file and run `python -m pytest tests/test_aria.py` in the environment containing the SDK. The test uses an artificial wall-clock anchor. [Pinned synthetic fixture](https://raw.githubusercontent.com/facebookresearch/projectaria_tools/e13fb966a443a7465b6fc0f68f7169bc0187a0b8/data/gen1/aria_digital_twin_test_data/synthetic_video.vrs)
+
+On Windows x64, CPython 3.12.13 and Project Aria Tools 1.7.1 decoded the 1,427,212-byte synthetic fixture. A 40 ms interval produced offsets of 0 and 66,667,000 ns. An end-to-end CLI run accepted the first draft and skipped the second. Reopening the encrypted vault returned one record with the first palette and its recall permission. The same sampling interval with a four-frame limit on the upstream Gen 1 calibration recording produced offsets of 0, 49,998,463, 100,000,625, and 150,441,588 ns. Mock-provider tests exercised edits, clearing features, skipping, and selective persistence. Live glasses and clock alignment during field collection require separate validation. [Pinned Gen 1 calibration fixture](https://github.com/facebookresearch/projectaria_tools/blob/e13fb966a443a7465b6fc0f68f7169bc0187a0b8/data/gen1/aria_unit_test_sequence_calib.vrs)

@@ -1,0 +1,387 @@
+"""Owner-fitted retrieval, citation-bearing briefs and a local scene renderer."""
+
+from __future__ import annotations
+
+import math
+import random
+import re
+from copy import deepcopy
+from itertools import islice
+
+import numpy as np
+from PIL import Image, ImageColor, ImageDraw
+from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
+
+from .images import save_generated_png
+from .semantic import MiniLMEncoder
+
+_IGNORED = ENGLISH_STOP_WORDS | {
+    "generate",
+    "draw",
+    "image",
+    "picture",
+    "scene",
+    "recall",
+    "remember",
+    "create",
+    "photo",
+    "show",
+    "saw",
+    "heard",
+    "seeing",
+    "hearing",
+}
+_ALIASES = {
+    "woods": "forest",
+    "forests": "forest",
+    "woodland": "forest",
+    "woodlands": "forest",
+    "creek": "stream",
+    "brook": "stream",
+    "streams": "stream",
+    "creeks": "stream",
+    "brooks": "stream",
+}
+_HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}\Z")
+_RATINGS = {"positive", "negative", "neutral", "unspecified"}
+
+
+def _tokens(text):
+    words = re.findall(r"[^\W_]+", text.casefold(), re.UNICODE)
+    return [_ALIASES.get(w, w) for w in words if len(w) > 1 and w not in _IGNORED]
+
+
+def _limit(query, limit):
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError("A query requires text.")
+    if type(limit) is not int or limit < 1:
+        raise ValueError("The limit must be a positive integer.")
+
+
+class _Index:
+    """Lexical retrieval with an owner-specific signed relevance feedback profile."""
+
+    def __init__(self, records, semantic, threshold, preference_weight):
+        self.records = records
+        self.matrix = None
+        self.semantic = semantic
+        self.threshold = threshold
+        self.preference_weight = preference_weight
+        self.dense = None
+        self.preference = np.zeros(len(records))
+        documents = [" ".join([r["description"], *r["tags"]]) for r in records]
+        if semantic is not None and documents:
+            self.dense = semantic.encode(documents)
+        if not any(_tokens(d) for d in documents):
+            return
+        self.encoder = TfidfVectorizer(analyzer=_tokens, sublinear_tf=True)
+        self.matrix = self.encoder.fit_transform(documents)
+        self.terms = self.encoder.get_feature_names_out()
+        # The smoothed mean similarity to positively and negatively rated records
+        # equals a projection onto the difference of their two mean vectors.
+        ratings = np.array([r["reaction"] for r in records])
+        weights = np.zeros(len(records))
+        for rating, sign in (("positive", 1), ("negative", -1)):
+            mask = ratings == rating
+            weights[mask] = sign / (1 + mask.sum())
+        profile = self.matrix.T @ weights
+        self.preference = self.matrix @ profile
+
+    def ranked(self, query):
+        if not self.records or not _tokens(query):
+            return
+        lexical = np.zeros(len(self.records))
+        query_terms = set()
+        if self.matrix is not None:
+            probe = self.encoder.transform([query])
+            lexical = (self.matrix @ probe.T).toarray().ravel()
+            query_terms = set(probe.indices)
+        semantic_similarity = None
+        relevance, supported = lexical, lexical > 0
+        if self.dense is not None:
+            semantic_similarity = self.dense @ self.semantic.encode([query])[0]
+            relevance = 0.65 * lexical + 0.35 * semantic_similarity
+            supported = semantic_similarity >= self.threshold
+        scores = relevance * (1 + self.preference_weight * self.preference)
+        eligible = np.flatnonzero(supported)
+        ranked = sorted(eligible, key=lambda i: (-scores[i], self.records[i]["id"]))
+        for i in ranked:
+            yield {
+                **deepcopy(self.records[i]),
+                "score": float(scores[i]),
+                "lexical_similarity": float(lexical[i]),
+                "semantic_similarity": (
+                    float(semantic_similarity[i]) if semantic_similarity is not None else None
+                ),
+                "preference_score": float(self.preference[i]),
+                "matched_terms": sorted(
+                    self.terms[j] for j in query_terms & set(self.matrix[i].indices)
+                )
+                if query_terms
+                else [],
+            }
+
+
+class PersonalModel:
+    """An in-memory snapshot. Construct a fresh instance after editing the vault."""
+
+    def __init__(
+        self,
+        records,
+        *,
+        excluded_ids=(),
+        semantic_model=None,
+        semantic_threshold=0.4,
+        preference_weight=0.25,
+    ):
+        if not 0.0 < semantic_threshold <= 1.0:
+            raise ValueError("The semantic similarity threshold must be in (0, 1].")
+        if not 0.0 <= preference_weight <= 1.0:
+            raise ValueError("The preference weight must be in [0, 1].")
+        semantic = semantic_model
+        if semantic is not None and not isinstance(semantic, MiniLMEncoder):
+            semantic = MiniLMEncoder(semantic)
+        excluded = set(excluded_ids)
+        eligible = {"recall": [], "create": []}
+        seen = set()
+        for record in records:
+            record_id = record["id"]
+            if record_id in excluded:
+                continue
+            if not isinstance(record_id, str) or not record_id or record_id in seen:
+                raise ValueError("Experience IDs must be unique nonempty strings.")
+            seen.add(record_id)
+            uses = record.get("uses", [])
+            if not isinstance(uses, (list, tuple)) or not set(uses) <= eligible.keys():
+                raise ValueError("Expected a list of permitted uses.")
+            if not uses:
+                continue
+            description = record["description"]
+            tags = record.get("tags", [])
+            reaction = record.get("reaction", "unspecified")
+            if not isinstance(description, str) or not isinstance(tags, list):
+                raise TypeError("Expected experience text and a list of tags.")
+            if not all(isinstance(t, str) for t in tags) or reaction not in _RATINGS:
+                raise ValueError("Invalid experience tag or reaction.")
+            features = record.get("features", {})
+            palette = features.get("palette", []) if isinstance(features, dict) else []
+            valid_colors = (
+                [c.lower() for c in palette if isinstance(c, str) and _HEX_COLOR.fullmatch(c)]
+                if isinstance(palette, list)
+                else []
+            )
+            evidence = {
+                "id": record_id,
+                "description": description,
+                "tags": list(tags),
+                "reaction": reaction,
+                "modality": record.get("modality"),
+                "occurred_at": record.get("occurred_at"),
+                "palette": valid_colors[:4],
+            }
+            for purpose in set(uses):
+                eligible[purpose].append(evidence)
+        self._recall = _Index(eligible["recall"], semantic, semantic_threshold, preference_weight)
+        self._create = (
+            self._recall
+            if eligible["create"] == eligible["recall"]
+            else _Index(eligible["create"], semantic, semantic_threshold, preference_weight)
+        )
+
+    def recall(self, query, limit=5):
+        """Rank purpose-permitted episodes that pass the configured relevance gate."""
+        _limit(query, limit)
+        return list(islice(self._recall.ranked(query), limit))
+
+    def brief(self, query, limit=5):
+        """Quote relevant observations and identify the basis of visual choices."""
+        _limit(query, limit)
+        selected, excluded = [], []
+        for hit in self._create.ranked(query):
+            if hit["reaction"] == "negative":
+                if len(excluded) < limit:
+                    excluded.append(hit["id"])
+            elif len(selected) < limit:
+                selected.append(hit)
+            if len(selected) == len(excluded) == limit:
+                break
+        evidence = [
+            {"id": r["id"], "description": r["description"], "reaction": r["reaction"]}
+            for r in selected
+        ]
+        lines = [f"[{r['id']}] {r['description']}" for r in selected]
+        return {
+            "query": query,
+            "text": "\n".join(lines) or "No eligible personal evidence matched.",
+            "evidence_ids": [r["id"] for r in selected],
+            "evidence": evidence,
+            "exclusions": [
+                {"id": key, "reason": "Owner recorded a negative reaction to this episode."}
+                for key in excluded
+            ],
+            "scene": _scene_controls(query, selected),
+        }
+
+
+# The first matching ranked observation supplies each visual control.
+# Explicit tags prevent a negated phrase in free text from setting a control.
+_VISUAL_TAGS = {
+    "light": {"night": "night", "dusk": "dusk", "sunset": "sunset", "sunrise": "sunrise"},
+    "season": {"autumn": "autumn", "fall": "autumn", "snow": "snow", "winter": "winter"},
+    "tree": {"pine": "pine", "pines": "pine", "conifer": "pine", "birch": "birch"},
+    "mist": {"mist": True, "fog": True},
+    "rocks": {"rock": True, "rocks": True, "stones": True, "boulders": True},
+    "rapids": {"rapids": True, "whitewater": True},
+}
+
+
+def _scene_controls(query, selected):
+    subjects = sorted(set(_tokens(query)) & {"forest", "stream"})
+    inactive = {"forest": "tree", "stream": "rapids"}
+    skip = {
+        control for subject, control in inactive.items() if subjects and subject not in subjects
+    }
+    values, sources = {}, {}
+    for r in selected:
+        for tag in r["tags"]:
+            tag = tag.strip().casefold()
+            for control, vocabulary in _VISUAL_TAGS.items():
+                if control not in values and control not in skip and tag in vocabulary:
+                    values[control], sources[control] = vocabulary[tag], r["id"]
+        if r["palette"] and "palette" not in values:
+            values["palette"], sources["palette"] = r["palette"], r["id"]
+    return {"subjects": subjects, "controls": values, "sources": sources}
+
+
+def _blend(left, right, amount):
+    return tuple(round(a + (b - a) * amount) for a, b in zip(left, right))
+
+
+def _colors(controls):
+    # Horizon, upper sky, bank, foliage, water.
+    colors = [(224, 224, 201), (134, 179, 197), (137, 146, 89), (66, 104, 70), (94, 153, 165)]
+    if controls.get("season") == "autumn":
+        colors[2:4] = [(163, 128, 76), (167, 91, 43)]
+    elif controls.get("season") == "snow":
+        colors[2:4] = [(218, 225, 219), (105, 131, 127)]
+    elif controls.get("season") == "winter":
+        colors[2:4] = [(150, 144, 135), (111, 109, 99)]
+    if controls.get("light") == "night":
+        colors = [_blend(c, (14, 29, 56), 0.76) for c in colors]
+    elif controls.get("light") == "sunset":
+        colors[0:2] = [(255, 206, 143), (146, 128, 158)]
+    elif controls.get("light") == "sunrise":
+        colors[0:2] = [(250, 211, 194), (157, 165, 190)]
+    elif controls.get("light") == "dusk":
+        colors[0:2] = [(182, 159, 175), (95, 110, 149)]
+    palette = [ImageColor.getrgb(c) for c in controls.get("palette", [])]
+    if palette:
+        colors = [_blend(c, palette[i % len(palette)], 0.38) for i, c in enumerate(colors)]
+    return colors
+
+
+def _tree(draw, x, y, height, shape, color):
+    width = height * 0.22
+    trunk = (200, 196, 177) if shape == "birch" else _blend(color, (50, 40, 37), 0.55)
+    draw.polygon([(x - height * 0.025, y), (x, y - height), (x + height * 0.035, y)], fill=trunk)
+    if shape == "pine":
+        for level in range(3):
+            tip = y - height + level * height * 0.20
+            radius = width * (0.65 + level * 0.18)
+            draw.polygon(
+                [(x, tip), (x - radius, tip + height * 0.44), (x + radius, tip + height * 0.44)],
+                fill=color,
+            )
+    else:
+        for offset in (-0.4, 0.4, 0):
+            mid = x + offset * width
+            tip = y - height * (1 - abs(offset) * 0.32)
+            draw.ellipse(
+                (mid - width * 0.72, tip, mid + width * 0.72, tip + height * 0.60), fill=color
+            )
+        if shape == "birch":
+            for fraction in (0.12, 0.24, 0.31):
+                draw.line(
+                    (x - 2, y - height * fraction, x + 2, y - height * fraction),
+                    fill=(79, 75, 64),
+                    width=1,
+                )
+
+
+def render_scene(brief, path, *, allow_generic=False):
+    """Create an exclusive PNG export. The renderer supports forest and stream cues."""
+    if not brief["evidence_ids"]:
+        raise ValueError("The scene requires eligible personal evidence.")
+    scene = brief["scene"]
+    subjects, controls = scene["subjects"], scene["controls"]
+    if not subjects:
+        raise ValueError("The PNG renderer supports forest and stream cues.")
+    if not controls and not allow_generic:
+        raise ValueError("A personal scene needs an applicable scene tag or a captured palette.")
+    width, height, horizon = 768, 512, 212
+    sky, upper, bank, foliage, water = _colors(controls)
+    im = Image.new("RGB", (width, height), bank)
+    draw = ImageDraw.Draw(im)
+    rng = random.Random(73)
+    for y in range(horizon):
+        draw.line((0, y, width, y), fill=_blend(upper, sky, y / horizon))
+    for layer in range(3):
+        points = [
+            (
+                x,
+                horizon
+                - 40
+                + layer * 16
+                + math.sin(x / 88 + layer) * 24
+                + math.cos(x / 45 - layer) * 8,
+            )
+            for x in range(-16, width + 17, 8)
+        ]
+        shade = _blend(foliage, sky, 0.77 - layer * 0.16 + 0.10 * bool(controls.get("mist")))
+        draw.polygon(points + [(width + 16, horizon + 32), (-16, horizon + 32)], fill=shade)
+
+    def channel(depth):
+        return width * (0.51 + 0.19 * math.sin(depth * 5.0) * depth), 3 + 139 * depth**1.3
+
+    has_stream = "stream" in subjects
+    for y in range(horizon, height):
+        depth = (y - horizon) / (height - horizon)
+        draw.line((0, y, width, y), fill=_blend(bank, foliage, depth * 0.29))
+        if has_stream:
+            center, radius = channel(depth)
+            draw.line(
+                (center - radius, y, center + radius, y),
+                fill=_blend(sky, water, 0.44 + 0.50 * depth),
+            )
+            if rng.random() < (0.70 if controls.get("rapids") else 0.26):
+                x = center + rng.uniform(-0.85, 0.68) * radius
+                length = (2 + depth * 0.14 * radius) * rng.uniform(0.4, 1.5)
+                draw.line((x, y, x + length, y), fill=_blend(water, sky, 0.65))
+    for i in range(320):
+        # Increasing depth implements painter's order for overlapping features.
+        depth = ((i + 1) / 320) ** 1.75
+        x = rng.uniform(-32, width + 32)
+        y = horizon + depth * (height - horizon)
+        center, radius = channel(depth)
+        in_stream = has_stream and abs(x - center) < radius * 1.08
+        if in_stream:
+            if controls.get("rocks") and i % 4 == 0:
+                size = 2 + 12 * depth
+                draw.ellipse(
+                    (x - size, y - size * 0.45, x + size, y), fill=_blend(bank, (83, 82, 76), 0.7)
+                )
+            continue
+        if "forest" in subjects or ("tree" in controls and i % 4 == 0):
+            size = (9 + 170 * depth) * rng.uniform(0.66, 1.22)
+            shade = _blend(foliage, sky, (1 - depth) * (0.59 if controls.get("mist") else 0.32))
+            shade = _blend(shade, (54, 57, 46), rng.uniform(0, 0.25))
+            _tree(draw, x, y, size, controls.get("tree"), shade)
+        else:
+            size = 2 + 8 * depth
+            draw.line((x, y, x - size / 2, y - size), fill=foliage, width=2)
+        if controls.get("rocks") and i % 17 == 0:
+            size = 2 + 12 * depth
+            draw.ellipse(
+                (x - size, y - size * 0.48, x + size, y), fill=_blend(bank, (83, 82, 76), 0.7)
+            )
+    return save_generated_png(im, path)

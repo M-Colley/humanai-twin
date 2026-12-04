@@ -1,0 +1,253 @@
+"""Local command line workflow for owners and study instruments."""
+
+import argparse
+import getpass
+import io
+import json
+import os
+import sys
+import wave
+from pathlib import Path
+
+from .capture import (
+    REACTIONS,
+    USES,
+    camera_frame,
+    encode_audio,
+    encode_episode,
+    encode_image,
+    microphone_clip,
+    observation,
+)
+from .history import select_history, timeline
+from .model import PersonalModel, render_scene
+from .vault import Vault
+
+
+def default_vault():
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library/Application Support"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+    return base / "HumanAI-Twin" / "owner.vault"
+
+
+def _metadata(p):
+    p.add_argument("--at", help="ISO 8601 observation time with UTC offset")
+    p.add_argument("--tag", dest="tags", action="append", help="repeat for multiple tags")
+    p.add_argument("--reaction", choices=REACTIONS)
+    p.add_argument(
+        "--use",
+        choices=[*USES, "none"],
+        action="append",
+        help="permitted model purpose, repeat to allow both",
+    )
+
+
+def parser():
+    from . import field
+    from .aria import add_arguments
+
+    p = argparse.ArgumentParser(prog="aitwin", description=__doc__)
+    p.add_argument("--vault", type=Path, help="owner's encrypted vault file")
+    p.add_argument(
+        "--password-stdin", action="store_true", help="read passphrase from first input line"
+    )
+    sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("desktop", help="open the participant interface")
+    sub.add_parser("init", help="create an encrypted vault")
+    field.add_arguments(
+        sub.add_parser("session", help="review observations from a bounded live field session")
+    )
+    add_arguments(
+        sub.add_parser("aria", help="review sampled RGB frames from a Project Aria VRS file")
+    )
+    demo = sub.add_parser("demo", help="render the same cue for two synthetic owners")
+    demo.add_argument("directory", type=Path, help="new output directory")
+    sub.add_parser("list", help="list owner-approved experiences")
+    for cmd in ["show", "forget", "edit"]:
+        u = sub.add_parser(cmd)
+        u.add_argument("id")
+        if cmd == "edit":
+            u.add_argument("--description")
+            u.add_argument("--clear-tags", action="store_true")
+            u.add_argument("--clear-features", action="store_true")
+            _metadata(u)
+    note = sub.add_parser("note", help="save an owner-authored experience")
+    note.add_argument("description", nargs="?")
+    _metadata(note)
+    cap = sub.add_parser("capture", help="preview and approve a local sensor observation")
+    sources = cap.add_mutually_exclusive_group(required=True)
+    sources.add_argument("--image", type=Path, help="image or frame paired with --with-audio")
+    sources.add_argument("--audio", type=Path, help="mono PCM16 WAV")
+    sources.add_argument("--camera", type=int, metavar="INDEX")
+    sources.add_argument("--microphone", type=int, metavar="SECONDS")
+    cap.add_argument("--with-audio", type=Path, help="mono PCM16 WAV paired with --image")
+    cap.add_argument("--vision-model", type=Path)
+    cap.add_argument("--speech-model", type=Path)
+    cap.add_argument("--description", help="owner's replacement for the generated description")
+    cap.add_argument(
+        "--accept", action="store_true", help="save the preview without a second prompt"
+    )
+    cap.add_argument(
+        "--clear-features", action="store_true", help="discard derived numeric features"
+    )
+    _metadata(cap)
+    backup = sub.add_parser(
+        "backup", help="make a consistent encrypted copy with the same password"
+    )
+    backup.add_argument("destination", type=Path)
+    for cmd in ["timeline", "recall", "brief", "draw"]:
+        q = sub.add_parser(cmd)
+        q.add_argument("--since", help="include events from this ISO 8601 time with UTC offset")
+        q.add_argument("--before", help="exclude events at or after this ISO 8601 time")
+        q.add_argument("--modality", choices=["note", "audio", "image", "episode"])
+        if cmd == "timeline":
+            continue
+        q.add_argument("query", nargs="?")
+        q.add_argument("--limit", type=int, default=5)
+        q.add_argument(
+            "--semantic-model", type=Path, help="local all-MiniLM-L6-v2 ONNX directory"
+        )
+        if cmd == "draw":
+            q.add_argument("--output", type=Path, required=True)
+            q.add_argument(
+                "--flux-model", type=Path, help="local FLUX.1-schnell Diffusers directory"
+            )
+            q.add_argument("--device", choices=["cpu", "cuda", "mps"], default="cpu")
+            q.add_argument("--seed", type=int, default=1)
+    return p
+
+
+def _print(value):
+    print(json.dumps(value, ensure_ascii=False, indent=2))
+
+
+def _updated(record, args):
+    values = {key: value for key, value in record.items() if key not in {"id", "schema_version"}}
+    if args.at is not None:
+        values["occurred_at"] = args.at
+    if args.reaction is not None:
+        values["reaction"] = args.reaction
+    if args.tags is not None or getattr(args, "clear_tags", False):
+        values["tags"] = args.tags or []
+    if args.use is not None:
+        if "none" in args.use and len(args.use) > 1:
+            raise ValueError("Use none on its own to withdraw both permissions.")
+        values["uses"] = [] if args.use == ["none"] else args.use
+    if getattr(args, "clear_features", False):
+        values["features"] = {}
+    if getattr(args, "description", None) is not None:
+        values["description"] = args.description
+    return observation(**values)
+
+
+def _capture(args):
+    if args.with_audio and not args.image:
+        raise ValueError("Pair --with-audio with --image.")
+    if args.image and args.with_audio:
+        return encode_episode(
+            args.image,
+            args.with_audio,
+            vision_model=args.vision_model,
+            speech_model=args.speech_model,
+        )
+    if args.image or args.camera is not None:
+        source = args.image or io.BytesIO(camera_frame(args.camera))
+        return encode_image(source, args.vision_model)
+    source = args.audio or io.BytesIO(microphone_clip(args.microphone))
+    return encode_audio(source, args.speech_model)
+
+
+def _unlocked(args, vault):
+    cmd = args.command
+    if cmd == "session":
+        from .field import review_session
+
+        return review_session(args, vault)
+    if cmd == "aria":
+        from .aria import review_import
+
+        return review_import(args, vault)
+    if cmd == "note":
+        description = args.description if args.description is not None else input("Experience: ")
+        return {"id": vault.add(_updated(observation(description), args))}
+    if cmd == "capture":
+        draft = _updated(_capture(args), args)
+        _print(draft)
+        if not args.accept and input("Save this observation? [y/N] ").strip().lower() != "y":
+            return {"saved": False}
+        return {"id": vault.add(draft)}
+    if cmd == "show":
+        return vault.get(args.id)
+    if cmd == "list":
+        return vault.records()
+    if cmd == "edit":
+        original = vault.get(args.id)
+        vault.replace(args.id, _updated(original, args), expected=original)
+        return {"updated": args.id}
+    if cmd == "forget":
+        if not vault.forget(args.id):
+            raise KeyError(args.id)
+        return {"forgotten": args.id}
+    if cmd == "backup":
+        vault.backup(args.destination)
+        return {"encrypted_backup": str(args.destination)}
+    history = select_history(
+        vault.records(), since=args.since, before=args.before, modality=args.modality
+    )
+    if cmd == "timeline":
+        return timeline(history)
+    model = PersonalModel(history, semantic_model=args.semantic_model)
+    query = args.query or input("Cue: ")
+    if cmd == "recall":
+        return model.recall(query, limit=args.limit)
+    brief = model.brief(query, limit=args.limit)
+    if cmd == "draw":
+        if args.flux_model:
+            from .generation import render_flux
+
+            render_flux(brief, args.flux_model, args.output, device=args.device, seed=args.seed)
+        else:
+            render_scene(brief, args.output)
+    return brief
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    path = args.vault or default_vault()
+    try:
+        if args.command == "desktop":
+            from .desktop import launch
+
+            launch(path)
+            return 0
+        if args.command == "demo":
+            from .demo import demonstration
+
+            print(demonstration(args.directory))
+            return 0
+        if args.password_stdin:
+            password = sys.stdin.readline().rstrip("\r\n")
+        else:
+            password = getpass.getpass("Vault passphrase: ")
+        if args.command == "init":
+            if not args.password_stdin and password != getpass.getpass("Repeat passphrase: "):
+                raise ValueError("Passphrases differ.")
+            if args.vault is None:
+                path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with Vault.create(path, password):
+                print(path)
+        else:
+            with Vault.open(path, password) as vault:
+                _print(_unlocked(args, vault))
+        return 0
+    except (OSError, EOFError, ValueError, KeyError, wave.Error, RuntimeError) as exc:
+        print(f"aitwin: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

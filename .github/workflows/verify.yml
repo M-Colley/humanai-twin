@@ -1,0 +1,51 @@
+name: Verify
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: "3.11"}
+          - {os: windows-latest, python: "3.12"}
+          - {os: macos-latest, python: "3.14"}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - name: Run tests with a virtual display
+        if: runner.os == 'Linux'
+        run: xvfb-run -a uv run pytest -q
+      - name: Run tests
+        if: runner.os != 'Linux'
+        run: uv run pytest -q
+      - name: Decode the pinned synthetic Aria recording
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          uv pip install --no-deps projectaria-tools==1.7.1
+          $env:AITWIN_ARIA_TEST_VRS = Join-Path $env:RUNNER_TEMP 'synthetic_video.vrs'
+          Invoke-WebRequest 'https://raw.githubusercontent.com/facebookresearch/projectaria_tools/e13fb966a443a7465b6fc0f68f7169bc0187a0b8/data/gen1/aria_digital_twin_test_data/synthetic_video.vrs' -OutFile $env:AITWIN_ARIA_TEST_VRS
+          uv run --no-sync pytest -q tests/test_aria.py
+      - run: uv run python scripts/evaluate.py
+      - run: uv run aitwin demo .research-output
+      - run: uv build
+
+  pretrained:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked --extra sense --extra semantic
+      - run: uv run --no-sync python scripts/prepare_models.py --dest .models vision speech semantic fixtures
+      - run: uv run --no-sync python scripts/verify_models.py .models --sensing --semantic
+      - run: uv run --no-sync python scripts/evaluate.py --semantic-model .models/semantic

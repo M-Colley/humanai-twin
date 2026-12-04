@@ -1,0 +1,88 @@
+{
+  "data": "synthetic",
+  "query": "Generate a picture of a stream in a forest",
+  "owners": {
+    "rowan": {
+      "brief": {
+        "query": "Generate a picture of a stream in a forest",
+        "text": "[491fffb7-8782-4b27-9626-2d490e8f0a82] An autumn forest stream ran past birch trees and ochre stones.",
+        "evidence_ids": [
+          "491fffb7-8782-4b27-9626-2d490e8f0a82"
+        ],
+        "evidence": [
+          {
+            "id": "491fffb7-8782-4b27-9626-2d490e8f0a82",
+            "description": "An autumn forest stream ran past birch trees and ochre stones.",
+            "reaction": "positive"
+          }
+        ],
+        "exclusions": [],
+        "scene": {
+          "subjects": [
+            "forest",
+            "stream"
+          ],
+          "controls": {
+            "season": "autumn",
+            "tree": "birch",
+            "rocks": true,
+            "palette": [
+              "#c88c4d",
+              "#9b7541",
+              "#617e76"
+            ]
+          },
+          "sources": {
+            "season": "491fffb7-8782-4b27-9626-2d490e8f0a82",
+            "tree": "491fffb7-8782-4b27-9626-2d490e8f0a82",
+            "rocks": "491fffb7-8782-4b27-9626-2d490e8f0a82",
+            "palette": "491fffb7-8782-4b27-9626-2d490e8f0a82"
+          }
+        }
+      },
+      "after_forgetting": "No eligible personal evidence matched."
+    },
+    "linden": {
+      "brief": {
+        "query": "Generate a picture of a stream in a forest",
+        "text": "[025e159a-d283-47ce-be8f-e4770412d236] At dusk the forest stream cut through snow beneath tall pines.",
+        "evidence_ids": [
+          "025e159a-d283-47ce-be8f-e4770412d236"
+        ],
+        "evidence": [
+          {
+            "id": "025e159a-d283-47ce-be8f-e4770412d236",
+            "description": "At dusk the forest stream cut through snow beneath tall pines.",
+            "reaction": "positive"
+          }
+        ],
+        "exclusions": [],
+        "scene": {
+          "subjects": [
+            "forest",
+            "stream"
+          ],
+          "controls": {
+            "season": "snow",
+            "tree": "pine",
+            "light": "dusk",
+            "rapids": true,
+            "palette": [
+              "#cbdde1",
+              "#33534b",
+              "#728ca6"
+            ]
+          },
+          "sources": {
+            "season": "025e159a-d283-47ce-be8f-e4770412d236",
+            "tree": "025e159a-d283-47ce-be8f-e4770412d236",
+            "light": "025e159a-d283-47ce-be8f-e4770412d236",
+            "rapids": "025e159a-d283-47ce-be8f-e4770412d236",
+            "palette": "025e159a-d283-47ce-be8f-e4770412d236"
+          }
+        }
+      },
+      "after_forgetting": "No eligible personal evidence matched."
+    }
+  }
+}

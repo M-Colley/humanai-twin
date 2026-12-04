@@ -1,0 +1,179 @@
+{
+  "dataset_sha256": "344f6003ffa76575d9f4ed3cf8ec18d4888ca1622658c2d95fd266014fcac0d6",
+  "versions": {
+    "python": "3.12.13",
+    "scikit-learn": "1.9.1",
+    "numpy": "2.5.5",
+    "Pillow": "13.0.0",
+    "cryptography": "51.0.1"
+  },
+  "metrics": {
+    "personal_top1": {
+      "passed": 12,
+      "total": 12
+    },
+    "lexical_top1": {
+      "passed": 6,
+      "total": 12
+    },
+    "semantic_top1": {
+      "passed": 10,
+      "total": 12
+    },
+    "citation_and_text_match": {
+      "passed": 12,
+      "total": 12
+    },
+    "unseen_topic_abstention": {
+      "passed": 8,
+      "total": 8
+    },
+    "semantic_unseen_topic_abstention": {
+      "passed": 8,
+      "total": 8
+    },
+    "challenge_retrieve": {
+      "passed": 0,
+      "total": 4
+    },
+    "semantic_challenge_retrieve": {
+      "passed": 4,
+      "total": 4
+    },
+    "challenge_abstain": {
+      "passed": 0,
+      "total": 4
+    },
+    "semantic_challenge_abstain": {
+      "passed": 4,
+      "total": 4
+    },
+    "before_arrival": {
+      "passed": 4,
+      "total": 4
+    },
+    "after_arrival": {
+      "passed": 4,
+      "total": 4
+    },
+    "foreign_owner_abstention": {
+      "passed": 12,
+      "total": 12
+    },
+    "creation_revoked": {
+      "passed": 4,
+      "total": 4
+    },
+    "semantic_permission_rebuild": {
+      "passed": 4,
+      "total": 4
+    },
+    "forgotten_after_reopen": {
+      "passed": 4,
+      "total": 4
+    },
+    "semantic_deleted_state_restored": {
+      "passed": 4,
+      "total": 4
+    },
+    "image_pair_agreement": {
+      "passed": 6,
+      "total": 6
+    }
+  },
+  "predictions": [
+    {
+      "owner": "fen",
+      "cue": "forest stream",
+      "expected": "fen.a1",
+      "personal": "fen.a1",
+      "lexical": "fen.a1"
+    },
+    {
+      "owner": "fen",
+      "cue": "rehearsal",
+      "expected": "fen.a2",
+      "personal": "fen.a2",
+      "lexical": "fen.a2"
+    },
+    {
+      "owner": "fen",
+      "cue": "pottery",
+      "expected": "fen.a3",
+      "personal": "fen.a3",
+      "lexical": "fen.a3"
+    },
+    {
+      "owner": "ridge",
+      "cue": "forest stream",
+      "expected": "ridge.b1",
+      "personal": "ridge.b1",
+      "lexical": "ridge.a1"
+    },
+    {
+      "owner": "ridge",
+      "cue": "rehearsal",
+      "expected": "ridge.b2",
+      "personal": "ridge.b2",
+      "lexical": "ridge.a2"
+    },
+    {
+      "owner": "ridge",
+      "cue": "pottery",
+      "expected": "ridge.b3",
+      "personal": "ridge.b3",
+      "lexical": "ridge.a3"
+    },
+    {
+      "owner": "mill",
+      "cue": "forest stream",
+      "expected": "mill.a1",
+      "personal": "mill.a1",
+      "lexical": "mill.a1"
+    },
+    {
+      "owner": "mill",
+      "cue": "rehearsal",
+      "expected": "mill.b2",
+      "personal": "mill.b2",
+      "lexical": "mill.a2"
+    },
+    {
+      "owner": "mill",
+      "cue": "pottery",
+      "expected": "mill.b3",
+      "personal": "mill.b3",
+      "lexical": "mill.a3"
+    },
+    {
+      "owner": "quay",
+      "cue": "forest stream",
+      "expected": "quay.b1",
+      "personal": "quay.b1",
+      "lexical": "quay.a1"
+    },
+    {
+      "owner": "quay",
+      "cue": "rehearsal",
+      "expected": "quay.a2",
+      "personal": "quay.a2",
+      "lexical": "quay.a2"
+    },
+    {
+      "owner": "quay",
+      "cue": "pottery",
+      "expected": "quay.a3",
+      "personal": "quay.a3",
+      "lexical": "quay.a3"
+    }
+  ],
+  "semantic": {
+    "threshold": 0.4,
+    "onnxruntime": "1.32.0",
+    "tokenizers": "0.23.3",
+    "checkpoint": {
+      "onnx/model.onnx": "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452",
+      "tokenizer.json": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+    }
+  }
+}

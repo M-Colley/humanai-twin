@@ -1,0 +1,174 @@
+import gc
+import io
+import wave
+
+import pytest
+from PIL import Image
+
+tk = pytest.importorskip("tkinter")
+
+desktop = pytest.importorskip("aitwin.desktop")
+
+
+@pytest.fixture(scope="module")
+def display():
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"A Tk display is required for the desktop checks: {exc}")
+    root.withdraw()
+    yield root
+    root.destroy()
+    gc.collect()
+
+
+@pytest.fixture
+def participant(tmp_path, monkeypatch, display):
+    root = tk.Toplevel(display)
+    root.withdraw()
+
+    def unexpected_device(*_args):
+        pytest.fail("A sensor was activated before the participant selected it.")
+
+    monkeypatch.setattr(desktop.capture, "camera_frame", unexpected_device)
+    monkeypatch.setattr(desktop.capture, "microphone_clip", unexpected_device)
+    monkeypatch.setattr(desktop.simpledialog, "askstring", lambda *a, **kw: "owner")
+    app = desktop.Desktop(root, tmp_path / "participant.db")
+    app.password.set("owner")
+    app.unlock(True)
+    root.update_idletasks()
+    try:
+        yield app
+    finally:
+        app.close()
+        gc.collect()
+
+
+def test_concurrent_edit_requires_review_before_saving_scene(participant, tmp_path, monkeypatch):
+    ui = participant.session
+    row = desktop.capture.observation("Pine forest", tags=["pine"], uses=["create"])
+    uid = ui.vault.add(row)
+    ui.load_draft(ui.vault.get(uid))
+    ui.query.set("forest")
+    ui.run_query(True)
+    with desktop.Vault.open(tmp_path / "participant.db", "owner") as second:
+        second.replace(uid, {**row, "description": "Birch forest", "tags": ["birch"]})
+    out = tmp_path / "updated.png"
+    monkeypatch.setattr(desktop.filedialog, "asksaveasfilename", lambda **kw: str(out))
+    ui.export()
+    assert not out.exists()
+    assert "tree = birch" in ui.results.get("1.0", "end")
+    with pytest.raises(ValueError, match="Reload"):
+        ui.save()
+    ui.export()
+    assert out.is_file()
+
+
+def test_participant_capture_recall_export_revoke_lock(participant, tmp_path, monkeypatch):
+    app = participant
+    ui = app.session
+    assert not app.password.get()
+    assert not ui.vault.records()
+    ui.preview("note")
+    ui.description.insert("1.0", "I saw a birch forest in snow.")
+    ui.tag_text.insert("1.0", "birch\nsnow")
+    ui.reaction.set("positive")
+    assert not any(flag.get() for flag in ui.permissions.values())
+    for flag in ui.permissions.values():
+        flag.set(True)
+    ui.save_button.invoke()
+    uid = ui.edit_id
+    assert ui.vault.get(uid)["tags"] == ["birch", "snow"]
+    ui.query.set("forest")
+    ui.run_query(False)
+    assert uid in ui.results.get("1.0", "end")
+    ui.run_query(True)
+    assert f"tree = birch [{uid}]" in ui.results.get("1.0", "end")
+    assert not ui.export_button.instate(["disabled"])
+    image = tmp_path / "scene.png"
+    monkeypatch.setattr(desktop.filedialog, "asksaveasfilename", lambda **kw: str(image))
+    ui.export_button.invoke()
+    with Image.open(image) as rendered:
+        assert rendered.format == "PNG"
+    ui.tree.selection_set(uid)
+    ui.review()
+    ui.permissions["create"].set(False)
+    ui.save_button.invoke()
+    assert ui.results.get("1.0", "end-1c") == ""
+    assert ui.export_button.instate(["disabled"])
+    ui.run_query(True)
+    assert uid not in ui.results.get("1.0", "end")
+    ui.run_query(False)
+    assert uid in ui.results.get("1.0", "end")
+    ui.tree.selection_set(uid)
+    monkeypatch.setattr(desktop.messagebox, "askyesno", lambda *a, **kw: False)
+    ui.forget()
+    assert ui.vault.get(uid)
+    monkeypatch.setattr(desktop.messagebox, "askyesno", lambda *a, **kw: True)
+    ui.forget()
+    assert not ui.vault.records()
+    ui.description.insert("1.0", "draft private text")
+    app.lock()
+    assert app.session is None and app.gate.winfo_exists()
+    assert not ui.winfo_exists()
+    assert not ui.query.get() and not ui.base and not ui.baseline[0]
+    app.password.set("owner")
+    app.unlock(False)
+    assert not app.session.vault.records()
+    assert app.session.description.get("1.0", "end-1c") == ""
+
+
+def test_device_previews_use_bounded_synthetic_media(participant, monkeypatch):
+    ui = participant.session
+    calls = []
+    image = io.BytesIO()
+    Image.new("RGB", (4, 4), "#334422").save(image, format="PNG")
+    audio = io.BytesIO()
+    with wave.open(audio, "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        wav.writeframes(b"\0\0" * 16000)
+
+    def camera():
+        calls.append("frame")
+        return image.getvalue()
+
+    def microphone(seconds):
+        calls.append(seconds)
+        return audio.getvalue()
+
+    monkeypatch.setattr(desktop.capture, "camera_frame", camera)
+    monkeypatch.setattr(desktop.capture, "microphone_clip", microphone)
+    ui.preview("camera")
+    assert calls == ["frame"]
+    assert ui.base["features"]["palette"] == ["#334422"]
+    assert not ui.vault.records()
+    ui.clear_features()
+    ui.save()
+    record = ui.vault.get(ui.edit_id)
+    assert record["features"] == {} and record["uses"] == []
+    ui.preview("microphone")
+    assert calls == ["frame", 5]
+    assert ui.base["features"]["duration_seconds"] == 1
+    assert len(ui.vault.records()) == 1
+    monkeypatch.setattr(desktop.messagebox, "askyesno", lambda *a, **kw: True)
+    ui.discard()
+    assert ui.description.get("1.0", "end-1c") == ""
+    assert len(ui.vault.records()) == 1
+
+
+def test_file_preview_model_selection_and_cancel(participant, tmp_path, monkeypatch):
+    ui = participant.session
+    image = tmp_path / "local.png"
+    Image.new("RGB", (8, 8), "green").save(image)
+    monkeypatch.setattr(desktop.filedialog, "askdirectory", lambda **kw: str(tmp_path))
+    ui.choose_model("image")
+    assert ui.models["image"] == str(tmp_path)
+    ui.clear_models()
+    monkeypatch.setattr(desktop.filedialog, "askopenfilename", lambda **kw: str(image))
+    ui.preview("image")
+    assert ui.base["modality"] == "image"
+    assert ui.base["features"]["palette"] == ["#008000"]
+    monkeypatch.setattr(desktop.messagebox, "askyesno", lambda *a, **kw: False)
+    ui.preview("note")
+    assert ui.base["modality"] == "image"
+    assert not ui.vault.records()

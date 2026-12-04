@@ -1,0 +1,99 @@
+{
+  "fixture": "Public dog photo, its mirror, one invented owner note and an unrelated digit recording.",
+  "photo_sha256": "f3f87bb8ab3c26c7ecfd3ac60421d7f32b0503d1d6c5baf8bac42ed93d86351a",
+  "wav_sha256": "dcfea5712c43a43ba7ae8083afb39d36993e5a69c46e88b68aaa72b65cb615bb",
+  "source_description": "Suggested visual description: The main visible objects are a white dog sitting on the grass, and there are plants behind the dog.\nSpeech transcript: one zero zero zero one nah no to i know zero one eight zero three",
+  "observations_approved": 2,
+  "source_ids": [
+    "4bf70e73-839f-4e94-8d62-08d4565e8da2",
+    "5ae200bf-bb82-4fd0-8f3f-f89dd8df6b1c"
+  ],
+  "comparison_id": "d428cd1f-2ac7-4d3f-978a-e2c15d097233",
+  "ranking": [
+    {
+      "id": "4bf70e73-839f-4e94-8d62-08d4565e8da2",
+      "score": 0.49128819576163213,
+      "base_score": 0.3893862534860504,
+      "choice_utility": 0.3642269795364276,
+      "feedback": [
+        {
+          "comparison_id": "d428cd1f-2ac7-4d3f-978a-e2c15d097233",
+          "effect": 0.36422697952054933
+        }
+      ]
+    },
+    {
+      "id": "5ae200bf-bb82-4fd0-8f3f-f89dd8df6b1c",
+      "score": 0.401428866170414,
+      "base_score": 0.543719695802164,
+      "choice_utility": -0.36422697953642746,
+      "feedback": [
+        {
+          "comparison_id": "d428cd1f-2ac7-4d3f-978a-e2c15d097233",
+          "effect": -0.36422697952054955
+        }
+      ]
+    }
+  ],
+  "generation": {
+    "model": "Flux2KleinPipeline",
+    "guide": {
+      "model": "directional-color-field-v1",
+      "evidence_ids": [
+        "4bf70e73-839f-4e94-8d62-08d4565e8da2",
+        "5ae200bf-bb82-4fd0-8f3f-f89dd8df6b1c"
+      ],
+      "weights": {
+        "4bf70e73-839f-4e94-8d62-08d4565e8da2": 0.5973876154392004,
+        "5ae200bf-bb82-4fd0-8f3f-f89dd8df6b1c": 0.4026123845607996
+      },
+      "size": 512,
+      "seed": 0,
+      "statistics": {
+        "frequency_mass": [
+          0.55859375,
+          0.16015625,
+          0.111328125,
+          0.052734375,
+          0.0419921875,
+          0.0400390625,
+          0.03515625
+        ],
+        "orientation_mass": [
+          0.2490234375,
+          0.07298932496707342,
+          0.12648679385953118,
+          0.03461113100876249,
+          0.2314453125,
+          0.03765449399123751,
+          0.16452883114046885,
+          0.08326067503292658
+        ],
+        "trend": [
+          -0.006086725964950024,
+          0.4375
+        ],
+        "color_count": 6
+      }
+    },
+    "evidence_ids": [
+      "4bf70e73-839f-4e94-8d62-08d4565e8da2",
+      "5ae200bf-bb82-4fd0-8f3f-f89dd8df6b1c"
+    ],
+    "weights": {
+      "4bf70e73-839f-4e94-8d62-08d4565e8da2": 0.5973876154392004,
+      "5ae200bf-bb82-4fd0-8f3f-f89dd8df6b1c": 0.4026123845607996
+    },
+    "seed": 0,
+    "size": 512,
+    "steps": 4,
+    "device": "cuda",
+    "prompt_tokens": 144
+  },
+  "png_sha256": "76e33c991998eda7f9971f6af530aff1ef592fc4b71e2e9e5c220b1061ebb03d",
+  "after_withdrawal_ids": [
+    "5ae200bf-bb82-4fd0-8f3f-f89dd8df6b1c"
+  ],
+  "dependent_choices_after_withdrawal": 0,
+  "python_network_attempts": 0
+}

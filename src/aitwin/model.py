@@ -61,7 +61,7 @@ def _limit(query, limit):
 class _Index:
     """Lexical retrieval with an owner-specific signed relevance feedback profile."""
 
-    def __init__(self, records, semantic, threshold, preference_weight):
+    def __init__(self, records, semantic, threshold, preference_weight, document_cache=None):
         self.records = records
         self.matrix = None
         self.semantic = semantic
@@ -71,7 +71,11 @@ class _Index:
         self.preference = np.zeros(len(records))
         documents = [" ".join([r["description"], *r["tags"]]) for r in records]
         if semantic is not None and documents:
-            self.dense = semantic.encode(documents)
+            self.dense = (
+                document_cache.encode(documents, semantic)
+                if document_cache is not None
+                else semantic.encode(documents)
+            )
         if not any(_tokens(d) for d in documents):
             return
         self.encoder = TfidfVectorizer(analyzer=_tokens, sublinear_tf=True)
@@ -87,7 +91,7 @@ class _Index:
         profile = self.matrix.T @ weights
         self.preference = self.matrix @ profile
 
-    def ranked(self, query):
+    def ranked(self, query, *, allowed_ids=None):
         if not self.records or not _tokens(query):
             return
         lexical = np.zeros(len(self.records))
@@ -104,6 +108,8 @@ class _Index:
             supported = semantic_similarity >= self.threshold
         scores = relevance * (1 + self.preference_weight * self.preference)
         eligible = np.flatnonzero(supported)
+        if allowed_ids is not None:
+            eligible = (i for i in eligible if self.records[i]["id"] in allowed_ids)
         ranked = sorted(eligible, key=lambda i: (-scores[i], self.records[i]["id"]))
         for i in ranked:
             yield {
@@ -133,6 +139,7 @@ class PersonalModel:
         semantic_model=None,
         semantic_threshold=0.4,
         preference_weight=0.25,
+        _document_cache=None,
     ):
         if not 0.0 < semantic_threshold <= 1.0:
             raise ValueError("The semantic similarity threshold must be in (0, 1].")
@@ -181,17 +188,44 @@ class PersonalModel:
             }
             for purpose in set(uses):
                 eligible[purpose].append(evidence)
-        self._recall = _Index(eligible["recall"], semantic, semantic_threshold, preference_weight)
+        if _document_cache is not None:
+            _document_cache.retain(
+                " ".join([r["description"], *r["tags"]])
+                for rows in eligible.values()
+                for r in rows
+            )
+        self._recall = _Index(
+            eligible["recall"], semantic, semantic_threshold, preference_weight, _document_cache
+        )
         self._create = (
             self._recall
             if eligible["create"] == eligible["recall"]
-            else _Index(eligible["create"], semantic, semantic_threshold, preference_weight)
+            else _Index(
+                eligible["create"],
+                semantic,
+                semantic_threshold,
+                preference_weight,
+                _document_cache,
+            )
         )
 
     def recall(self, query, limit=5):
         """Rank purpose-permitted episodes that pass the configured relevance gate."""
         _limit(query, limit)
         return list(islice(self._recall.ranked(query), limit))
+
+    def candidates(self, query, purpose, limit=32, *, allowed_ids=None):
+        """Return relevant source records in base ranking order for a personal activity."""
+        _limit(query, limit)
+        return list(islice(self.iter_candidates(query, purpose, allowed_ids=allowed_ids), limit))
+
+    def iter_candidates(self, query, purpose, *, allowed_ids=None):
+        """Yield every matching, permitted source in descending base-score and ID tie order."""
+        _limit(query, 1)
+        if purpose not in {"recall", "create"}:
+            raise ValueError("Choose recall or create.")
+        index = self._recall if purpose == "recall" else self._create
+        return index.ranked(query, allowed_ids=allowed_ids)
 
     def brief(self, query, limit=5):
         """Quote relevant observations and identify the basis of visual choices."""
@@ -205,22 +239,26 @@ class PersonalModel:
                 selected.append(hit)
             if len(selected) == len(excluded) == limit:
                 break
-        evidence = [
-            {"id": r["id"], "description": r["description"], "reaction": r["reaction"]}
-            for r in selected
-        ]
-        lines = [f"[{r['id']}] {r['description']}" for r in selected]
-        return {
-            "query": query,
-            "text": "\n".join(lines) or "No eligible personal evidence matched.",
-            "evidence_ids": [r["id"] for r in selected],
-            "evidence": evidence,
-            "exclusions": [
-                {"id": key, "reason": "Owner recorded a negative reaction to this episode."}
-                for key in excluded
-            ],
-            "scene": _scene_controls(query, selected),
-        }
+        return grounded_brief(query, selected, excluded)
+
+
+def grounded_brief(query, selected, excluded=()):
+    evidence = [
+        {"id": r["id"], "description": r["description"], "reaction": r["reaction"]}
+        for r in selected
+    ]
+    lines = [f"[{r['id']}] {r['description']}" for r in selected]
+    return {
+        "query": query,
+        "text": "\n".join(lines) or "No eligible personal evidence matched.",
+        "evidence_ids": [r["id"] for r in selected],
+        "evidence": evidence,
+        "exclusions": [
+            {"id": key, "reason": "Owner recorded a negative reaction to this episode."}
+            for key in excluded
+        ],
+        "scene": _scene_controls(query, selected),
+    }
 
 
 # The first matching ranked observation supplies each visual control.
@@ -310,6 +348,11 @@ def _tree(draw, x, y, height, shape, color):
 
 def render_scene(brief, path, *, allow_generic=False):
     """Create an exclusive PNG export. The renderer supports forest and stream cues."""
+    return save_generated_png(generate_scene(brief, allow_generic=allow_generic), path)
+
+
+def generate_scene(brief, *, allow_generic=False):
+    """Render the scene in memory until the owner publishes it."""
     if not brief["evidence_ids"]:
         raise ValueError("The scene requires eligible personal evidence.")
     scene = brief["scene"]
@@ -384,4 +427,4 @@ def render_scene(brief, path, *, allow_generic=False):
             draw.ellipse(
                 (x - size, y - size * 0.48, x + size, y), fill=_blend(bank, (83, 82, 76), 0.7)
             )
-    return save_generated_png(im, path)
+    return im

@@ -15,6 +15,13 @@ def _fit_text(tokenizer, text, limit, instruction):
 
 
 def render_flux(brief, model_dir, destination, *, seed=1, size=512, steps=4, device="cpu"):
+    if Path(destination).exists():
+        raise FileExistsError(destination)
+    image = generate_flux(brief, model_dir, seed=seed, size=size, steps=steps, device=device)
+    return save_generated_png(image, destination)
+
+
+def generate_flux(brief, model_dir, *, seed=1, size=512, steps=4, device="cpu"):
     """Load trusted local safetensors and condition generation on approved descriptions."""
     folder = Path(model_dir)
     if not (folder / "model_index.json").is_file():
@@ -26,8 +33,6 @@ def render_flux(brief, model_dir, destination, *, seed=1, size=512, steps=4, dev
         raise ValueError("Choose cpu, cuda or mps, and 1 to 64 diffusion steps.")
     if size % 16 or not 64 <= size <= 1024:
         raise ValueError("Choose a size divisible by 16 between 64 and 1024.")
-    if Path(destination).exists():
-        raise FileExistsError(destination)
     try:
         import torch
         from diffusers import FluxPipeline
@@ -74,4 +79,4 @@ def render_flux(brief, model_dir, destination, *, seed=1, size=512, steps=4, dev
             max_sequence_length=_T5_TOKEN_LIMIT,
             generator=torch.Generator("cpu").manual_seed(seed),
         ).images[0]
-    return save_generated_png(result, destination)
+    return result

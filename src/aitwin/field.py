@@ -18,6 +18,7 @@ import numpy as np
 from PIL import Image
 
 from . import capture
+from .episodes import review
 
 
 @dataclass(frozen=True)
@@ -30,10 +31,13 @@ class SessionPlan:
     microphone: int | None = None
     vision_model: Path | None = None
     speech_model: Path | None = None
+    visual_memory: bool = False
 
     def offsets(self):
         if self.mode not in {"image", "audio", "paired"}:
             raise ValueError("Choose image, audio or paired sampling.")
+        if self.visual_memory and self.mode == "audio":
+            raise ValueError("Visual memory requires image or paired sampling.")
         if (
             not 0 < self.duration <= 3600
             or not math.isfinite(self.interval)
@@ -155,12 +159,17 @@ def _encode(plan, image, audio):
     with ExitStack() as stack:
         visual = stack.enter_context(io.BytesIO(image)) if image is not None else None
         sound = stack.enter_context(io.BytesIO(audio)) if audio is not None else None
+        visual_options = {"visual_memory": True} if plan.visual_memory else {}
         if plan.mode == "image":
-            return capture.encode_image(visual, plan.vision_model)
+            return capture.encode_image(visual, plan.vision_model, **visual_options)
         if plan.mode == "audio":
             return capture.encode_audio(sound, plan.speech_model)
         return capture.encode_episode(
-            visual, sound, vision_model=plan.vision_model, speech_model=plan.speech_model
+            visual,
+            sound,
+            vision_model=plan.vision_model,
+            speech_model=plan.speech_model,
+            **visual_options,
         )
 
 
@@ -290,10 +299,25 @@ def add_arguments(parser):
     parser.add_argument("--microphone-index", type=int, help="default is the system input device")
     parser.add_argument("--vision-model", type=Path)
     parser.add_argument("--speech-model", type=Path)
+    parser.add_argument(
+        "--visual-memory",
+        action="store_true",
+        help="encode image color and structure for personal synthesis",
+    )
+    parser.add_argument(
+        "--episodes", action="store_true", help="group related samples into reviewable episodes"
+    )
+    parser.add_argument(
+        "--episode-text-model",
+        type=Path,
+        help="local MiniLM directory for text change detection with --episodes",
+    )
     parser.add_argument("--use", action="append", choices=capture.USES, default=[])
 
 
 def review_session(args, vault):
+    if args.episode_text_model is not None and not args.episodes:
+        raise ValueError("--episode-text-model requires --episodes.")
     plan = SessionPlan(
         args.mode,
         args.duration_seconds,
@@ -303,6 +327,7 @@ def review_session(args, vault):
         args.microphone_index,
         args.vision_model,
         args.speech_model,
+        args.visual_memory,
     )
     count = len(plan.offsets())
     print(f"{plan.mode} session: up to {count} drafts over {plan.duration:g} seconds.")
@@ -317,35 +342,16 @@ def review_session(args, vault):
     drafts, report = collect(plan, progress=print)
     print("Capture stopped. Device worker closed.")
     print(json.dumps(report, indent=2))
-    saved = []
-    completed = (slot for slot in report["slots"] if slot["status"] == "completed")
-    for draft, slot in zip(drafts, completed, strict=True):
-        draft["uses"] = [name for name in capture.USES if name in args.use]
-        while True:
-            print(json.dumps(draft, ensure_ascii=False, indent=2))
-            try:
-                choice = (
-                    input("Save / edit description / clear features / next / quit [s/e/c/N/q]: ")
-                    .strip()
-                    .lower()
-                )
-                if choice == "e":
-                    description = input("Replacement description: ").strip()
-                    if 0 < len(description) <= 32_000:
-                        draft["description"] = description
-                    else:
-                        print("Enter 1 to 32000 characters.")
-                elif choice == "c":
-                    draft["features"] = {}
-                elif choice == "s":
-                    uid = vault.add(draft)
-                    saved.append(uid)
-                    slot["saved_id"] = uid
-                    break
-                elif choice in ("", "n"):
-                    break
-                elif choice == "q":
-                    return {**report, "saved_ids": saved}
-            except (EOFError, KeyboardInterrupt):
-                return {**report, "saved_ids": saved}
-    return {**report, "saved_ids": saved}
+    completed = (i for i, slot in enumerate(report["slots"]) if slot["status"] == "completed")
+    result = review(
+        drafts,
+        vault,
+        slots=completed,
+        grouped=args.episodes,
+        default_uses=args.use,
+        max_gap_seconds=max(30.0, 1.5 * plan.interval),
+        semantic_model=args.episode_text_model,
+    )
+    for index, uid in result["slot_ids"].items():
+        report["slots"][index]["saved_id"] = uid
+    return {**report, **result}

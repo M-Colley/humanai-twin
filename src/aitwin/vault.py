@@ -13,7 +13,8 @@ import json
 import os
 import sqlite3
 import struct
-from collections.abc import Iterator
+from bisect import bisect_left
+from collections.abc import Iterable, Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Self
@@ -30,6 +31,18 @@ _NONCE_BYTES = 12
 
 class VaultError(ValueError):
     """The password, vault format, or authenticated contents are invalid."""
+
+
+class ReplayOverlapError(VaultError):
+    """A proposed source range spans existing episodes or both saved and new slots."""
+
+    def __init__(self, first, last, cuts, covered):
+        self.cuts = tuple(sorted(cuts))
+        intervals = ", ".join(f"{lo} through {hi}" if lo != hi else str(lo) for lo, hi in covered)
+        super().__init__(
+            f"Slots {first} through {last} cross earlier approvals at slots {intervals}. "
+            f"Review separate pieces starting at {', '.join(map(str, self.cuts))}."
+        )
 
 
 def _encode_record(record: dict) -> bytes:
@@ -85,6 +98,185 @@ def _new_file(path: Path) -> Iterator[None]:
         raise
 
 
+_PAGE_SIZE = 128
+_PAGE_ENTRY = struct.Struct(">16s32sBB")
+_REPLAY_SPAN = struct.Struct(">32sQQ")
+_SEGMENTED = b"HumanAI catalog v2\0"
+_EMPTY_ROOT = hashlib.sha256(b"empty catalog").digest()
+
+
+def _references(record: dict) -> tuple[bytes, ...]:
+    if record.get("kind") != "comparison" or "references" not in record:
+        return ()
+    refs = record["references"]
+    try:
+        if not isinstance(refs, list) or not 1 <= len(refs) <= 255:
+            raise ValueError
+        ids = tuple(UUID(item["id"]).bytes for item in refs)
+        if len(set(ids)) != len(ids):
+            raise ValueError
+    except (TypeError, KeyError, ValueError, AttributeError) as exc:
+        raise ValueError("A comparison needs 1 to 255 distinct source UUIDs.") from exc
+    return ids
+
+
+def _same_snapshot(first, second):
+    # Python equality treats True, 1 and 1.0 as equal. An owner edit may change any JSON type.
+    return json.dumps(first, sort_keys=True) == json.dumps(second, sort_keys=True)
+
+
+class _Catalog:
+    """In-memory mapping authenticated from ordered inventory pages and sealed row digests."""
+
+    def __init__(self, version):
+        self.version = version
+        self.revision = ""
+        self.pages: list[dict[bytes, bytes]] = []
+        self.locations: dict[bytes, int] = {}
+        self.parents: dict[bytes, tuple[bytes, ...]] = {}
+        self.children: dict[bytes, set[bytes]] = {}
+        self.ingest_keys: dict[bytes, bytes] = {}
+        self.ingested: dict[bytes, bytes] = {}
+        self.source_spans: dict[bytes, tuple[bytes, int, int]] = {}
+        self.stream_ranges: dict[bytes, list[tuple[int, int, bytes]]] = {}
+        self.hash_levels: list[list[bytes]] = []
+
+    @property
+    def root(self):
+        return self.hash_levels[-1][0] if self.hash_levels else _EMPTY_ROOT
+
+    def page_changed(self, number, sealed):
+        index = number
+        digest = hashlib.sha256(b"\x00" + sealed).digest()
+        level = 0
+        while True:
+            if level == len(self.hash_levels):
+                self.hash_levels.append([])
+            nodes = self.hash_levels[level]
+            if index == len(nodes):
+                nodes.append(digest)
+            else:
+                nodes[index] = digest
+            if len(nodes) == 1:
+                break
+            left = index - index % 2
+            right = nodes[left + 1] if left + 1 < len(nodes) else bytes(32)
+            digest = hashlib.sha256(b"\x01" + nodes[left] + right).digest()
+            index //= 2
+            level += 1
+
+    def append_page(self):
+        if not self.pages or len(self.pages[-1]) >= _PAGE_SIZE:
+            self.pages.append({})
+        return len(self.pages) - 1
+
+    def bind(self, uid, refs):
+        for source in self.parents.pop(uid, ()):
+            self.children[source].remove(uid)
+            if not self.children[source]:
+                del self.children[source]
+        if refs:
+            self.parents[uid] = refs
+            for source in refs:
+                self.children.setdefault(source, set()).add(uid)
+
+    def overlaps(self, stream, first, last):
+        rows = self.stream_ranges.get(stream, ())
+        index = max(0, bisect_left(rows, (first,)) - 1)
+        while index < len(rows) and rows[index][0] <= last:
+            if rows[index][1] >= first:
+                yield rows[index]
+            index += 1
+
+    def match_span(self, key, span):
+        _, first, last = span
+        overlaps = list(self.overlaps(*span))
+        if not overlaps:
+            return None
+        if len(overlaps) == 1:
+            lo, hi, uid = overlaps[0]
+            if lo <= first and last <= hi:
+                key_owner = self.ingested.get(key, uid)
+                same_range = (lo, hi) == (first, last)
+                if key_owner != uid or (same_range and self.ingest_keys[uid] != key):
+                    raise VaultError(
+                        "Source timing changed for this recording. Use a distinct stream name for another recording."
+                    )
+                return uid
+        cuts = {i for lo, hi, _ in overlaps for i in (lo, hi + 1) if first < i <= last}
+        covered = [(max(first, lo), min(last, hi)) for lo, hi, _ in overlaps]
+        return ReplayOverlapError(first, last, cuts, covered)
+
+    def bind_span(self, uid, span):
+        stream, first, last = span
+        if first > last or uid in self.source_spans or next(self.overlaps(*span), None):
+            raise VaultError("Overlapping or invalid replay slots in inventory.")
+        rows = self.stream_ranges.setdefault(stream, [])
+        rows.insert(bisect_left(rows, (first,)), (first, last, uid))
+        self.source_spans[uid] = span
+
+    def unbind_span(self, uid):
+        span = self.source_spans.pop(uid, None)
+        if span:
+            stream, first, _ = span
+            rows = self.stream_ranges[stream]
+            rows.pop(bisect_left(rows, (first,)))
+            if not rows:
+                del self.stream_ranges[stream]
+
+    def put(self, page, uid, token, refs, ingest_key=None, span=None):
+        self.pages[page][uid] = token
+        self.locations[uid] = page
+        self.bind(uid, refs)
+        if ingest_key is not None:
+            if ingest_key in self.ingested:
+                raise VaultError("Duplicate replay fingerprint in inventory.")
+            self.ingested[ingest_key] = uid
+            self.ingest_keys[uid] = ingest_key
+            if span:
+                self.bind_span(uid, span)
+
+    def unpack(self, number, data):
+        self.pages.append({})
+        offset = 0
+        while offset < len(data):
+            if len(data) - offset < _PAGE_ENTRY.size or len(self.pages[number]) >= _PAGE_SIZE:
+                raise VaultError("Invalid inventory page.")
+            uid, token, count, flags = _PAGE_ENTRY.unpack_from(data, offset)
+            offset += _PAGE_ENTRY.size
+            if flags not in (0, 1, 2):
+                raise VaultError("Invalid inventory page flags.")
+            key = data[offset : offset + 32] if flags else None
+            offset += 32 if flags else 0
+            span = None
+            if flags == 2:
+                if offset + _REPLAY_SPAN.size > len(data):
+                    raise VaultError("Incomplete replay slot range.")
+                span = _REPLAY_SPAN.unpack_from(data, offset)
+                offset += _REPLAY_SPAN.size
+            end = offset + count * 16
+            if end > len(data) or uid in self.locations:
+                raise VaultError("Invalid inventory page entry.")
+            refs = tuple(data[i : i + 16] for i in range(offset, end, 16))
+            self.put(number, uid, token, refs, key, span)
+            offset = end
+
+    def pack(self, number):
+        result = bytearray()
+        for uid, token in self.pages[number].items():
+            refs = self.parents.get(uid, ())
+            key = self.ingest_keys.get(uid)
+            span = self.source_spans.get(uid)
+            flags = 2 if span else int(key is not None)
+            result.extend(_PAGE_ENTRY.pack(uid, token, len(refs), flags))
+            if key is not None:
+                result.extend(key)
+            if span:
+                result.extend(_REPLAY_SPAN.pack(*span))
+            result.extend(b"".join(refs))
+        return bytes(result)
+
+
 class Vault:
     """Store encoded observations under an owner-supplied password."""
 
@@ -93,10 +285,11 @@ class Vault:
         self._cipher: AESGCM | None = cipher
         self._salt = salt
         self._verified_version: int | None = None
+        self._catalog: _Catalog | None = None
 
     @classmethod
     def create(cls, path: str | Path, password: str | bytes) -> Vault:
-        """Create a new vault at an unused path in an existing directory."""
+        """Create a segmented vault at an unused path in an existing directory."""
         path = Path(path)
         salt = os.urandom(16)
         cipher = _cipher(password, salt)
@@ -104,26 +297,30 @@ class Vault:
             vault = cls(_connect(path), cipher, salt)
             try:
                 with vault._transaction(write=True):
-                    vault._db.execute(
-                        "CREATE TABLE header (id INTEGER PRIMARY KEY CHECK (id = 1), "
-                        "salt BLOB NOT NULL, inventory BLOB NOT NULL)"
-                    )
-                    vault._db.execute(
-                        "CREATE TABLE experiences (token BLOB PRIMARY KEY, "
-                        "sealed BLOB NOT NULL) WITHOUT ROWID"
-                    )
-                    vault._db.execute(
-                        "INSERT INTO header VALUES (1, ?, ?)",
-                        (salt, vault._seal(b"", b"inventory")),
-                    )
+                    vault._initialize()
             except BaseException:
                 vault.close()
                 raise
         return vault
 
+    def _initialize(self):
+        self._db.execute(
+            "CREATE TABLE header (id INTEGER PRIMARY KEY CHECK (id = 1), "
+            "salt BLOB NOT NULL, inventory BLOB NOT NULL)"
+        )
+        self._db.execute(
+            "CREATE TABLE experiences (token BLOB PRIMARY KEY, sealed BLOB NOT NULL) WITHOUT ROWID"
+        )
+        self._db.execute(
+            "CREATE TABLE segments (number INTEGER PRIMARY KEY, sealed BLOB NOT NULL)"
+        )
+        self._db.execute("INSERT INTO header VALUES (1, ?, ?)", (self._salt, b""))
+        self._catalog = _Catalog(2)
+        self._write_inventory(set())
+
     @classmethod
     def open(cls, path: str | Path, password: str | bytes) -> Vault:
-        """Unlock an existing vault and verify its complete ciphertext inventory."""
+        """Unlock and authenticate a legacy or a segmented vault."""
         path = Path(path)
         if not path.exists():
             raise FileNotFoundError(path)
@@ -151,8 +348,14 @@ class Vault:
             with self._db:
                 self._db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 yield
-        except sqlite3.DatabaseError as exc:
-            raise VaultError("Vault database operation failed.") from exc
+        except BaseException as exc:
+            # The in-memory tree may have been updated before a statement or commit failed.
+            if write or not isinstance(exc, KeyError):
+                self._catalog = None
+                self._verified_version = None
+            if isinstance(exc, sqlite3.DatabaseError):
+                raise VaultError("Vault database operation failed.") from exc
+            raise
 
     def _seal(self, data: bytes, label: bytes) -> bytes:
         assert self._cipher is not None
@@ -170,50 +373,118 @@ class Vault:
         except InvalidTag as exc:
             raise VaultError("Vault password or data failed authentication.") from exc
 
-    def _inventory(self) -> dict[bytes, bytes]:
-        row = self._db.execute("SELECT salt, inventory FROM header WHERE id = 1").fetchone()
-        if row is None or row[0] != self._salt:
-            raise VaultError("Missing or modified vault header.")
-        data = self._unseal(row[1], b"inventory")
-        if len(data) % _INVENTORY_ENTRY.size:
-            raise VaultError("Invalid vault inventory.")
-        entries = dict(_INVENTORY_ENTRY.iter_unpack(data))
-        if len(entries) * _INVENTORY_ENTRY.size != len(data):
-            raise VaultError("Duplicate record in vault inventory.")
-        # SQLite changes this connection-local counter after another connection commits.
+    def _inventory(self) -> _Catalog:
         version = self._db.execute("PRAGMA data_version").fetchone()[0]
-        if version != self._verified_version:
-            self._check_rows(entries)
-            self._verified_version = version
-        return entries
-
-    def _write_inventory(self, entries: dict[bytes, bytes]) -> None:
-        data = b"".join(_INVENTORY_ENTRY.pack(*entry) for entry in entries.items())
-        self._db.execute(
-            "UPDATE header SET inventory = ? WHERE id = 1",
-            (self._seal(data, b"inventory"),),
-        )
-
-    def _check_rows(self, entries: dict[bytes, bytes]) -> None:
-        expected = set(entries.values())
+        if self._verified_version == version and self._catalog is not None:
+            return self._catalog
+        row = self._db.execute("SELECT salt, inventory FROM header WHERE id=1").fetchone()
+        if row is None or row[0] != self._salt or not isinstance(row[1], bytes):
+            raise VaultError("Invalid vault header.")
+        header = row[1]
+        if header.startswith(_SEGMENTED):
+            catalog = _Catalog(2)
+            root = self._unseal(header[len(_SEGMENTED) :], b"index/root")
+            for number, sealed in self._db.execute(
+                "SELECT number, sealed FROM segments ORDER BY number"
+            ):
+                if number != len(catalog.pages):
+                    raise VaultError("Missing inventory page.")
+                page = self._unseal(sealed, b"index/page/" + number.to_bytes(8, "big"))
+                catalog.unpack(number, page)
+                catalog.page_changed(number, sealed)
+            if root != len(catalog.pages).to_bytes(8, "big") + catalog.root:
+                raise VaultError("Inventory root failed authentication.")
+        else:
+            catalog = _Catalog(1)
+            data = self._unseal(header, b"inventory")
+            if len(data) % _INVENTORY_ENTRY.size:
+                raise VaultError("Invalid legacy inventory.")
+            for uid, token in _INVENTORY_ENTRY.iter_unpack(data):
+                if uid in catalog.locations:
+                    raise VaultError("Duplicate inventory entry.")
+                catalog.put(catalog.append_page(), uid, token, ())
+        expected = {token: uid for page in catalog.pages for uid, token in page.items()}
+        if len(expected) != len(catalog.locations):
+            raise VaultError("Duplicate encrypted row.")
+        legacy_refs = {}
         for token, sealed in self._db.execute("SELECT token, sealed FROM experiences"):
+            uid = expected.pop(token, None)
             if (
-                token not in expected
+                uid is None
                 or not isinstance(sealed, bytes)
                 or hashlib.sha256(sealed).digest() != token
             ):
                 raise VaultError("Vault row failed inventory verification.")
-            expected.remove(token)
-        if expected:
+            if catalog.version == 1:
+                record = json.loads(self._unseal(sealed, b"record/" + uid))
+                # Version 1 allowed arbitrary JSON in fields now used for comparison provenance.
+                try:
+                    refs = _references(record)
+                except ValueError:
+                    continue
+                if refs:
+                    legacy_refs[uid] = refs
+        for uid, refs in legacy_refs.items():
+            if all(source in catalog.locations and source not in legacy_refs for source in refs):
+                catalog.bind(uid, refs)
+        if expected or not catalog.children.keys() <= catalog.locations.keys():
             raise VaultError("Vault is missing an authenticated record.")
+        catalog.revision = hashlib.sha256(header).hexdigest()
+        self._catalog, self._verified_version = catalog, version
+        return catalog
 
-    def _read(self, uid: bytes, entries: dict[bytes, bytes]) -> dict:
-        identifier = str(UUID(bytes=uid))
-        if uid not in entries:
-            raise KeyError(identifier)
-        token = entries[uid]
+    @property
+    def format_version(self) -> int:
+        """Return 1 for the original flat inventory and 2 for authenticated pages."""
+        with self._transaction():
+            return self._inventory().version
+
+    def revision(self) -> str:
+        """Return the opaque digest of the current authenticated inventory header."""
+        with self._transaction():
+            return self._inventory().revision
+
+    @contextmanager
+    def guard_revision(self, expected: str) -> Iterator[None]:
+        """Reserve a matching revision during a short external publication step."""
+        with self._transaction(write=True):
+            if self._inventory().revision != expected:
+                raise VaultError(
+                    "The vault changed. Reload its current evidence before exporting."
+                )
+            yield
+
+    def _write_inventory(self, dirty):
+        catalog = self._catalog
+        assert catalog is not None
+        if catalog.version == 1:
+            data = b"".join(
+                _INVENTORY_ENTRY.pack(uid, token)
+                for page in catalog.pages
+                for uid, token in page.items()
+            )
+            header = self._seal(data, b"inventory")
+        else:
+            for number in sorted(dirty):
+                sealed = self._seal(
+                    catalog.pack(number), b"index/page/" + number.to_bytes(8, "big")
+                )
+                self._db.execute(
+                    "INSERT INTO segments VALUES (?, ?) ON CONFLICT(number) DO UPDATE SET sealed=excluded.sealed",
+                    (number, sealed),
+                )
+                catalog.page_changed(number, sealed)
+            root = len(catalog.pages).to_bytes(8, "big") + catalog.root
+            header = _SEGMENTED + self._seal(root, b"index/root")
+        self._db.execute("UPDATE header SET inventory=? WHERE id=1", (header,))
+        catalog.revision = hashlib.sha256(header).hexdigest()
+
+    def _read(self, uid, catalog):
+        if uid not in catalog.locations:
+            raise KeyError(str(UUID(bytes=uid)))
+        token = catalog.pages[catalog.locations[uid]][uid]
         row = self._db.execute(
-            "SELECT sealed FROM experiences WHERE token = ?", (token,)
+            "SELECT sealed FROM experiences WHERE token=?", (token,)
         ).fetchone()
         if (
             row is None
@@ -222,26 +493,14 @@ class Vault:
         ):
             raise VaultError("Vault record failed inventory verification.")
         record = json.loads(self._unseal(row[0], b"record/" + uid))
-        record["id"] = identifier
+        record["id"] = str(UUID(bytes=uid))
         return record
 
-    def _insert(self, uid: bytes, data: bytes) -> bytes:
+    def _insert(self, uid, data):
         sealed = self._seal(data, b"record/" + uid)
         token = hashlib.sha256(sealed).digest()
         self._db.execute("INSERT INTO experiences VALUES (?, ?)", (token, sealed))
         return token
-
-    def add(self, record: dict) -> str:
-        """Append a JSON descriptor and return its generated UUID."""
-        data = _encode_record(record)
-        uid = uuid4()
-        with self._transaction(write=True):
-            entries = self._inventory()
-            if uid.bytes in entries:
-                raise VaultError("Record UUID collision.")
-            entries[uid.bytes] = self._insert(uid.bytes, data)
-            self._write_inventory(entries)
-        return str(uid)
 
     @staticmethod
     def _uid(identifier: str) -> bytes:
@@ -250,59 +509,226 @@ class Vault:
         except (AttributeError, TypeError, ValueError) as exc:
             raise KeyError(identifier) from exc
 
+    @staticmethod
+    def _check_refs(catalog, refs):
+        if any(source not in catalog.locations or source in catalog.parents for source in refs):
+            raise VaultError(
+                "Every comparison reference must identify a current source observation."
+            )
+
+    def _append(self, catalog, record, dirty, ingest_key=None, span=None):
+        data = _encode_record(record)
+        refs = _references(record)
+        self._check_refs(catalog, refs)
+        uid = uuid4()
+        if uid.bytes in catalog.locations:
+            raise VaultError("Record UUID collision.")
+        page = catalog.append_page()
+        catalog.put(page, uid.bytes, self._insert(uid.bytes, data), refs, ingest_key, span)
+        dirty.add(page)
+        return str(uid)
+
+    def add(self, record: dict) -> str:
+        """Append one JSON descriptor."""
+        return self.add_many([record])[0]
+
+    def add_once(self, record: dict, *, ingest_key: str, source_span=None) -> tuple[str, bool]:
+        """Import once per key or previously approved span of an immutable recording."""
+        try:
+            key = bytes.fromhex(ingest_key)
+            if len(key) != 32 or key.hex() != ingest_key:
+                raise ValueError
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Supply a lowercase 64-digit hexadecimal ingest key.") from exc
+        span = None
+        if source_span is not None:
+            try:
+                stream_hex, first, last = source_span
+                stream = bytes.fromhex(stream_hex)
+                if (
+                    len(stream) != 32
+                    or stream.hex() != stream_hex
+                    or type(first) is not int
+                    or type(last) is not int
+                    or not 0 <= first <= last < 2**64
+                ):
+                    raise ValueError
+            except (ValueError, TypeError) as exc:
+                raise ValueError(
+                    "Supply a stream digest and an inclusive nonnegative slot range."
+                ) from exc
+            span = (stream, first, last)
+        with self._transaction(write=True):
+            catalog = self._inventory()
+            if catalog.version != 2:
+                raise VaultError(
+                    "Migrate this vault to a new segmented file before replay import."
+                )
+            resolved = catalog.match_span(key, span) if span else None
+            if not isinstance(resolved, ReplayOverlapError):
+                existing = catalog.ingested.get(key)
+                if resolved is not None:
+                    return str(UUID(bytes=resolved)), False
+                if existing is not None:
+                    if span:
+                        # Bind an exact match from an earlier key-only format to this recording.
+                        if existing in catalog.source_spans:
+                            raise VaultError(
+                                "This replay fingerprint already belongs to another source range."
+                            )
+                        catalog.bind_span(existing, span)
+                        self._write_inventory({catalog.locations[existing]})
+                    return str(UUID(bytes=existing)), False
+                dirty = set()
+                identifier = self._append(catalog, record, dirty, key, span)
+                self._write_inventory(dirty)
+                return identifier, True
+        # A crossing range is routine review, so finish its unchanged transaction with the
+        # verified catalog intact. Only actual rollback failures invalidate the cache.
+        raise resolved
+
+    def add_many(self, records: Iterable[dict]) -> list[str]:
+        """Append a batch atomically, in order. A failure rolls back the entire batch."""
+        with self._transaction(write=True):
+            catalog = self._inventory()
+            dirty = set()
+            result = [self._append(catalog, record, dirty) for record in records]
+            if dirty:
+                self._write_inventory(dirty)
+            return result
+
+    def add_checked(
+        self, record: dict, *, expected: list[dict], expected_revision: str | None = None
+    ) -> str:
+        """Append only if all previously displayed sources still match within the transaction."""
+        with self._transaction(write=True):
+            catalog = self._inventory()
+            if expected_revision is not None and catalog.revision != expected_revision:
+                raise VaultError("The vault changed. Reload the observations before saving.")
+            checked = set()
+            for snapshot in expected:
+                uid = self._uid(snapshot["id"])
+                if uid not in catalog.locations or not _same_snapshot(
+                    self._read(uid, catalog), snapshot
+                ):
+                    raise VaultError("A source changed. Reload the observations before saving.")
+                checked.add(uid)
+            if not set(_references(record)) <= checked:
+                raise VaultError("Include each comparison source in the expected snapshots.")
+            dirty = set()
+            identifier = self._append(catalog, record, dirty)
+            self._write_inventory(dirty)
+            return identifier
+
     def get(self, identifier: str) -> dict:
-        """Return one authenticated descriptor with its ID, or raise KeyError."""
-        uid = self._uid(identifier)
         with self._transaction():
-            return self._read(uid, self._inventory())
+            return self._read(self._uid(identifier), self._inventory())
 
     def records(self) -> list[dict]:
-        """Return an in-memory snapshot in capture order."""
+        """Return an authenticated snapshot in insertion order."""
+        return self.records_with_revision()[1]
+
+    def records_with_revision(self) -> tuple[str, list[dict]]:
+        """Read one revision and all of its records within one SQLite snapshot."""
         with self._transaction():
-            entries = self._inventory()
-            if self._db.execute("SELECT count(*) FROM experiences").fetchone()[0] != len(entries):
-                raise VaultError("Vault record count differs from its inventory.")
-            return [self._read(uid, entries) for uid in entries]
+            catalog = self._inventory()
+            records = [self._read(uid, catalog) for page in catalog.pages for uid in page]
+            return catalog.revision, records
 
     def backup(self, path: str | Path) -> None:
-        """Copy a consistent encrypted snapshot to a new, unused local path."""
-        path = Path(path)
+        """Copy a consistent encrypted snapshot to an unused path."""
         with self._transaction():
             self._inventory()
-            with _new_file(path), closing(_connect(path)) as destination:
+            with _new_file(Path(path)), closing(_connect(Path(path))) as destination:
                 self._db.backup(destination)
 
+    def migrate(self, destination: str | Path) -> None:
+        """Export a compact segmented copy with the same password, UUIDs and insertion order."""
+        destination = Path(destination)
+        with self._transaction():
+            original = self._inventory()
+            assert self._cipher is not None
+            with _new_file(destination), closing(_connect(destination)) as db:
+                copy = Vault(db, self._cipher, self._salt)
+                with copy._transaction(write=True):
+                    copy._initialize()
+                    catalog = copy._catalog
+                    assert catalog is not None
+                    for page in original.pages:
+                        for uid, token in page.items():
+                            (sealed,) = self._db.execute(
+                                "SELECT sealed FROM experiences WHERE token=?", (token,)
+                            ).fetchone()
+                            db.execute("INSERT INTO experiences VALUES (?, ?)", (token, sealed))
+                            catalog.put(
+                                catalog.append_page(),
+                                uid,
+                                token,
+                                original.parents.get(uid, ()),
+                                original.ingest_keys.get(uid),
+                                original.source_spans.get(uid),
+                            )
+                    copy._write_inventory(range(len(catalog.pages)))
+
+    def _remove(self, catalog, uid, dirty):
+        page = catalog.locations.pop(uid)
+        token = catalog.pages[page].pop(uid)
+        self._db.execute("DELETE FROM experiences WHERE token=?", (token,))
+        catalog.bind(uid, ())
+        catalog.unbind_span(uid)
+        key = catalog.ingest_keys.pop(uid, None)
+        if key is not None:
+            del catalog.ingested[key]
+        dirty.add(page)
+
+    def _clear_dependents(self, catalog, uid, dirty):
+        for child in tuple(catalog.children.get(uid, ())):
+            self._remove(catalog, child, dirty)
+
     def replace(self, identifier: str, record: dict, *, expected: dict | None = None) -> None:
-        """Replace in place. Pass the previously read record to reject a stale edit."""
+        """Replace one source and invalidate dependent comparisons in the same transaction."""
         data = _encode_record(record)
         uid = self._uid(identifier)
         with self._transaction(write=True):
-            entries = self._inventory()
-            current = self._read(uid, entries)
-            if expected is not None and current != expected:
+            catalog = self._inventory()
+            current = self._read(uid, catalog)
+            if expected is not None and not _same_snapshot(current, expected):
                 raise VaultError("This experience changed. Reload it before saving your edits.")
-            self._db.execute("DELETE FROM experiences WHERE token = ?", (entries[uid],))
-            entries[uid] = self._insert(uid, data)
-            self._write_inventory(entries)
+            del current["id"]
+            if _same_snapshot(current, record):
+                return
+            refs = _references(record)
+            self._check_refs(catalog, refs)
+            if uid in refs:
+                raise VaultError("A comparison cannot reference itself.")
+            page = catalog.locations[uid]
+            dirty = {page}
+            self._clear_dependents(catalog, uid, dirty)
+            self._db.execute("DELETE FROM experiences WHERE token=?", (catalog.pages[page][uid],))
+            catalog.put(page, uid, self._insert(uid, data), refs)
+            self._write_inventory(dirty)
 
     def forget(self, identifier: str) -> bool:
-        """Delete a descriptor. Return False if the ID does not exist."""
+        """Remove a source and its dependent comparisons atomically."""
         try:
             uid = self._uid(identifier)
         except KeyError:
             return False
         with self._transaction(write=True):
-            entries = self._inventory()
-            if uid not in entries:
+            catalog = self._inventory()
+            if uid not in catalog.locations:
                 return False
-            self._read(uid, entries)
-            self._db.execute("DELETE FROM experiences WHERE token = ?", (entries.pop(uid),))
-            self._write_inventory(entries)
-        return True
+            self._read(uid, catalog)
+            dirty = set()
+            self._clear_dependents(catalog, uid, dirty)
+            self._remove(catalog, uid, dirty)
+            self._write_inventory(dirty)
+            return True
 
     def close(self) -> None:
         self._db.close()
         self._cipher = None
+        self._catalog = None
 
     def __enter__(self) -> Self:
         if self._cipher is None:

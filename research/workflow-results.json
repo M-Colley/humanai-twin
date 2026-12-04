@@ -1,0 +1,302 @@
+{
+  "protocol": "contextual-visual-transfer-v1",
+  "environment": {
+    "python": "3.12.13",
+    "scikit-learn": "1.9.1",
+    "numpy": "2.5.5",
+    "Pillow": "13.0.0",
+    "cryptography": "51.0.1"
+  },
+  "synthetic_owners": 6,
+  "fixture_pairs": 3,
+  "context_queries": 12,
+  "untaught_top1_correct": 6,
+  "taught_top1_correct": 12,
+  "generated_layout_correct": 12,
+  "checks_passed": 168,
+  "failures": [],
+  "trials": [
+    {
+      "variant": 0,
+      "reversed_owner_choices": false,
+      "untaught_top1_correct": 1,
+      "layouts": {
+        "vertical": {
+          "target_weight": 0.681499,
+          "target_weight_after_60_more_days": 0.56463,
+          "pixel_gradient_balance": 0.186872
+        },
+        "horizontal": {
+          "target_weight": 0.681499,
+          "target_weight_after_60_more_days": 0.56463,
+          "pixel_gradient_balance": -0.183208
+        }
+      },
+      "checks": {
+        "future_experiences_hidden": true,
+        "equal_baseline": true,
+        "corrected_captions_equal": true,
+        "audio_visual_channels_saved": true,
+        "decision_sources_only_in_lesson": true,
+        "vertical_top1": true,
+        "vertical_decision_provenance": true,
+        "vertical_render_evidence": true,
+        "vertical_render_weights": true,
+        "vertical_generated_orientation": true,
+        "vertical_purpose_isolation": true,
+        "vertical_decay": true,
+        "horizontal_top1": true,
+        "horizontal_decision_provenance": true,
+        "horizontal_render_evidence": true,
+        "horizontal_render_weights": true,
+        "horizontal_generated_orientation": true,
+        "horizontal_purpose_isolation": true,
+        "horizontal_decay": true,
+        "recent_opposing_choice_changes_same_activity": true,
+        "later_choice_excluded_from_earlier_cutoff": true,
+        "forgetting_recent_choice_restores_old_preference": true,
+        "decisions_removed_on_withdrawal": true,
+        "vertical_baseline_pixels_restored": true,
+        "vertical_baseline_restored": true,
+        "horizontal_baseline_pixels_restored": true,
+        "horizontal_baseline_restored": true,
+        "old_choices_stay_deleted_after_restoring_permission": true
+      }
+    },
+    {
+      "variant": 0,
+      "reversed_owner_choices": true,
+      "untaught_top1_correct": 1,
+      "layouts": {
+        "horizontal": {
+          "target_weight": 0.681499,
+          "target_weight_after_60_more_days": 0.56463,
+          "pixel_gradient_balance": -0.183208
+        },
+        "vertical": {
+          "target_weight": 0.681499,
+          "target_weight_after_60_more_days": 0.56463,
+          "pixel_gradient_balance": 0.186872
+        }
+      },
+      "checks": {
+        "future_experiences_hidden": true,
+        "equal_baseline": true,
+        "corrected_captions_equal": true,
+        "audio_visual_channels_saved": true,
+        "decision_sources_only_in_lesson": true,
+        "horizontal_top1": true,
+        "horizontal_decision_provenance": true,
+        "horizontal_render_evidence": true,
+        "horizontal_render_weights": true,
+        "horizontal_generated_orientation": true,
+        "horizontal_purpose_isolation": true,
+        "horizontal_decay": true,
+        "vertical_top1": true,
+        "vertical_decision_provenance": true,
+        "vertical_render_evidence": true,
+        "vertical_render_weights": true,
+        "vertical_generated_orientation": true,
+        "vertical_purpose_isolation": true,
+        "vertical_decay": true,
+        "recent_opposing_choice_changes_same_activity": true,
+        "later_choice_excluded_from_earlier_cutoff": true,
+        "forgetting_recent_choice_restores_old_preference": true,
+        "decisions_removed_on_withdrawal": true,
+        "horizontal_baseline_pixels_restored": true,
+        "horizontal_baseline_restored": true,
+        "vertical_baseline_pixels_restored": true,
+        "vertical_baseline_restored": true,
+        "old_choices_stay_deleted_after_restoring_permission": true
+      }
+    },
+    {
+      "variant": 1,
+      "reversed_owner_choices": false,
+      "untaught_top1_correct": 1,
+      "layouts": {
+        "vertical": {
+          "target_weight": 0.681429,
+          "target_weight_after_60_more_days": 0.564607,
+          "pixel_gradient_balance": 0.191353
+        },
+        "horizontal": {
+          "target_weight": 0.681429,
+          "target_weight_after_60_more_days": 0.564607,
+          "pixel_gradient_balance": -0.181102
+        }
+      },
+      "checks": {
+        "future_experiences_hidden": true,
+        "equal_baseline": true,
+        "corrected_captions_equal": true,
+        "audio_visual_channels_saved": true,
+        "decision_sources_only_in_lesson": true,
+        "vertical_top1": true,
+        "vertical_decision_provenance": true,
+        "vertical_render_evidence": true,
+        "vertical_render_weights": true,
+        "vertical_generated_orientation": true,
+        "vertical_purpose_isolation": true,
+        "vertical_decay": true,
+        "horizontal_top1": true,
+        "horizontal_decision_provenance": true,
+        "horizontal_render_evidence": true,
+        "horizontal_render_weights": true,
+        "horizontal_generated_orientation": true,
+        "horizontal_purpose_isolation": true,
+        "horizontal_decay": true,
+        "recent_opposing_choice_changes_same_activity": true,
+        "later_choice_excluded_from_earlier_cutoff": true,
+        "forgetting_recent_choice_restores_old_preference": true,
+        "decisions_removed_on_withdrawal": true,
+        "vertical_baseline_pixels_restored": true,
+        "vertical_baseline_restored": true,
+        "horizontal_baseline_pixels_restored": true,
+        "horizontal_baseline_restored": true,
+        "old_choices_stay_deleted_after_restoring_permission": true
+      }
+    },
+    {
+      "variant": 1,
+      "reversed_owner_choices": true,
+      "untaught_top1_correct": 1,
+      "layouts": {
+        "horizontal": {
+          "target_weight": 0.681429,
+          "target_weight_after_60_more_days": 0.564607,
+          "pixel_gradient_balance": -0.181102
+        },
+        "vertical": {
+          "target_weight": 0.681429,
+          "target_weight_after_60_more_days": 0.564607,
+          "pixel_gradient_balance": 0.191353
+        }
+      },
+      "checks": {
+        "future_experiences_hidden": true,
+        "equal_baseline": true,
+        "corrected_captions_equal": true,
+        "audio_visual_channels_saved": true,
+        "decision_sources_only_in_lesson": true,
+        "horizontal_top1": true,
+        "horizontal_decision_provenance": true,
+        "horizontal_render_evidence": true,
+        "horizontal_render_weights": true,
+        "horizontal_generated_orientation": true,
+        "horizontal_purpose_isolation": true,
+        "horizontal_decay": true,
+        "vertical_top1": true,
+        "vertical_decision_provenance": true,
+        "vertical_render_evidence": true,
+        "vertical_render_weights": true,
+        "vertical_generated_orientation": true,
+        "vertical_purpose_isolation": true,
+        "vertical_decay": true,
+        "recent_opposing_choice_changes_same_activity": true,
+        "later_choice_excluded_from_earlier_cutoff": true,
+        "forgetting_recent_choice_restores_old_preference": true,
+        "decisions_removed_on_withdrawal": true,
+        "horizontal_baseline_pixels_restored": true,
+        "horizontal_baseline_restored": true,
+        "vertical_baseline_pixels_restored": true,
+        "vertical_baseline_restored": true,
+        "old_choices_stay_deleted_after_restoring_permission": true
+      }
+    },
+    {
+      "variant": 2,
+      "reversed_owner_choices": false,
+      "untaught_top1_correct": 1,
+      "layouts": {
+        "vertical": {
+          "target_weight": 0.681585,
+          "target_weight_after_60_more_days": 0.564683,
+          "pixel_gradient_balance": 0.200824
+        },
+        "horizontal": {
+          "target_weight": 0.681585,
+          "target_weight_after_60_more_days": 0.564683,
+          "pixel_gradient_balance": -0.197134
+        }
+      },
+      "checks": {
+        "future_experiences_hidden": true,
+        "equal_baseline": true,
+        "corrected_captions_equal": true,
+        "audio_visual_channels_saved": true,
+        "decision_sources_only_in_lesson": true,
+        "vertical_top1": true,
+        "vertical_decision_provenance": true,
+        "vertical_render_evidence": true,
+        "vertical_render_weights": true,
+        "vertical_generated_orientation": true,
+        "vertical_purpose_isolation": true,
+        "vertical_decay": true,
+        "horizontal_top1": true,
+        "horizontal_decision_provenance": true,
+        "horizontal_render_evidence": true,
+        "horizontal_render_weights": true,
+        "horizontal_generated_orientation": true,
+        "horizontal_purpose_isolation": true,
+        "horizontal_decay": true,
+        "recent_opposing_choice_changes_same_activity": true,
+        "later_choice_excluded_from_earlier_cutoff": true,
+        "forgetting_recent_choice_restores_old_preference": true,
+        "decisions_removed_on_withdrawal": true,
+        "vertical_baseline_pixels_restored": true,
+        "vertical_baseline_restored": true,
+        "horizontal_baseline_pixels_restored": true,
+        "horizontal_baseline_restored": true,
+        "old_choices_stay_deleted_after_restoring_permission": true
+      }
+    },
+    {
+      "variant": 2,
+      "reversed_owner_choices": true,
+      "untaught_top1_correct": 1,
+      "layouts": {
+        "horizontal": {
+          "target_weight": 0.681585,
+          "target_weight_after_60_more_days": 0.564683,
+          "pixel_gradient_balance": -0.197134
+        },
+        "vertical": {
+          "target_weight": 0.681585,
+          "target_weight_after_60_more_days": 0.564683,
+          "pixel_gradient_balance": 0.200824
+        }
+      },
+      "checks": {
+        "future_experiences_hidden": true,
+        "equal_baseline": true,
+        "corrected_captions_equal": true,
+        "audio_visual_channels_saved": true,
+        "decision_sources_only_in_lesson": true,
+        "horizontal_top1": true,
+        "horizontal_decision_provenance": true,
+        "horizontal_render_evidence": true,
+        "horizontal_render_weights": true,
+        "horizontal_generated_orientation": true,
+        "horizontal_purpose_isolation": true,
+        "horizontal_decay": true,
+        "vertical_top1": true,
+        "vertical_decision_provenance": true,
+        "vertical_render_evidence": true,
+        "vertical_render_weights": true,
+        "vertical_generated_orientation": true,
+        "vertical_purpose_isolation": true,
+        "vertical_decay": true,
+        "recent_opposing_choice_changes_same_activity": true,
+        "later_choice_excluded_from_earlier_cutoff": true,
+        "forgetting_recent_choice_restores_old_preference": true,
+        "decisions_removed_on_withdrawal": true,
+        "horizontal_baseline_pixels_restored": true,
+        "horizontal_baseline_restored": true,
+        "vertical_baseline_pixels_restored": true,
+        "vertical_baseline_restored": true,
+        "old_choices_stay_deleted_after_restoring_permission": true
+      }
+    }
+  ]
+}

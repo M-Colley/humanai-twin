@@ -17,6 +17,13 @@ def check(args):
     from aitwin.model import PersonalModel
 
     summary = {}
+    if args.caption:
+        from aitwin.capture import encode_image
+
+        row = encode_image(args.models / "fixtures/dog.jpg", args.caption, visual_memory=True)
+        assert "dog" in row["description"].casefold()
+        assert row["uses"] == [] and "visual_memory" in row["features"]
+        summary["caption"] = row["description"]
     if args.sensing:
         row = encode_episode(
             args.models / "fixtures/dog.jpg",
@@ -62,10 +69,11 @@ def check(args):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("models", type=Path)
+    p.add_argument("--caption", type=Path, help="verified local SmolVLM-256M-Instruct folder")
     for name in ("sensing", "semantic", "flux"):
         p.add_argument("--" + name, action="store_true")
     args = p.parse_args()
-    if not (args.sensing or args.semantic or args.flux):
+    if not (args.sensing or args.semantic or args.flux or args.caption):
         p.error("Choose at least one check.")
 
     attempts = []

@@ -50,3 +50,25 @@ render_scene(brief, "personal-stream.png")
 ```
 
 The model excludes records with missing or empty purpose metadata before fitting. Set `uses` explicitly when importing participant data. Scene exports create a new file and preserve existing destinations.
+
+## Fit an activity from owner feedback
+
+Use `LiveTwin` with an unlocked vault to capture a consistent revision, present a comparison and refresh after consent changes. The first call below proposes two alternatives. In an application, display their descriptions, timestamps and available appearance summaries. Store a choice only when the participant selects a winner.
+
+```python
+from aitwin.preferences import comparison
+from aitwin.workflow import LiveTwin
+
+live = LiveTwin(vault)
+offer = live.current().assist("forest stream", "planning a walk", purpose="recall")
+for alternative in offer["alternatives"]:
+    print(alternative["source"]["id"], alternative["occurred_at"], alternative["description"])
+if len(offer["alternatives"]) == 2:
+    chosen = input("Preferred source ID, or Enter to skip: ").strip()
+    if chosen:
+        comparison(vault, offer, chosen)
+next_result = live.current().assist("forest stream", "planning a walk", purpose="recall")
+live.clear()
+```
+
+Each ranking row reports its base relevance, learned utility and up to three contributing decisions. The source mixture normalizes relevance weighted by the exponentiated utility. Decisions refer to the original source fingerprints, purpose and activity. Another application's change invalidates a stale offer. Correction or withdrawal of either original source removes the comparison. The next fit uses the remaining valid decisions. [End-to-end example](journey.md) · [Preference transfer measurements](workflow-evaluation.md)

@@ -222,38 +222,61 @@ def day_status(row):
     return "day7" if delay == 7 else "outside_day7"
 
 
-def analyze(folder, packets, seed, samples):
+def disagreements(folder, packets, destination, seed):
+    """Deliver only disagreements, blinded to both prior grades and condition."""
+    _, _, collected = collection(folder)
+    first = ratings(packets / "rater1.csv", collected)
+    second = ratings(packets / "rater2.csv", collected)
+    rows = [
+        row
+        for trial, row in collected.items()
+        if trial in first and trial in second and first[trial] != second[trial]
+    ]
+    random.Random(seed).shuffle(rows)
+    write_csv(destination, RATING, rows)
+
+
+def adjudicated(collected, packets, adjudicator=None):
+    """Resolve two blinded ratings and apply the independent adjudicator only to disagreements."""
+    left = ratings(packets / "rater1.csv", collected)
+    right = ratings(packets / "rater2.csv", collected)
+    third = ratings(adjudicator or packets / "adjudicator.csv", collected)
+    agreement = dict(doubly_scored=0, agreed=0, adjudicated=0, awaiting_adjudication=0)
+    resolved = {}
+    for trial in collected:
+        if trial not in left or trial not in right:
+            continue
+        agreement["doubly_scored"] += 1
+        if left[trial] == right[trial]:
+            resolved[trial] = left[trial]
+            agreement["agreed"] += 1
+        elif trial in third:
+            resolved[trial] = third[trial]
+            agreement["adjudicated"] += 1
+        else:
+            agreement["awaiting_adjudication"] += 1
+    return resolved, agreement
+
+
+def analyze(folder, packets, seed, samples, adjudicator=None):
     if samples < 2:
         raise ValueError("Use at least two bootstrap replicates.")
     key, sessions, collected = collection(folder)
-    left, right, third = (
-        ratings(packets / f"{name}.csv", collected)
-        for name in ("rater1", "rater2", "adjudicator")
-    )
+    resolved, agreement = adjudicated(collected, packets, adjudicator)
     locations = {pid: day_status(row) for pid, row in sessions.items()}
     totals = {
         cond: dict(planned=0, answered=0, resolved=0, day7_resolved=0, day7_correct=0)
         for cond in CONDITIONS
     }
-    agreement = dict(doubly_scored=0, agreed=0, adjudicated=0, awaiting_adjudication=0)
     scores = defaultdict(list)
     for trial, row in key.items():
         pid, cond = row["participant"], row["condition"]
         count = totals[cond]
         count["planned"] += 1
         count["answered"] += int(trial in collected)
-        if trial not in left or trial not in right:
+        if trial not in resolved:
             continue
-        agreement["doubly_scored"] += 1
-        if left[trial] == right[trial]:
-            score = left[trial]
-            agreement["agreed"] += 1
-        elif trial in third:
-            score = third[trial]
-            agreement["adjudicated"] += 1
-        else:
-            agreement["awaiting_adjudication"] += 1
-            continue
+        score = resolved[trial]
         count["resolved"] += 1
         if locations[pid] == "day7":
             count["day7_resolved"] += 1
@@ -318,20 +341,33 @@ def main(argv=None):
     blind_cmd.add_argument("folder", type=Path)
     blind_cmd.add_argument("packets", type=Path)
     blind_cmd.add_argument("--seed", type=int, default=17)
+    adjudicate = commands.add_parser(
+        "disagreements", help="write only discrepant trial responses for blinded adjudication"
+    )
+    adjudicate.add_argument("folder", type=Path)
+    adjudicate.add_argument("packets", type=Path)
+    adjudicate.add_argument("destination", type=Path)
+    adjudicate.add_argument("--seed", type=int, default=31)
     report = commands.add_parser("analyze", help="summarize the paired seven-day outcome as JSON")
     report.add_argument("folder", type=Path)
     report.add_argument("packets", type=Path)
     report.add_argument("--seed", type=int, default=42)
     report.add_argument("--samples", type=int, default=10000)
+    report.add_argument("--adjudicator", type=Path, help="completed separate discrepancy packet")
     args = parser.parse_args(argv)
     try:
         if args.action == "setup":
             setup(args.folder, args.participants, args.seed)
         elif args.action == "blind":
             blind(args.folder, args.packets, args.seed)
+        elif args.action == "disagreements":
+            disagreements(args.folder, args.packets, args.destination, args.seed)
         else:
             print(
-                json.dumps(analyze(args.folder, args.packets, args.seed, args.samples), indent=2)
+                json.dumps(
+                    analyze(args.folder, args.packets, args.seed, args.samples, args.adjudicator),
+                    indent=2,
+                )
             )
     except (OSError, ValueError, csv.Error) as exc:
         print(f"Study error: {exc}", file=sys.stderr)

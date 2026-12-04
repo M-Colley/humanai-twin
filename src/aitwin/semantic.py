@@ -56,3 +56,20 @@ class MiniLMEncoder:
                 raise ValueError("The sentence encoder returned an empty representation.")
             batches.append((pooled / norms).astype(np.float32))
         return np.concatenate(batches) if batches else np.empty((0, 384), dtype=np.float32)
+
+
+class DocumentEmbeddings:
+    """Reuse approved document vectors across consecutive revisions of an unlocked session."""
+
+    def __init__(self):
+        self.vectors = {}
+
+    def encode(self, documents, encoder):
+        missing = list(dict.fromkeys(text for text in documents if text not in self.vectors))
+        if missing:
+            self.vectors.update(zip(missing, encoder.encode(missing), strict=True))
+        return np.stack([self.vectors[text] for text in documents])
+
+    def retain(self, documents):
+        allowed = set(documents)
+        self.vectors = {text: v for text, v in self.vectors.items() if text in allowed}

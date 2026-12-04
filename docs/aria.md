@@ -1,6 +1,6 @@
-# Import RGB experiences from Project Aria
+# Import RGB and microphone experiences from Project Aria
 
-The `aria` command turns selected RGB frames from a local glasses recording into editable experience descriptions. It reads the participant’s VRS file on the computer and shows each descriptor before saving. The original recording remains at its source. The upstream SDK can print its path to the terminal. Each accepted descriptor enters the same encrypted vault as a desktop capture.
+The `aria` command turns selected RGB frames and optional microphone clips from a local glasses recording into editable experience descriptions. It reads the participant’s VRS file on the computer and shows each descriptor before saving. The original recording remains at its source. The upstream SDK can print its path to the terminal. Each accepted descriptor enters the same encrypted vault as a desktop capture.
 
 ## Install the recording reader
 
@@ -29,8 +29,20 @@ Press Enter to skip, `e` to edit the description, `c` to clear all features, `s`
 
 The reader accepts decoded 8-bit RGB arrays and extracts colors. A local `--vision-model` directory enables the optional SqueezeNet classifier. Some recording profiles require debayering before they can supply RGB pixels. [Upstream image utilities](https://facebookresearch.github.io/projectaria_tools/docs/data_utilities/advanced_code_snippets/image_utilities)
 
+## Synchronized microphone clips and episode review
+
+```sh
+aitwin --vault owner.vault aria recording.vrs --first-frame-at 2026-01-02T09:00:00+01:00 --interval-seconds 5 --max-frames 30 --audio-seconds 2 --audio-channel 0 --episodes --visual-memory
+```
+
+The microphone option supports the Gen 1 signed 32-bit little-endian PCM format at 8 to 48 kHz. Select one microphone channel by its zero-based index. Each requested clip starts at the actual selected RGB capture time and spans at most the requested sampling interval or 30 seconds. The importer locates the overlapping device-clock audio blocks, selects samples by their timestamps and converts the selected channel to mono PCM16 in memory. A complete clip supplies RMS level and optional local Vosk transcription with `--speech-model PATH`. The descriptors preserve the actual first and last microphone sample offsets relative to the first RGB frame. Original multichannel audio, compressed Gen 2 streams and a live glasses connection require separate handling. [Aria microphone data and channel layout](https://facebookresearch.github.io/projectaria_tools/docs/data_utilities/advanced_code_snippets/plotting_sensor_data) · [VRS sample formats](https://github.com/facebookresearch/vrs/blob/main/vrs/RecordFormat.h)
+
+The review labels a muted, discontinuous or uncovered window and retains the RGB draft. It omits the corresponding audio descriptor. The episode detector treats a change in available channels as a boundary. Each group retains one frame descriptor, its timing, the range of RGB offsets and the maximum measured within-group deviations. Participants may inspect the original encoded samples and split the group. Add `--episode-text-model PATH` to compare captions and transcripts with a local MiniLM model. [Episode review controls and evaluation](episodes.md)
+
 ## Reproduce the recording test
 
 Download the upstream synthetic RGB fixture into a temporary directory outside the repository. The integration test verifies its SHA-256 digest before decoding it. Set `AITWIN_ARIA_TEST_VRS` to the absolute path of the downloaded file and run `python -m pytest tests/test_aria.py` in the environment containing the SDK. The test uses an artificial wall-clock anchor. [Pinned synthetic fixture](https://raw.githubusercontent.com/facebookresearch/projectaria_tools/e13fb966a443a7465b6fc0f68f7169bc0187a0b8/data/gen1/aria_digital_twin_test_data/synthetic_video.vrs)
 
 On Windows x64, CPython 3.12.13 and Project Aria Tools 1.7.1 decoded the 1,427,212-byte synthetic fixture. A 40 ms interval produced offsets of 0 and 66,667,000 ns. An end-to-end CLI run accepted the first draft and skipped the second. Reopening the encrypted vault returned one record with the first palette and its recall permission. The same sampling interval with a four-frame limit on the upstream Gen 1 calibration recording produced offsets of 0, 49,998,463, 100,000,625, and 150,441,588 ns. Mock-provider tests exercised edits, clearing features, skipping, and selective persistence. Live glasses and clock alignment during field collection require separate validation. [Pinned Gen 1 calibration fixture](https://github.com/facebookresearch/projectaria_tools/blob/e13fb966a443a7465b6fc0f68f7169bc0187a0b8/data/gen1/aria_unit_test_sequence_calib.vrs)
+
+Set `AITWIN_ARIA_CALIBRATION_VRS` to the pinned Gen 1 calibration recording to reproduce the RGB and microphone integration test. At a minimum frame spacing of 40 ms, seven frames yielded two uncovered 30 ms microphone windows followed by five complete channel-0 windows. The five values ranged from -53.8 to -46.8 dBFS. The first complete window began 14,346 ns after the RGB frame. The fixture test imports the first complete group with recall permission, reopens the vault, and verifies both the audio offsets and the visual feature provenance.

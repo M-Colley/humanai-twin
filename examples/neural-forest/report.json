@@ -1,0 +1,517 @@
+{
+  "cue": "A daylight photograph of a stream winding through a forest.",
+  "observation_text": "I walked beside a forest stream with green foliage, ochre banks and blue water.",
+  "synthetic_data": true,
+  "sources": {
+    "vertical": {
+      "rgb_128x128_sha256": "d46a1a607dfaf58b27717f9a394f85674761ed0fbb37eef953b570335d473420",
+      "descriptor": {
+        "version": 1,
+        "colors": [
+          [
+            4,
+            6,
+            4,
+            256
+          ],
+          [
+            5,
+            9,
+            10,
+            256
+          ],
+          [
+            11,
+            8,
+            4,
+            256
+          ],
+          [
+            11,
+            11,
+            8,
+            256
+          ]
+        ],
+        "trend": [
+          6,
+          0
+        ],
+        "spectrum": [
+          24,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          6,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          146,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          668,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          23,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          127,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          30,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "descriptor_sha256": "e4247d714b1061f9388c25ae7a062293a3cae6d499d8694c84f6291a5c6698fc"
+    },
+    "horizontal": {
+      "rgb_128x128_sha256": "f155d79833210d1b83fd8921942c85b2540626ba15fc5ffd9e7c143673e1690c",
+      "descriptor": {
+        "version": 1,
+        "colors": [
+          [
+            4,
+            6,
+            4,
+            256
+          ],
+          [
+            5,
+            9,
+            10,
+            256
+          ],
+          [
+            11,
+            8,
+            4,
+            256
+          ],
+          [
+            11,
+            11,
+            8,
+            256
+          ]
+        ],
+        "trend": [
+          0,
+          6
+        ],
+        "spectrum": [
+          0,
+          0,
+          0,
+          0,
+          24,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          6,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          146,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          668,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          23,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          127,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          30,
+          0,
+          0,
+          0
+        ]
+      },
+      "descriptor_sha256": "048de63dd01864d0a1518f8929a5635d2c19b15756f306a86199a310a312da66"
+    },
+    "repeat": {
+      "rgb_128x128_sha256": "d46a1a607dfaf58b27717f9a394f85674761ed0fbb37eef953b570335d473420",
+      "descriptor": {
+        "version": 1,
+        "colors": [
+          [
+            4,
+            6,
+            4,
+            256
+          ],
+          [
+            5,
+            9,
+            10,
+            256
+          ],
+          [
+            11,
+            8,
+            4,
+            256
+          ],
+          [
+            11,
+            11,
+            8,
+            256
+          ]
+        ],
+        "trend": [
+          6,
+          0
+        ],
+        "spectrum": [
+          24,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          6,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          146,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          668,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          23,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          127,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          30,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "descriptor_sha256": "e4247d714b1061f9388c25ae7a062293a3cae6d499d8694c84f6291a5c6698fc"
+    }
+  },
+  "checkpoint_sha256": {
+    "model_index.json": "51a76cb1cf3ed37423a1128c79c22faee8e6fbe7f5aaeb737f0a258930dbaac0",
+    "scheduler/scheduler_config.json": "067afb012cef64553a763447d1efd93daeffcc0123ca7e25b09f8de20b90762e",
+    "text_encoder/config.json": "214b4c29a0d975e9fddf9994a5673f22cb2c4c5750352f9227c2c3251ebeab40",
+    "text_encoder/generation_config.json": "4347b1aeed2b2b78bc059920a0b7f5fec71482e1344952b76d7665d638d71f13",
+    "text_encoder/model-00001-of-00002.safetensors": "8c0506e7f4936fa7e26183a4fd8da4e2bdbc5990ba64ae441f965d51228f36ea",
+    "text_encoder/model-00002-of-00002.safetensors": "82f2bd839378541b0557bfabaf37c7d3d637071fdcb73302dedd7cf61162ce07",
+    "text_encoder/model.safetensors.index.json": "06b3d5319b6d76d1a4a2433419180016cfd54ed62d086a5e6567a809f8c82634",
+    "tokenizer/added_tokens.json": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680",
+    "tokenizer/chat_template.jinja": "a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8",
+    "tokenizer/merges.txt": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+    "tokenizer/special_tokens_map.json": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd",
+    "tokenizer/tokenizer.json": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+    "tokenizer/tokenizer_config.json": "443bfa629eb16387a12edbf92a76f6a6f10b2af3b53d87ba1550adfcf45f7fa0",
+    "tokenizer/vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+    "transformer/config.json": "09733c74a3da6d17dd0a0472a091a8950c7c6935889c32c16cc800ede05029de",
+    "transformer/diffusion_pytorch_model.safetensors": "9f29f9edcfdae452a653ffb51a534ca4decd389952c225724ff3b94042612a6e",
+    "vae/config.json": "0d6dfb69ae95a5e2ac9836284bbb63d8b38ce67b25ba2dff380752b2a10ab948",
+    "vae/diffusion_pytorch_model.safetensors": "ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04"
+  },
+  "png_sha256": {
+    "horizontal-guide.png": "010b05b5890a6973ab495075e3cef5f9d70b9586180699d55d804053d1cc795f",
+    "horizontal-stimulus.png": "034b11a3278f5fc536b45f5f661c63401f8291fb09ea29915d68f67c9c3ce1b7",
+    "horizontal.png": "47739c7b69efcba7c0e30111cafd6c8df79979d62bd3589b6b3e0a1e249096f7",
+    "repeat.png": "bc4c89fb5bc4076188a83c75f34187ba0640d00f996f5c44164c18507a022f2f",
+    "vertical-guide.png": "977a1af10b1bd696861143e6f8f16b7b4f990f2c10bd6bb19b77eb2af56f39eb",
+    "vertical-stimulus.png": "43439e263c01598cb5eb546da10b7f8d968ad652390f205833b565cb84e17e8f",
+    "vertical.png": "bc4c89fb5bc4076188a83c75f34187ba0640d00f996f5c44164c18507a022f2f"
+  },
+  "horizontal_gradient_fraction": {
+    "horizontal-guide.png": 0.09615372504896272,
+    "horizontal-stimulus.png": 0.0,
+    "horizontal.png": 0.4631387021842962,
+    "repeat.png": 0.45620027367625204,
+    "vertical-guide.png": 0.9009248540471213,
+    "vertical-stimulus.png": 1.0,
+    "vertical.png": 0.45620027367625204
+  },
+  "python": "3.12.13",
+  "device": "NVIDIA GeForce RTX 5090",
+  "device_memory_bytes": 34190458880,
+  "cuda_runtime": "13.0",
+  "measurements": {
+    "vertical": {
+      "seconds_including_model_load_and_png_export": 16.668,
+      "peak_cuda_bytes_allocated": 16711031808
+    },
+    "horizontal": {
+      "seconds_including_model_load_and_png_export": 11.353,
+      "peak_cuda_bytes_allocated": 16711031808
+    },
+    "repeat": {
+      "seconds_including_model_load_and_png_export": 11.044,
+      "peak_cuda_bytes_allocated": 16711031808
+    }
+  },
+  "packages": {
+    "torch": "2.14.1+cu130",
+    "diffusers": "0.43.0",
+    "transformers": "5.26.0",
+    "accelerate": "1.16.0",
+    "safetensors": "0.8.0",
+    "numpy": "2.5.5",
+    "Pillow": "13.0.0"
+  },
+  "python_network_attempts": 0,
+  "changed_pixel_fraction": 0.9990348815917969,
+  "mean_absolute_channel_difference_0_255": 26.94974644978841,
+  "same_guide_repeat_difference_0_255": 0.0,
+  "passes_sensitivity_check": true,
+  "traces": {
+    "vertical": {
+      "model": "Flux2KleinPipeline",
+      "guide": {
+        "model": "directional-color-field-v1",
+        "evidence_ids": [
+          "walk"
+        ],
+        "weights": {
+          "walk": 1.0
+        },
+        "size": 512,
+        "seed": 23,
+        "statistics": {
+          "frequency_mass": [
+            0.0234375,
+            0.005859375,
+            0.142578125,
+            0.65234375,
+            0.0224609375,
+            0.1240234375,
+            0.029296875
+          ],
+          "orientation_mass": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "trend": [
+            0.1875,
+            0.0
+          ],
+          "color_count": 4
+        }
+      },
+      "evidence_ids": [
+        "walk"
+      ],
+      "weights": {
+        "walk": 1.0
+      },
+      "seed": 23,
+      "size": 512,
+      "steps": 4,
+      "device": "cuda",
+      "prompt_tokens": 84
+    },
+    "horizontal": {
+      "model": "Flux2KleinPipeline",
+      "guide": {
+        "model": "directional-color-field-v1",
+        "evidence_ids": [
+          "walk"
+        ],
+        "weights": {
+          "walk": 1.0
+        },
+        "size": 512,
+        "seed": 23,
+        "statistics": {
+          "frequency_mass": [
+            0.0234375,
+            0.005859375,
+            0.142578125,
+            0.65234375,
+            0.0224609375,
+            0.1240234375,
+            0.029296875
+          ],
+          "orientation_mass": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "trend": [
+            0.0,
+            0.1875
+          ],
+          "color_count": 4
+        }
+      },
+      "evidence_ids": [
+        "walk"
+      ],
+      "weights": {
+        "walk": 1.0
+      },
+      "seed": 23,
+      "size": 512,
+      "steps": 4,
+      "device": "cuda",
+      "prompt_tokens": 84
+    },
+    "repeat": {
+      "model": "Flux2KleinPipeline",
+      "guide": {
+        "model": "directional-color-field-v1",
+        "evidence_ids": [
+          "walk"
+        ],
+        "weights": {
+          "walk": 1.0
+        },
+        "size": 512,
+        "seed": 23,
+        "statistics": {
+          "frequency_mass": [
+            0.0234375,
+            0.005859375,
+            0.142578125,
+            0.65234375,
+            0.0224609375,
+            0.1240234375,
+            0.029296875
+          ],
+          "orientation_mass": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "trend": [
+            0.1875,
+            0.0
+          ],
+          "color_count": 4
+        }
+      },
+      "evidence_ids": [
+        "walk"
+      ],
+      "weights": {
+        "walk": 1.0
+      },
+      "seed": 23,
+      "size": 512,
+      "steps": 4,
+      "device": "cuda",
+      "prompt_tokens": 84
+    }
+  }
+}

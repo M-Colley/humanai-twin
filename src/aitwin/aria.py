@@ -1,9 +1,9 @@
-"""Import owner-reviewed RGB observations from a bounded segment of an Aria VRS."""
+"""Import reviewed RGB frames and optional timestamp-aligned Gen 1 microphone clips."""
 
 from __future__ import annotations
 
 import io
-import json
+import wave
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -11,7 +11,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from .capture import MAX_PIXELS, USES, encode_image
+from .capture import MAX_PIXELS, USES, encode_episode, encode_image
+from .episodes import review
 
 
 def _sdk():
@@ -25,6 +26,84 @@ def _sdk():
     return data_provider.create_vrs_data_provider, TimeDomain.DEVICE_TIME, TimeQueryOptions.AFTER
 
 
+class _Microphone:
+    """Read bounded PCM16 clips by the per-sample device times of a Gen 1 mic stream."""
+
+    def __init__(self, provider, domain, after, channel):
+        self.provider, self.domain, self.after = provider, domain, after
+        self.stream = provider.get_stream_id_from_label("mic")
+        self.count = provider.get_num_data(self.stream) if self.stream is not None else 0
+        if self.count < 1:
+            raise ValueError("This option requires a nonempty mic stream.")
+        config = provider.get_audio_configuration(self.stream)
+        self.channels, self.rate, self.channel = config.num_channels, config.sample_rate, channel
+        # vrs::AudioSampleFormat::S32_LE is the native Gen 1 PCM format.
+        if config.sample_format != 13 or not 8000 <= self.rate <= 48000:
+            raise ValueError("Choose a Gen 1 recording with signed 32-bit LPCM at 8 to 48 kHz.")
+        if type(channel) is not int or not 0 <= channel < self.channels:
+            raise ValueError("Choose a microphone channel present in this recording.")
+
+    def clip(self, start, seconds, first_rgb):
+        """Return an in-memory WAV and exact offsets, or a reason for missing coverage."""
+        index = self.provider.get_index_by_time_ns(self.stream, start, self.domain, self.after)
+        status = {"audio_status": "uncovered", "audio_channel": self.channel}
+        if not 0 <= index < self.count:
+            return None, status
+        end = start + round(seconds * 1e9)
+        period = 1e9 / self.rate
+        first = previous = None
+        pcm = bytearray()
+        for i in range(index, self.count):
+            chunk, metadata = self.provider.get_audio_data_by_index(self.stream, i)
+            times = np.asarray(metadata.capture_timestamps_ns, dtype=np.int64)
+            if times.ndim != 1 or not times.size or np.any(np.diff(times) <= 0):
+                return None, status | {"audio_status": "discontinuous"}
+            left, right = np.searchsorted(times, (start, end))
+            if left == right:
+                if times[0] >= end:
+                    break
+                continue
+            if metadata.audio_muted:
+                return None, status | {"audio_status": "muted"}
+            selected = times[left:right]
+            if first is None:
+                first = int(selected[0])
+                if first - start > 1.5 * period:
+                    return None, status
+            if (
+                previous is not None and not 0 < selected[0] - previous <= 1.5 * period
+            ) or np.any(np.diff(selected) > 1.5 * period):
+                return None, status | {"audio_status": "discontinuous"}
+            previous = int(selected[-1])
+            data = np.asarray(chunk.data)
+            if (
+                data.ndim != 1
+                or data.size != len(times) * self.channels
+                or data.dtype.kind != "i"
+                or data.min() < -(2**31)
+                or data.max() >= 2**31
+            ):
+                raise ValueError("Invalid interleaved Gen 1 microphone block.")
+            mono = data.reshape(-1, self.channels)[left:right, self.channel]
+            pcm.extend((mono >> 16).astype("<i2").tobytes())
+            if len(pcm) > 2 * (round(seconds * self.rate) + 2):
+                return None, status | {"audio_status": "discontinuous"}
+            if right < len(times) or end - previous <= period:
+                break
+        if previous is None or end - previous > 1.5 * period:
+            return None, status
+        output = io.BytesIO()
+        with wave.open(output, "wb") as handle:
+            handle.setparams((1, 2, self.rate, 0, "NONE", "not compressed"))
+            handle.writeframes(pcm)
+        output.seek(0)
+        return output, status | {
+            "audio_status": "complete",
+            "audio_offset_ns": first - first_rgb,
+            "audio_last_offset_ns": previous - first_rgb,
+        }
+
+
 def frame_drafts(
     path,
     *,
@@ -33,6 +112,10 @@ def frame_drafts(
     max_frames=10,
     offset_seconds=0,
     vision_model=None,
+    visual_memory=False,
+    audio_seconds=0,
+    audio_channel=0,
+    speech_model=None,
 ):
     """Yield RGB drafts anchored to the owner-supplied wall time of the first RGB frame."""
     origin = datetime.fromisoformat(first_frame_at)
@@ -46,6 +129,12 @@ def frame_drafts(
         raise ValueError("Choose a nonnegative offset representable in device-clock nanoseconds.")
     if type(max_frames) is not int or not 1 <= max_frames <= 120:
         raise ValueError("Choose between 1 and 120 frames per import.")
+    if audio_seconds and not 0.001 <= audio_seconds <= min(30, interval_seconds):
+        raise ValueError(
+            "Use a clip of 1 ms to 30 seconds that fits inside the sampling interval."
+        )
+    if (audio_channel or speech_model) and not audio_seconds:
+        raise ValueError("Select --audio-seconds to enable the microphone stream.")
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(path)
@@ -56,6 +145,7 @@ def frame_drafts(
     stream = provider.get_stream_id_from_label("camera-rgb")
     if stream is None or provider.get_num_data(stream) < 1:
         raise ValueError("The recording needs a nonempty camera-rgb stream.")
+    mic = _Microphone(provider, device_time, after, audio_channel) if audio_seconds else None
     first = provider.get_first_time_ns(stream, device_time)
     last = provider.get_last_time_ns(stream, device_time)
     step = round(interval_seconds * 1_000_000_000)
@@ -75,10 +165,24 @@ def frame_drafts(
         with io.BytesIO() as buffer:
             Image.fromarray(pixels).save(buffer, format="PPM")
             buffer.seek(0)
-            draft = encode_image(buffer, vision_model)
+            clip, coverage = mic.clip(actual, audio_seconds, first) if mic else (None, {})
+            if clip is None:
+                draft = encode_image(buffer, vision_model, visual_memory=visual_memory)
+            else:
+                with clip:
+                    draft = encode_episode(
+                        buffer,
+                        clip,
+                        vision_model=vision_model,
+                        speech_model=speech_model,
+                        visual_memory=visual_memory,
+                    )
+            draft["features"].update(coverage)
         delta = actual - first
         draft["occurred_at"] = (origin + timedelta(microseconds=delta // 1000)).isoformat()
-        draft["encoder"] = "aria-rgb+" + draft["encoder"]
+        draft["encoder"] = ("aria-rgb-mic+" if clip is not None else "aria-rgb+") + draft[
+            "encoder"
+        ]
         draft["features"]["rgb_offset_ns"] = delta
         draft["uses"] = []
         target = actual + step
@@ -103,7 +207,26 @@ def add_arguments(parser):
     parser.add_argument(
         "--max-frames", type=int, default=10, help="maximum drafts to review (1 to 120)"
     )
-    parser.add_argument("--vision-model", type=Path, help="optional local SqueezeNet folder")
+    parser.add_argument(
+        "--episodes", action="store_true", help="review groups of similar camera samples"
+    )
+    parser.add_argument("--vision-model", type=Path, help="optional local image encoder folder")
+    parser.add_argument(
+        "--episode-text-model", type=Path, help="local MiniLM model for episode text"
+    )
+    parser.add_argument(
+        "--audio-seconds",
+        type=float,
+        default=0,
+        help="pair each RGB sample with a bounded synchronized Gen 1 microphone clip",
+    )
+    parser.add_argument(
+        "--audio-channel", type=int, default=0, help="zero-based microphone channel"
+    )
+    parser.add_argument("--speech-model", type=Path, help="optional local Vosk folder")
+    parser.add_argument(
+        "--visual-memory", action="store_true", help="propose a compact appearance descriptor"
+    )
     parser.add_argument(
         "--use",
         action="append",
@@ -115,8 +238,8 @@ def add_arguments(parser):
 
 def review_import(args, vault):
     """Show each complete derived descriptor and require explicit consent to store it."""
-    reviewed = 0
-    saved = []
+    if args.episode_text_model is not None and not args.episodes:
+        raise ValueError("--episode-text-model requires --episodes.")
     drafts = frame_drafts(
         args.vrs,
         first_frame_at=args.first_frame_at,
@@ -124,36 +247,17 @@ def review_import(args, vault):
         max_frames=args.max_frames,
         offset_seconds=args.offset_seconds,
         vision_model=args.vision_model,
+        visual_memory=args.visual_memory,
+        audio_seconds=args.audio_seconds,
+        audio_channel=args.audio_channel,
+        speech_model=args.speech_model,
     )
     with closing(drafts):
-        for draft in drafts:
-            reviewed += 1
-            draft["uses"] = [name for name in USES if name in args.use]
-            while True:
-                print(json.dumps(draft, ensure_ascii=False, indent=2))
-                try:
-                    action = (
-                        input(
-                            "Save / edit description / clear features / next / quit [s/e/c/N/q]: "
-                        )
-                        .strip()
-                        .casefold()
-                    )
-                    if action == "e":
-                        text = input("Replacement description: ").strip()
-                        if not 0 < len(text) <= 32000:
-                            print("Enter 1 to 32000 characters.")
-                            continue
-                        draft["description"] = text
-                    elif action == "c":
-                        draft["features"] = {}
-                    elif action == "s":
-                        saved.append(vault.add(draft))
-                        break
-                    elif action == "q":
-                        return {"reviewed": reviewed, "saved_ids": saved}
-                    elif action in ("", "n"):
-                        break
-                except EOFError:
-                    return {"reviewed": reviewed, "saved_ids": saved}
-    return {"reviewed": reviewed, "saved_ids": saved}
+        return review(
+            drafts,
+            vault,
+            grouped=args.episodes,
+            default_uses=args.use,
+            max_gap_seconds=max(0.001, 2.0 * args.interval_seconds),
+            semantic_model=args.episode_text_model,
+        )

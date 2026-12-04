@@ -46,7 +46,23 @@ uv sync --locked --python 3.12 --extra sense --extra semantic --extra generation
 uv run --no-sync aitwin --vault smoke.vault draw dog --flux-model .models/tiny-flux --device cpu --seed 1 --output tiny-smoke.png
 ```
 
+## Local scene captions
+
+SmolVLM-256M-Instruct proposes a one-sentence description from a frame. The participant sees the suggestion during review and can edit or discard it. The pinned model uses Apache-2.0. Its 12 files occupy 517,886,820 bytes. The loader uses local safetensors, disables remote model code and keeps the pretrained weights in memory across frames. A test on the public dog photograph produced “The main visible objects are a white dog sitting on the grass, and there are plants behind the dog.” The offline verifier observed zero attempted Python socket connections. A single correct example gives no estimate of caption accuracy. [Publisher's model card](https://huggingface.co/HuggingFaceTB/SmolVLM-256M-Instruct) · [Pinned artifact digests](../research/checkpoints.json)
+
+```sh
+uv sync --locked --python 3.12 --extra caption
+uv run --no-sync python scripts/prepare_neural.py caption .models/caption
+uv run --no-sync python scripts/prepare_models.py --dest .models fixtures
+uv run --no-sync python scripts/verify_models.py .models --caption .models/caption
+uv run --no-sync aitwin capture --image .models/fixtures/dog.jpg --vision-model .models/caption --visual-memory
+```
+
+Pass the same folder as `--vision-model` during a field session, Aria import or manifest review. [End-to-end walkthrough](journey.md)
+
 ## Full FLUX.1-schnell for semantic image generation
+
+For image-conditioned generation with an owner-learned visual guide, use the local FLUX.2 Klein workflow. [Klein setup and intervention](neural.md)
 
 Black Forest Labs publishes FLUX.1-schnell under Apache-2.0 and requires users to accept its Hugging Face access conditions. The transformer contains 12 billion parameters. Revision `169573f54945f633efbe126a40a5676b4228363c` contains **33.72 GB (31.4 GiB) of Diffusers component weights**, calculated from the published shard sizes. Allow additional disk space for tokenizers, configuration, temporary downloads and the Hugging Face cache. [Publisher's model card](https://huggingface.co/black-forest-labs/FLUX.1-schnell) · [Pinned files and sizes](https://huggingface.co/black-forest-labs/FLUX.1-schnell/tree/169573f54945f633efbe126a40a5676b4228363c)
 

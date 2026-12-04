@@ -44,6 +44,8 @@ The base image export is a synthetic color and texture field. It can reveal what
 uv run --extra generation aitwin journey "a stream in a forest" --context "planning a quiet walk" --klein-model .models/klein --device cuda --output imagined-stream.png
 ```
 
+In the desktop **Personal activity** tab, select the local Klein folder and inference device under **Options**. Review the sources and choose **Save generated image**. The model runs in a separate local process while the interface remains usable. **Cancel generation** or locking the vault terminates the request. The desktop checks the source revision before publishing the image to a new file.
+
 ## Correct, withdraw and resume
 
 In the library, edit a source's description or permitted uses, or select a comparison and forget it. On the command line, use `aitwin show ID`, `aitwin edit ID --use recall` or `aitwin forget ID`. A changed source invalidates its dependent comparisons across activities in the same transaction. A later query recomputes the model from current evidence. Image export checks the authenticated vault revision after generation. Concurrent changes require reviewing a fresh result. An already exported image or independent backup has its own lifetime. [Privacy and retention](privacy.md)

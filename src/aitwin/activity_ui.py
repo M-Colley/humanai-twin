@@ -1,16 +1,131 @@
 """Desktop controls for evidence review, activity-specific choices and image export."""
 
+import ctypes
+import json
+import multiprocessing as mp
 import tkinter as tk
+from dataclasses import dataclass
 from pathlib import Path
+from threading import Thread
 from tkinter import filedialog, ttk
 
-from PIL import ImageTk
+from PIL import Image, ImageTk
 
 from .desktop import _action, _display, _text
+from .images import save_generated_png
 from .journey import export
 from .preferences import comparison
-from .visual_memory import render_visual
+from .visual_memory import creation_sources, render_visual
 from .workflow import LiveTwin
+
+_SIZE = 512
+
+
+def _generation_input(twin, brief):
+    if (
+        brief.get("purpose") != "create"
+        or not brief.get("revision")
+        or twin.revision != brief["revision"]
+    ):
+        raise ValueError("The vault or activity changed. Review a new creation brief.")
+    ids = brief["evidence_ids"]
+    selected = (twin.records[uid] for uid in ids if uid in twin.records)
+    selection = creation_sources(selected, ids, brief["weights"])
+    records = []
+    for record, _ in selection:
+        features = record.get("features", {})
+        records.append(
+            {
+                "id": record["id"],
+                "description": record["description"],
+                "reaction": record.get("reaction", "unspecified"),
+                "uses": ["create"],
+                "features": {"visual_memory": features["visual_memory"]}
+                if "visual_memory" in features
+                else {},
+            }
+        )
+    brief_input = {
+        k: brief[k] for k in ("purpose", "query", "evidence_ids", "evidence", "weights")
+    }
+    if [r["id"] for r in records] != brief_input["evidence_ids"]:
+        raise ValueError("Review a new creation brief using currently permitted evidence.")
+    return json.dumps((brief_input, records), allow_nan=False).encode()
+
+
+def _generate_worker(snapshot, folder, device, pixels, sender):
+    # A spawned process receives only selected evidence. The vault and output path stay in Tk.
+    with sender:
+        try:
+            from .neural import generate_neural
+
+            brief, records = json.loads(bytes(snapshot))
+            image, _ = generate_neural(
+                brief,
+                records,
+                folder,
+                weights=brief["weights"],
+                seed=0,
+                size=_SIZE,
+                device=device,
+            )
+            if image.size != (_SIZE, _SIZE):
+                raise ValueError("The local image model returned unexpected dimensions.")
+            memoryview(pixels).cast("B")[:] = image.convert("RGB").tobytes()
+            sender.send(None)
+        except Exception as exc:
+            sender.send((str(exc) or type(exc).__name__)[:1800])
+
+
+def _reap(process, payload, pixels):
+    process.join(0.5)
+    if process.is_alive():
+        process.kill()
+        process.join()
+    process.close()
+    for shared in (payload, pixels):
+        ctypes.memset(ctypes.addressof(shared), 0, len(shared))
+
+
+@dataclass
+class _ExportJob:
+    process: object
+    receiver: object
+    payload: object
+    pixels: object
+    destination: Path
+    revision: str
+
+    @classmethod
+    def start(cls, snapshot, folder, device, destination, revision):
+        context = mp.get_context("spawn")
+        # Passing a handle keeps long captions out of the process-start control pipe.
+        payload = context.RawArray("B", len(snapshot))
+        memoryview(payload).cast("B")[:] = snapshot
+        pixels = context.RawArray("B", _SIZE * _SIZE * 3)
+        receiver, sender = context.Pipe(duplex=False)
+        process = context.Process(
+            target=_generate_worker, args=(payload, folder, device, pixels, sender), daemon=True
+        )
+        try:
+            process.start()
+        except BaseException:
+            receiver.close()
+            process.close()
+            raise
+        finally:
+            sender.close()
+        return cls(process, receiver, payload, pixels, destination, revision)
+
+    def release(self):
+        self.receiver.close()
+        if self.process.is_alive():
+            self.process.terminate()
+            Thread(
+                target=_reap, args=(self.process, self.payload, self.pixels), daemon=True
+            ).start()
+        else:
+            _reap(self.process, self.payload, self.pixels)
 
 
 class ActivityPanel(ttk.Frame):
@@ -26,6 +141,9 @@ class ActivityPanel(ttk.Frame):
         self.neural_model = None
         self.device = tk.StringVar(self, value="cpu")
         self.brief = None
+        self.job = None
+        self.poll = None
+        self.bind("<Destroy>", self._destroyed)
         self.columnconfigure(0, weight=1)
         self.rowconfigure(5, weight=1)
         for row, (label, variable) in enumerate(
@@ -85,6 +203,8 @@ class ActivityPanel(ttk.Frame):
             self, text="Save generated image…", command=_action(self, self.save_image)
         )
         self.save.grid(row=7, sticky="w", pady=4)
+        self.cancel = ttk.Button(self, text="Cancel generation", command=self.cancel_export)
+        self.cancel.grid(row=7, sticky="e", pady=4)
         self.traces = [
             (v, v.trace_add("write", lambda *_: self.reset()))
             for v in (self.query, self.context, self.purpose, self.neighbors)
@@ -110,6 +230,10 @@ class ActivityPanel(ttk.Frame):
         self.reset()
 
     def reset(self):
+        if self.job is not None:
+            self._stop_export()
+            self.status.set("Generation cancelled.")
+        self.cancel.grid_remove()
         self.brief = None
         self.save.state(["disabled"])
         _display(self.output, "")
@@ -130,7 +254,6 @@ class ActivityPanel(ttk.Frame):
             require_guide=create and bool(self.neural_model),
             around_seconds=600 if not create and self.neighbors.get() else None,
         )
-        self.brief = result
         lines = [result["text"]]
         for event in result.get("temporal_context", []):
             for direction in ("before", "after"):
@@ -144,19 +267,27 @@ class ActivityPanel(ttk.Frame):
                 lines.append(
                     f"Source {hit['id']} used activity choice {decision['comparison_id']}."
                 )
-        _display(self.output, "\n\n".join(lines))
-        if create and result["evidence_ids"]:
-            self.save.state(["!disabled"])
-        for i, item in enumerate(result["alternatives"]):
+        cards = []
+        for item in result["alternatives"]:
             uid = item["source"]["id"]
             label = f"{item['description'][:170]}\n{item['occurred_at']}\n{uid}"
-            self.cards[i].configure(text=label)
+            image = None
             if create and item["visual"]:
-                image, _ = render_visual(twin.records.values(), [uid], size=84)
-                preview = ImageTk.PhotoImage(image, master=self)
-                self.images.append(preview)
-                self.cards[i].configure(image=preview, text="Generated pattern\n" + label)
-            self.buttons[i].state(["!disabled"])
+                image, _ = render_visual([twin.records[uid]], [uid], size=84)
+                label = "Generated pattern\n" + label
+            cards.append((label, image))
+        with self.live.vault.guard_revision(result["revision"]):
+            self.brief = result
+            _display(self.output, "\n\n".join(lines))
+            if create and result["evidence_ids"]:
+                self.save.state(["!disabled"])
+            for i, (label, image) in enumerate(cards):
+                if image is not None:
+                    preview = ImageTk.PhotoImage(image, master=self)
+                    self.images.append(preview)
+                    self.cards[i].configure(image=preview)
+                self.cards[i].configure(text=label)
+                self.buttons[i].state(["!disabled"])
 
     def choose(self, index):
         if self.brief is None or len(self.brief["alternatives"]) != 2:
@@ -173,6 +304,8 @@ class ActivityPanel(ttk.Frame):
         self.status.set(f"Saved activity choice {decision}.")
 
     def save_image(self):
+        if self.job is not None:
+            return
         if self.brief is None:
             raise ValueError("Review the evidence before exporting.")
         path = filedialog.asksaveasfilename(
@@ -182,19 +315,86 @@ class ActivityPanel(ttk.Frame):
             confirmoverwrite=False,
             filetypes=[("PNG image", "*.png")],
         )
-        if path:
-            export(
-                self.live,
-                self.brief,
-                Path(path),
-                neural_model=self.neural_model,
-                device=self.device.get(),
-            )
-            self.status.set(f"Saved {Path(path).name}.")
+        if not path or self.brief is None:
+            return
+        destination = Path(path)
+        if self.neural_model is None:
+            export(self.live, self.brief, destination)
+            self.status.set(f"Saved {destination.name}.")
+            return
+        if destination.exists():
+            raise FileExistsError(destination)
+        revision = self.brief["revision"]
+        with self.live.vault.guard_revision(revision):
+            snapshot = _generation_input(self.live.snapshot, self.brief)
+        self.job = _ExportJob.start(
+            snapshot, self.neural_model, self.device.get(), destination, revision
+        )
+        self.save.state(["disabled"])
+        self.cancel.grid()
+        self.status.set("Generating the image locally…")
+        self.poll = self.after(50, self._check_export)
+
+    def _check_export(self):
+        self.poll = None
+        job = self.job
+        if job is None:
+            return
+        try:
+            if not job.receiver.poll():
+                if not job.process.is_alive():
+                    raise ValueError("Local generation stopped before returning an image.")
+                self.poll = self.after(50, self._check_export)
+                return
+            try:
+                error = job.receiver.recv()
+            except EOFError as exc:
+                raise ValueError("Local generation stopped before returning an image.") from exc
+            if error is not None:
+                # Model diagnostics can quote input. A stale result must also hide its diagnostic.
+                with self.live.vault.guard_revision(job.revision):
+                    self.reset()
+                    self.status.set(f"Image export stopped. {error}")
+                return
+            image = Image.frombytes("RGB", (_SIZE, _SIZE), bytes(job.pixels))
+            with self.live.vault.guard_revision(job.revision):
+                save_generated_png(image, job.destination)
+        except Exception as exc:
+            self.reset()
+            self.status.set(f"Image export stopped. {exc}")
+            return
+        self._stop_export()
+        self.cancel.grid_remove()
+        self.save.state(["!disabled"])
+        self.status.set(f"Saved {job.destination.name}.")
+
+    def _stop_export(self):
+        if self.poll is not None:
+            self.after_cancel(self.poll)
+            self.poll = None
+        if self.job is not None:
+            job, self.job = self.job, None
+            job.release()
+
+    def cancel_export(self):
+        self._stop_export()
+        self.cancel.grid_remove()
+        if (
+            self.brief is not None
+            and self.brief["purpose"] == "create"
+            and self.brief["evidence_ids"]
+        ):
+            self.save.state(["!disabled"])
+        self.status.set("Generation cancelled.")
+
+    def _destroyed(self, event):
+        if event.widget is self:
+            self._stop_export()
 
     def close(self):
         for variable, trace in self.traces:
             variable.trace_remove("write", trace)
+        self.traces.clear()
         for variable in (self.context, self.query, self.purpose):
             variable.set("")
         self.neural_model = None

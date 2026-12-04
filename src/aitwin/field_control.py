@@ -99,6 +99,7 @@ class BystanderControl:
             self.check()
             return self
         except BaseException as exc:
+            self._latch()
             self.close()
             if isinstance(exc, OSError) and not isinstance(exc, FieldVeto):
                 raise FieldVeto("The bystander panel could not start.") from exc
@@ -158,8 +159,8 @@ class BystanderControl:
         if phase not in _PHASES:
             raise ValueError("Choose ready, capturing or review for the bystander panel.")
         with self._phase_lock:
-            self.check()
             self._display.clear()
+            self.check()
             self._send(phase)
             if not self._display.wait(_HEARTBEAT_TIMEOUT) or self._shown != phase:
                 self._latch()
@@ -194,7 +195,9 @@ class BystanderControl:
                 with suppress(OSError):
                     stream.close()
 
-    def __exit__(self, *_exc):
+    def __exit__(self, exc_type, _exc, _tb):
+        if exc_type is not None:
+            self._latch()
         self.close()
 
 

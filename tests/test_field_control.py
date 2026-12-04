@@ -7,6 +7,23 @@ import pytest
 
 from aitwin import field_control as fc
 
+
+def test_real_panel_acknowledges_review_and_closes():
+    tk = pytest.importorskip("tkinter")
+    try:
+        display = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"A graphical display is required: {exc}")
+    display.withdraw()
+    display.destroy()
+    with fc.BystanderControl(mode="audio") as control:
+        panel = control._process
+        control.set_phase("capturing")
+        control.set_phase("review")
+        assert control.commit(lambda: "accepted") == "accepted"
+    assert panel.returncode == 0 and control.vetoed()
+
+
 _PANEL = """
 import os, pathlib, queue, sys, threading, time
 folder, mode = pathlib.Path(sys.argv[1]), sys.argv[2]

@@ -25,11 +25,17 @@ def test_missing_and_out_of_window_rows_and_private_export(mixed, tmp_path):
     assert np.bincount(ident).tolist() == [46, 9, 46]
     assert len(groups) == 3 and flow["session_timing"] == {"day7": 46, "outside_day7": 2}
     assert flow["all_visits_ratings"]["adjudicated"] == 24
+    baseline = mixed.study.analyze(folder, packets, seed=410, samples=20)
+    assert (
+        design["complete_assisted_pairs_in_descriptive_analysis"]
+        == baseline["personal_minus_lexical"]["complete_pairs"]
+    )
+    assert design["represented_condition_period_set_cells_out_of_27"] == 27
     assert sum(flow["planned_day7_by_condition"].values()) == 414
     assert sum(n["resolved"] for n in design["per_condition"].values()) == 405
     report = json.dumps([flow, design])
     assert all(pid not in report for pid, *_ in data)
-    # Removing both initial and adjudicated grades from one on-time response leaves it missing.
+    # A missing independent grade leaves a response unresolved even if it was adjudicated.
     first = packets / "rater1.csv"
     key = mixed.study.read_csv(folder / "key.csv", mixed.study.KEY, "trial")
     by_trial = mixed.study.read_csv(first, mixed.study.RATING, "trial")

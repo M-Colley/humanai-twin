@@ -96,7 +96,9 @@ def prepare(data, slope):
         ):
             raise ValueError("Unexpected condition, period, exhibit, detail or binary score.")
         if (pid, item) in seen_items:
-            raise ValueError("A participant has repeated scores on the same allocated exhibit detail.")
+            raise ValueError(
+                "A participant has repeated scores on the same allocated exhibit detail."
+            )
         seen_items.add((pid, item))
         cells[cond, period, exhibit] += 1
         pcols.append(participants.setdefault(pid, len(participants)))
@@ -162,7 +164,9 @@ def prepare(data, slope):
             "Fewer than one six-person allocation block contributed resolved outcomes."
         )
     if len(cells) < 27:
-        warnings.append("Some condition, period and exhibit combinations lack scored observations. The standardized probabilities rely on additive extrapolation in these cells.")
+        warnings.append(
+            "Some condition, period and exhibit combinations lack scored observations. The standardized probabilities rely on additive extrapolation in these cells."
+        )
     if slope:
         warnings.append(
             "Each participant encountered one episode per condition. Participant-by-episode variation can contribute to slope variance."
@@ -172,9 +176,10 @@ def prepare(data, slope):
         "details": len(ITEMS),
         "resolved_day7_trials": len(y),
         "fixed_design_rank": int(np.linalg.matrix_rank(x)),
-        "represented_condition_period_set_cells_out_of_27":len(cells),
-        "complete_assisted_pairs_in_descriptive_analysis":sum(
-            c["lexical"]==len(study.CUES) and c["personal"]==len(study.CUES) for c in arm_counts.values()
+        "represented_condition_period_set_cells_out_of_27": len(cells),
+        "complete_assisted_pairs_in_descriptive_analysis": sum(
+            c["lexical"] == len(study.CUES) and c["personal"] == len(study.CUES)
+            for c in arm_counts.values()
         ),
         "participants_with_both_assisted_conditions": primary_pairs,
         "participants_with_repeated_details_in_both_assisted_conditions": replicated_pairs,

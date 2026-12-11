@@ -12,6 +12,29 @@ from unittest.mock import patch
 from PIL import Image
 
 
+def check_semantic(folder, record):
+    from aitwin.semantic import MiniLMEncoder
+    from aitwin.vault import Vault
+    from aitwin.workflow import LiveTwin
+
+    cue = "forest stream"
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "semantic.vault"
+        with Vault.create(path, "synthetic model check") as vault:
+            uid = vault.add(record)
+            cold = LiveTwin(vault, semantic_model=folder).current().model.recall(cue)
+        with Vault.open(path, "synthetic model check") as vault:
+            encoder = MiniLMEncoder(folder)
+            with patch.object(encoder, "encode", wraps=encoder.encode) as calls:
+                model = LiveTwin(vault, semantic_model=encoder).current().model
+                warm = model.recall(cue)
+                assert [call.args for call in calls.call_args_list] == [([cue],)]
+            assert cold == warm and [row["id"] for row in warm] == [uid]
+            vault.withdraw([uid], revision=vault.revision(), use="create")
+            model = LiveTwin(vault, semantic_model=encoder).current().model
+            assert model.recall(cue) == cold and model.brief(cue)["evidence_ids"] == []
+
+
 def check(args):
     from aitwin.capture import encode_episode, observation
     from aitwin.model import PersonalModel
@@ -53,6 +76,10 @@ def check(args):
         assert brief["evidence_ids"] == ["synthetic-walk"]
         if args.semantic:
             summary["semantic"] = model.recall("forest stream")[0]["id"]
+            check_semantic(
+                args.models / "semantic", {k: v for k, v in rows[0].items() if k != "id"}
+            )
+            summary["semantic_reopened"] = True
         if args.flux:
             from aitwin.generation import render_flux
 

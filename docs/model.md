@@ -12,9 +12,19 @@ Recall returns the final score, lexical similarity, profile projection and match
 
 ## Local semantic retrieval
 
-`PersonalModel(records, semantic_model=folder)` adds the Apache-2.0 sentence-transformers/all-MiniLM-L6-v2 encoder. The local folder contains `tokenizer.json` and `onnx/model.onnx` from the same revision. The CPU backend truncates each input to 256 wordpieces, computes a mean over unmasked token embeddings and normalizes each vector. The 384-dimensional vectors exist in memory for the permitted index. A `MiniLMEncoder` instance can share pretrained weights across fits. Each fit recomputes owner representations from its permitted records. [Pinned model card and pooling procedure](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/blob/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/README.md)
+`PersonalModel(records, semantic_model=folder)` adds the Apache-2.0 sentence-transformers/all-MiniLM-L6-v2 encoder. The local folder contains `tokenizer.json` and `onnx/model.onnx` from the same revision. The CPU backend truncates each input to 256 wordpieces, computes a mean over unmasked token embeddings and normalizes each vector. A `MiniLMEncoder` instance can share pretrained weights across fits. [Pinned model card and pooling procedure](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/blob/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/README.md)
+
+Vault-backed semantic retrieval can reuse encrypted document vectors after reopening a format 2 vault. The fingerprint incorporates the graph and tokenizer contents, CPU encoding protocol and runtime versions. Historical filters and purpose grants still choose which records enter each fit. The current query is always encoded afresh. Direct `PersonalModel` and `Twin` calls on lists of records use memory alone. [Encrypted page cache](storage.md#reusing-a-model-snapshot)
 
 Each candidate needs a query-to-observation cosine similarity of at least 0.40. The hybrid ranker combines 65% lexical similarity with 35% semantic similarity and then applies the same owner profile multiplier. The hit includes both component scores. The gate also applies when the query has an exact lexical match. This can suppress polysemy errors and can discard correct matches for rare terms. The Python argument `semantic_threshold` accepts values greater than zero and at most one. Validate any chosen threshold against independently labeled positives and hard negatives from the intended population.
+
+The restart benchmark runs v0.8.0 and the current source in separate processes. It checks evidence IDs, documented corrections, creation grants, exclusions and score agreement. Each trial times an empty cache, an unchanged reopen, and a reopen after a correction and creation withdrawal. Timings start at vault unlock and exclude process startup, imports, model download and fixture generation.
+
+```sh
+uv run --locked --extra semantic python scripts/benchmark_semantic_reopen.py --semantic-model .models/semantic
+```
+
+With 2,048 synthetic observations, median first recall after reopening fell from 5.05 s to 0.48 s across three trials on one Windows host. After correcting one observation and revoking its creation grant, the reopen took 0.75 s. It encoded 102 documents from the affected page. The first fit encoded 1,638 distinct eligible documents and took 5.07 s. Evidence identities and exclusions matched in all 54 processes, and paired scores agreed within the configured tolerance. These timings measure one synthetic workload on one computer. [Raw trials, runtime versions and checkpoint digests](../research/semantic-reopen-results.json)
 
 ## Creation
 

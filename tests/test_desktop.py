@@ -130,6 +130,25 @@ def _poll_now(ui):
     ui.update()
 
 
+def test_activity_rebuilds_on_query_after_external_withdrawal(participant, tmp_path):
+    ui = participant.session
+    activity = ui.activity
+    row = desktop.capture.observation("Forest stream by a footbridge", uses=["recall"])
+    uid = ui.vault.add(row)
+    ui.refresh()
+    activity.query.set("forest stream")
+    activity.context.set("walk planning")
+    activity.run()
+    assert activity.brief["evidence_ids"] == [uid]
+
+    with desktop.Vault.open(tmp_path / "participant.db", "owner") as other:
+        other.withdraw([uid], revision=other.revision(), use="recall")
+    _poll_now(ui)
+    assert activity.brief is None and activity.live.snapshot is None
+    activity.run()
+    assert activity.brief["evidence_ids"] == []
+
+
 @pytest.mark.parametrize("entry", ["just_saved", "review_legacy"])
 def test_poll_clears_open_editor_after_remote_forget(participant, tmp_path, entry):
     ui = participant.session

@@ -1,0 +1,46 @@
+{
+  "data": "synthetic",
+  "initial_observations": 65536,
+  "maximum_rows_per_page": 100,
+  "last_page_reached": 656,
+  "observations_after_tail_withdrawal": 65500,
+  "newest_first_insertion_order_verified": true,
+  "external_correction_and_selection_verified": true,
+  "off_page_draft_preserved_then_forgotten": true,
+  "stale_forget_refused_and_reviewed_retry_verified": true,
+  "review_by_id_and_last_page_clamp_verified": true,
+  "paired_unlock_comparison": {
+    "baseline_commit": "f19375bc9a698196e5200819efcbc6ef08f8ce1d",
+    "current_head": "22cf058ac7bf7b3870e67835a5b0706bf29c3cc6",
+    "current_sources_modified": false,
+    "runtime": {
+      "os": "Windows",
+      "python": "3.12.13",
+      "tk": 8.6
+    },
+    "timing_scope": "Unlock through Tk idle layout in a withdrawn desktop window",
+    "trials_per_version": 3,
+    "loaded_rows": {
+      "baseline": 65536,
+      "current": 100
+    },
+    "unlock_through_idle_layout_ms": {
+      "baseline": {
+        "trials": [
+          2237.6,
+          2089.2,
+          2065.3
+        ],
+        "median": 2089.2
+      },
+      "current": {
+        "trials": [
+          490.4,
+          503.3,
+          499.5
+        ],
+        "median": 499.5
+      }
+    }
+  }
+}

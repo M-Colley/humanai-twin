@@ -52,7 +52,11 @@ Open the desktop **Library** to see the most recently saved records. Each page s
 
 Select a row and choose **Review selected**, or paste a cited record ID into **Review by ID**. Paging preserves your open draft. If another connection forgets the record you are editing, the desktop clears that draft when it refreshes. **Forget selected** applies to the revision displayed when you open the confirmation. After another connection changes the vault, review the refreshed record before confirming again.
 
-Researchers can run `uv run --locked python scripts/verify_library_pages.py` in a graphical session to reproduce these actions with synthetic data.
+Researchers can reproduce these actions in a graphical session. With 65,536 synthetic observations, the library loaded 100 rows and opened page 656 on demand. Median unlock through Tk idle layout fell from 2.09 s to 0.50 s across three runs per version on one Windows host. The benchmark uses a withdrawn Tk window and measures software latency. [Raw desktop trials](../research/library-pages-results.json)
+
+```sh
+uv run --locked python scripts/verify_library_pages.py --records 65536 --baseline v0.9.0 --trials 3
+```
 
 ## What the personal model learns
 

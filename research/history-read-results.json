@@ -1,0 +1,110 @@
+{
+  "baseline_revision": "f19375bc9a698196e5200819efcbc6ef08f8ce1d",
+  "source_revision": "22cf058ac7bf7b3870e67835a5b0706bf29c3cc6",
+  "source_has_uncommitted_changes": false,
+  "os": "Windows",
+  "python": "3.12.13",
+  "sqlite": "3.53.1",
+  "dependencies": {
+    "cryptography": "51.0.1",
+    "scikit-learn": "1.9.1"
+  },
+  "cases": [
+    {
+      "observations": 32768,
+      "ordered_records_and_recall_match": true,
+      "runs": {
+        "v0.9.0": {
+          "trials": [
+            {
+              "read_ms": 623.341,
+              "cli_ms": 1444.601
+            },
+            {
+              "read_ms": 577.073,
+              "cli_ms": 1790.837
+            },
+            {
+              "read_ms": 602.048,
+              "cli_ms": 1525.853
+            }
+          ],
+          "median": {
+            "read_ms": 602.048,
+            "cli_ms": 1525.853
+          },
+          "read_peak_python_bytes": 49013321
+        },
+        "source": {
+          "trials": [
+            {
+              "read_ms": 295.972,
+              "cli_ms": 1157.728
+            },
+            {
+              "read_ms": 292.568,
+              "cli_ms": 1147.842
+            },
+            {
+              "read_ms": 320.73,
+              "cli_ms": 1195.998
+            }
+          ],
+          "median": {
+            "read_ms": 295.972,
+            "cli_ms": 1157.728
+          },
+          "read_peak_python_bytes": 50419680
+        }
+      }
+    },
+    {
+      "observations": 65536,
+      "ordered_records_and_recall_match": true,
+      "runs": {
+        "v0.9.0": {
+          "trials": [
+            {
+              "read_ms": 1317.474,
+              "cli_ms": 2632.007
+            },
+            {
+              "read_ms": 1250.967,
+              "cli_ms": 2859.094
+            },
+            {
+              "read_ms": 1333.042,
+              "cli_ms": 2558.496
+            }
+          ],
+          "median": {
+            "read_ms": 1317.474,
+            "cli_ms": 2632.007
+          },
+          "read_peak_python_bytes": 98042079
+        },
+        "source": {
+          "trials": [
+            {
+              "read_ms": 772.654,
+              "cli_ms": 2414.385
+            },
+            {
+              "read_ms": 921.059,
+              "cli_ms": 2581.622
+            },
+            {
+              "read_ms": 790.574,
+              "cli_ms": 2246.113
+            }
+          ],
+          "median": {
+            "read_ms": 790.574,
+            "cli_ms": 2414.385
+          },
+          "read_peak_python_bytes": 100735608
+        }
+      }
+    }
+  ]
+}

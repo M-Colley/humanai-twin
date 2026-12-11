@@ -134,7 +134,7 @@ def _prepare(args):
     config = _read(args.config)
     if not isinstance(config, dict) or config.keys() != _CONFIG_KEYS:
         raise ValueError("Supply the exact matched-authoring configuration fields.")
-    apparatus, _ = _apparatus(args)
+    apparatus, renderer = _apparatus(args)
     existing = args.journal.exists()
     if existing and args.source.samefile(args.journal):
         raise ValueError("Choose separate encrypted owner and study vaults.")
@@ -148,9 +148,16 @@ def _prepare(args):
                 raise ValueError("The study vault passphrases differ.")
             journal = Vault.create(args.journal, password)
         with journal:
-            AuthoringSession.prepare(
-                source, journal, index=args.index, apparatus=apparatus, **config
+            session = AuthoringSession.prepare(
+                source,
+                journal,
+                index=args.index,
+                apparatus=apparatus,
+                neural=renderer is not None,
+                semantic_model=args.semantic,
+                **config,
             )
+            print(json.dumps({"readiness": session.readiness()}, indent=2))
 
 
 def _release(args):
@@ -288,7 +295,9 @@ def main(argv=None):
 
             apparatus, renderer = _apparatus(args)
             with _open_session(args.source, args.journal) as session:
-                session.warm_up(apparatus=apparatus, renderer=renderer)
+                session.warm_up(
+                    apparatus=apparatus, renderer=renderer, semantic_model=args.semantic
+                )
                 run_authoring(
                     session, apparatus=apparatus, renderer=renderer, semantic_model=args.semantic
                 )

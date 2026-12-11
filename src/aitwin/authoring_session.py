@@ -8,7 +8,7 @@ from secrets import token_hex
 from time import time
 
 from .authoring_protocol import allocate, attempt_seed, score_csi
-from .authoring_render import render_attempt, warm_authoring
+from .authoring_render import authoring_readiness, render_attempt, warm_authoring
 from .preferences import context_name
 from .vault import VaultError
 
@@ -53,6 +53,8 @@ class AuthoringSession:
         size,
         limit,
         apparatus,
+        neural=False,
+        semantic_model=None,
     ):
         assignment = allocate(index, seed)
         if not isinstance(briefs, (list, tuple)) or len(briefs) != 2:
@@ -89,6 +91,15 @@ class AuthoringSession:
         }
         if record["size"] % 16:
             raise ValueError("Choose an image size divisible by 16.")
+        record["readiness"] = authoring_readiness(
+            source,
+            record["retrieval_cues"],
+            context=record["context"],
+            limit=record["limit"],
+            neural=neural,
+            semantic_model=semantic_model,
+            expected_revision=source_revision,
+        )
         with source.guard_revision(source_revision):
             identifier = journal.add_checked(record, expected=[], expected_revision=revision)
         return cls(source, journal, identifier, source_revision)
@@ -126,6 +137,35 @@ class AuthoringSession:
                 {key: value for key, value in state.items() if key != "id"},
                 expected=previous,
             )
+
+    def readiness(self):
+        """Return aggregate enrollment diagnostics for the private facilitator terminal."""
+        return self._state().get("readiness")
+
+    def _verify_readiness(self, previous, *, neural, semantic_model):
+        readiness = previous.get("readiness")
+        if readiness is not None:
+            if (readiness["renderer"] == "neural") != neural or (
+                readiness["retrieval"] == "hybrid"
+            ) != (semantic_model is not None):
+                raise ValueError(
+                    "Use the renderer and retrieval settings enrolled for this session."
+                )
+            return previous
+        # Earlier journals have no preflight. Evaluate their sealed source before using an attempt.
+        readiness = authoring_readiness(
+            self.source,
+            previous["retrieval_cues"],
+            context=previous["context"],
+            limit=previous["limit"],
+            neural=neural,
+            semantic_model=semantic_model,
+            expected_revision=previous["source_revision"],
+        )
+        state = _copy_state(previous)
+        state["readiness"] = readiness
+        self._save(state, previous)
+        return state
 
     @staticmethod
     def _block(state):
@@ -177,10 +217,14 @@ class AuthoringSession:
         state["stage"] = "authoring"
         self._save(state, previous)
 
-    def warm_up(self, *, apparatus, renderer):
+    def warm_up(self, *, apparatus, renderer, semantic_model=None):
         state = self._state()
         if apparatus != state["apparatus"]:
             raise ValueError("Use the renderer and retrieval settings enrolled for this session.")
+        if state["stage"] == "ready" and state["period"] == 0:
+            self._verify_readiness(
+                state, neural=renderer is not None, semantic_model=semantic_model
+            )
         if renderer is not None and state["stage"] in ("ready", "authoring"):
             warm_authoring(renderer, state["size"])
 
@@ -189,6 +233,9 @@ class AuthoringSession:
         self._stage(previous, "authoring")
         if apparatus != previous["apparatus"]:
             raise ValueError("Use the renderer and retrieval settings enrolled for this session.")
+        previous = self._verify_readiness(
+            previous, neural=renderer is not None, semantic_model=semantic_model
+        )
         block = self._block(previous)
         attempts = block["attempts"]
         pending = self._pending(attempts)

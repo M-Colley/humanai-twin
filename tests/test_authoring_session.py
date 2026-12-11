@@ -1,5 +1,6 @@
 """Exercise the matched authoring journal across failures and owner consent."""
 
+import json
 from itertools import combinations
 
 import pytest
@@ -9,12 +10,43 @@ from aitwin import authoring_session as instrument
 from aitwin.authoring_protocol import CSI_FACTORS
 from aitwin.authoring_session import AuthoringSession
 from aitwin.capture import observation
+from aitwin.preferences import comparison
 from aitwin.vault import Vault, VaultError
 from aitwin.visual_memory import encode_visual
+from aitwin.workflow import LiveTwin
 
 BRIEFS = ("A poster about a forest path", "A poster about a forest stream")
 CUES = ("forest path", "forest stream")
 APPARATUS = "rehearsal:v1"
+
+
+def prepare(source, journal, *, cues=CUES, neural=False, limit=2):
+    return AuthoringSession.prepare(
+        source,
+        journal,
+        briefs=BRIEFS,
+        retrieval_cues=cues,
+        context="forest posters",
+        index=2,
+        seed=812,
+        duration_seconds=60,
+        attempt_limit=2,
+        size=64,
+        limit=limit,
+        apparatus=APPARATUS,
+        neural=neural,
+    )
+
+
+def guide(description, color, *, uses=("recall", "create"), reaction="unspecified"):
+    with Image.new("RGB", (32, 32), color) as image:
+        return observation(
+            description,
+            uses=uses,
+            reaction=reaction,
+            modality="image",
+            features={"visual_memory": encode_visual(image)},
+        )
 
 
 @pytest.fixture
@@ -28,29 +60,124 @@ def journaled(tmp_path, monkeypatch):
         Vault.create(journal_path, "study") as journal,
     ):
         source.add_many(
-            observation(
-                f"forest {name}",
-                uses=["recall", "create"],
-                modality="image",
-                features={"visual_memory": encode_visual(Image.new("RGB", (32, 32), color))},
-            )
+            guide(f"forest {name}", color)
             for name, color in (("path", "forestgreen"), ("stream", "steelblue"))
         )
-        session = AuthoringSession.prepare(
-            source,
-            journal,
-            briefs=BRIEFS,
-            retrieval_cues=CUES,
-            context="forest posters",
-            index=2,
-            seed=812,
-            duration_seconds=60,
-            attempt_limit=2,
-            size=64,
-            limit=2,
-            apparatus=APPARATUS,
+        yield source, journal, prepare(source, journal), t
+
+
+@pytest.mark.parametrize("neural", [False, True])
+def test_preflight_requires_a_permitted_matching_guide_for_each_brief(tmp_path, neural):
+    with (
+        Vault.create(tmp_path / "owner.vault", "owner") as source,
+        Vault.create(tmp_path / "study.vault", "study") as journal,
+    ):
+        source.add_many(
+            [
+                guide("Private path", "forestgreen"),
+                guide("Private stream", "blue", uses=["recall"]),
+                guide("Private stream", "white", reaction="negative"),
+                observation("Private stream", uses=["create"]),
+            ]
         )
-        yield source, journal, session, t
+        revision = source.revision()
+        with pytest.raises(ValueError, match=r"^Brief 2 needs eligible creation evidence"):
+            prepare(source, journal, cues=("path", "stream"), neural=neural)
+        assert journal.records() == []
+        assert source.revision() == revision
+
+
+@pytest.mark.parametrize(("neural", "source_count"), [(False, 1), (True, 2)])
+def test_preflight_reports_identical_conditions_and_applies_renderer_rules(
+    tmp_path, neural, source_count
+):
+    with (
+        Vault.create(tmp_path / "owner.vault", "owner") as source,
+        Vault.create(tmp_path / "study.vault", "study") as journal,
+    ):
+        ids = source.add_many(
+            [
+                guide("Private forest", "forestgreen"),
+                observation("Private forest", uses=["create"]),
+            ]
+        )
+        session = prepare(source, journal, cues=("forest", "forest"), neural=neural)
+        receipt = AuthoringSession.open(source, journal).readiness()
+        assert receipt["renderer"] == ("neural" if neural else "procedural")
+        assert receipt["briefs"] == [
+            {
+                "brief_number": index,
+                "baseline_sources": source_count,
+                "feedback_sources": source_count,
+                "evidence_order_changed": False,
+                "weights_changed": False,
+            }
+            for index in (1, 2)
+        ]
+        encoded = json.dumps(receipt)
+        assert all(uid not in encoded for uid in ids)
+        assert "Private" not in encoded and "forest" not in encoded
+        assert "readiness" not in session.status()
+        session.start()
+        with pytest.raises(ValueError, match="enrolled for this session"):
+            session.render(
+                "May not switch apparatus",
+                apparatus=APPARATUS,
+                renderer=None if neural else object(),
+            )
+        assert session.status()["attempts_used"] == 0
+
+
+def test_preflight_reports_effective_feedback(tmp_path):
+    with (
+        Vault.create(tmp_path / "owner.vault", "owner") as source,
+        Vault.create(tmp_path / "study.vault", "study") as journal,
+    ):
+        ids = source.add_many([guide("Forest stream", color) for color in ("blue", "orange")])
+        offered = LiveTwin(source).current().assist("stream", "forest posters")
+        comparison(source, offered, max(ids))
+        receipt = prepare(source, journal, cues=("stream", "stream"), limit=1).readiness()
+        assert all(brief["evidence_order_changed"] for brief in receipt["briefs"])
+        assert all(brief["weights_changed"] for brief in receipt["briefs"])
+
+
+def test_source_change_during_preflight_leaves_journal_empty(tmp_path, monkeypatch):
+    with (
+        Vault.create(tmp_path / "owner.vault", "owner") as source,
+        Vault.create(tmp_path / "study.vault", "study") as journal,
+    ):
+        source.add(guide("Forest stream", "steelblue"))
+        check = instrument.authoring_readiness
+
+        def revoke_after_check(*args, **kwargs):
+            receipt = check(*args, **kwargs)
+            source.withdraw([source.records()[0]["id"]], revision=source.revision(), use="create")
+            return receipt
+
+        monkeypatch.setattr(instrument, "authoring_readiness", revoke_after_check)
+        with pytest.raises(VaultError, match="changed"):
+            prepare(source, journal, cues=("stream", "stream"))
+        assert journal.records() == []
+
+
+def test_older_journals_check_readiness_before_reserving_attempts(journaled):
+    source, journal, session, _ = journaled
+    previous = journal.get(session.identifier)
+    older = {key: value for key, value in previous.items() if key not in {"id", "readiness"}}
+    journal.replace(session.identifier, older, expected=previous)
+    reopened = AuthoringSession.open(source, journal)
+    assert reopened.readiness() is None
+    reopened.warm_up(apparatus=APPARATUS, renderer=None)
+    assert reopened.readiness() == previous["readiness"]
+    assert reopened.status()["attempts_used"] == 0
+
+    previous = journal.get(session.identifier)
+    older["retrieval_cues"] = ["forest path", "unmatched needlepoint"]
+    journal.replace(session.identifier, older, expected=previous)
+    reopened.start()
+    with pytest.raises(ValueError, match=r"^Brief 2 needs eligible creation evidence"):
+        reopened.render("Valid authored prompt", apparatus=APPARATUS)
+    assert reopened.status()["attempts_used"] == 0
 
 
 def test_two_blocks_use_fixed_controls_and_owner_selected_publication(journaled):

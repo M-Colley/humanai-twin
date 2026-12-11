@@ -52,6 +52,7 @@ def study(tmp_path):
             size=64,
             limit=1,
             apparatus="synthetic-test",
+            neural=True,
         )
         yield session, source_id
 
@@ -175,13 +176,14 @@ def test_source_change_during_generation_hides_private_diagnostic_and_preview(di
 
 def test_stale_sharing_approval_and_display_after_owner_withdrawal(display, study, tmp_path):
     session, source_id = study
+    renderer = Renderer()
     for _ in range(2):
         session.start()
-        session.render("A calm pool", apparatus="synthetic-test")
+        session.render("A calm pool", apparatus="synthetic-test", renderer=renderer)
         session.finish(1, intention="Create a calm pool")
         session.survey()
     session.consent([1])
-    view = view_for(display, session, Renderer())
+    view = view_for(display, session, renderer)
     try:
         with Vault.open(tmp_path / "study.vault", "journal") as journal:
             AuthoringSession.open(session.source, journal).consent([])

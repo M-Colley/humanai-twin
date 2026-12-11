@@ -1,5 +1,7 @@
 """Render one study attempt from a fixed retrieval cue and an authored prompt."""
 
+from math import isclose
+
 from PIL import Image
 
 from .history import is_preference_event
@@ -8,6 +10,71 @@ from .preferences import instant
 from .vault import VaultError
 from .visual_memory import encode_visual, render_visual
 from .workflow import Twin
+
+
+def _creation_twin(source_vault, semantic_model, expected_revision):
+    revision, rows = source_vault.records_with_revision()
+    if revision != expected_revision:
+        raise VaultError("The source vault changed. Reload its current evidence and try again.")
+    creation_rows = (
+        row
+        for row in rows
+        if (
+            row.get("purpose") == "create"
+            if is_preference_event(row)
+            else "create" in row.get("uses", ())
+        )
+    )
+    return Twin(creation_rows, semantic_model=semantic_model, _revision=revision)
+
+
+def _retrieve(twin, cue, *, context, limit, neural, feedback, evaluated_at):
+    return twin.assist(
+        cue,
+        context,
+        limit=limit,
+        visual=not neural,
+        require_guide=neural,
+        owner_feedback=feedback,
+        _evaluated_at=evaluated_at,
+    )
+
+
+def authoring_readiness(
+    source_vault, cues, *, context, limit, neural, semantic_model, expected_revision
+):
+    """Check both conditions for each cue and report evidence differences without IDs."""
+    twin = _creation_twin(source_vault, semantic_model, expected_revision)
+    evaluated_at = instant()
+    briefs = []
+    for number, cue in enumerate(cues, 1):
+        options = dict(context=context, limit=limit, neural=neural, evaluated_at=evaluated_at)
+        baseline = _retrieve(twin, cue, feedback=False, **options)
+        feedback = _retrieve(twin, cue, feedback=True, **options)
+        baseline_ids, feedback_ids = baseline["evidence_ids"], feedback["evidence_ids"]
+        if not baseline_ids or not feedback_ids:
+            raise ValueError(
+                f"Brief {number} needs eligible creation evidence and a visual guide in both conditions."
+            )
+        before, after = baseline["weights"], feedback["weights"]
+        briefs.append(
+            {
+                "brief_number": number,
+                "baseline_sources": len(baseline_ids),
+                "feedback_sources": len(feedback_ids),
+                "evidence_order_changed": baseline_ids != feedback_ids,
+                "weights_changed": before.keys() != after.keys()
+                or any(
+                    not isclose(weight, after[uid], rel_tol=1e-9, abs_tol=1e-12)
+                    for uid, weight in before.items()
+                ),
+            }
+        )
+    return {
+        "renderer": "neural" if neural else "procedural",
+        "retrieval": "hybrid" if semantic_model is not None else "lexical",
+        "briefs": briefs,
+    }
 
 
 def warm_authoring(renderer, size):
@@ -57,30 +124,17 @@ def render_attempt(
     if condition not in ("feedback", "baseline"):
         raise ValueError("Choose the feedback or baseline condition.")
 
-    revision, rows = source_vault.records_with_revision()
-    if revision != source_revision:
-        raise VaultError(
-            "The source vault changed. Reload its current evidence before rendering."
-        )
+    twin = _creation_twin(source_vault, semantic_model, source_revision)
+    revision = twin.revision
     evaluated_at = instant()
-    creation_rows = (
-        row
-        for row in rows
-        if (
-            row.get("purpose") == "create"
-            if is_preference_event(row)
-            else "create" in row.get("uses", ())
-        )
-    )
-    twin = Twin(creation_rows, semantic_model=semantic_model, _revision=revision)
-    brief = twin.assist(
+    brief = _retrieve(
+        twin,
         retrieval_cue,
-        context,
+        context=context,
         limit=limit,
-        visual=renderer is None,
-        require_guide=renderer is not None,
-        owner_feedback=condition == "feedback",
-        _evaluated_at=evaluated_at,
+        neural=renderer is not None,
+        feedback=condition == "feedback",
+        evaluated_at=evaluated_at,
     )
     ids = brief["evidence_ids"]
     if not ids:

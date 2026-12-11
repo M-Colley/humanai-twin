@@ -66,55 +66,71 @@ def _load(folder, device):
     return pipeline, torch
 
 
+class KleinRenderer:
+    """Reuse one local checkpoint for a sequence of renders on the same device."""
+
+    def __init__(self, model_dir, *, device="cpu"):
+        if device not in {"cpu", "cuda", "mps"}:
+            raise ValueError("Choose cpu, cuda or mps for neural generation.")
+        self.folder = Path(model_dir)
+        if not (self.folder / "model_index.json").is_file():
+            raise ValueError("Choose a complete local FLUX.2 Klein 4B Diffusers directory.")
+        self.device = device
+        self._backend = None
+
+    def generate(self, brief, records, *, weights=None, seed=0, size=512):
+        """Validate each observation and start a fresh seeded draw for this brief."""
+        if type(size) is not int or size % 16 or not 64 <= size <= 1024:
+            raise ValueError("Choose a neural image size divisible by 16 between 64 and 1024.")
+        if type(seed) is not int or not 0 <= seed < 2**63:
+            raise ValueError("Choose a seed between 0 and 2^63-1.")
+        guide, provenance, text_ids, prompt = _conditions(
+            brief, records, weights=weights, seed=seed, size=size
+        )
+        if self._backend is None:
+            self._backend = _load(self.folder, self.device)
+        pipeline, torch = self._backend
+        # Mirror the upstream Qwen chat template, including the think-token prefix.
+        text = pipeline.tokenizer.apply_chat_template(
+            [{"role": "user", "content": prompt}],
+            tokenize=False,
+            add_generation_prompt=True,
+            enable_thinking=False,
+        )
+        ids = pipeline.tokenizer(text, truncation=False, verbose=False)["input_ids"]
+        if len(ids) > _LIMIT:
+            raise ValueError(
+                "Shorten the cue or evidence descriptions. The encoder accepts 512 tokens."
+            )
+        with torch.inference_mode():
+            result = pipeline(
+                image=guide,
+                prompt=prompt,
+                width=size,
+                height=size,
+                max_sequence_length=_LIMIT,
+                num_inference_steps=4,
+                guidance_scale=1.0,
+                generator=torch.Generator("cpu").manual_seed(seed),
+            ).images[0]
+        return result, {
+            "model": "Flux2KleinPipeline",
+            "guide": provenance,
+            "evidence_ids": text_ids,
+            "weights": provenance["weights"],
+            "seed": seed,
+            "size": size,
+            "steps": 4,
+            "device": self.device,
+            "prompt_tokens": len(ids),
+        }
+
+
 def generate_neural(brief, records, model_dir, *, weights=None, seed=0, device="cpu", size=512):
     """Generate in memory so the caller can recheck permissions immediately before export."""
-    if device not in {"cpu", "cuda", "mps"}:
-        raise ValueError("Choose cpu, cuda or mps for neural generation.")
-    if type(size) is not int or size % 16 or not 64 <= size <= 1024:
-        raise ValueError("Choose a neural image size divisible by 16 between 64 and 1024.")
-    if type(seed) is not int or not 0 <= seed < 2**63:
-        raise ValueError("Choose a seed between 0 and 2^63-1.")
-    folder = Path(model_dir)
-    if not (folder / "model_index.json").is_file():
-        raise ValueError("Choose a complete local FLUX.2 Klein 4B Diffusers directory.")
-    guide, provenance, text_ids, prompt = _conditions(
+    return KleinRenderer(model_dir, device=device).generate(
         brief, records, weights=weights, seed=seed, size=size
     )
-    pipeline, torch = _load(folder, device)
-    # Mirror the upstream Qwen chat template, including the think-token prefix.
-    text = pipeline.tokenizer.apply_chat_template(
-        [{"role": "user", "content": prompt}],
-        tokenize=False,
-        add_generation_prompt=True,
-        enable_thinking=False,
-    )
-    ids = pipeline.tokenizer(text, truncation=False, verbose=False)["input_ids"]
-    if len(ids) > _LIMIT:
-        raise ValueError(
-            "Shorten the cue or evidence descriptions. The encoder accepts 512 tokens."
-        )
-    with torch.inference_mode():
-        result = pipeline(
-            image=guide,
-            prompt=prompt,
-            width=size,
-            height=size,
-            max_sequence_length=_LIMIT,
-            num_inference_steps=4,
-            guidance_scale=1.0,
-            generator=torch.Generator("cpu").manual_seed(seed),
-        ).images[0]
-    return result, {
-        "model": "Flux2KleinPipeline",
-        "guide": provenance,
-        "evidence_ids": text_ids,
-        "weights": provenance["weights"],
-        "seed": seed,
-        "size": size,
-        "steps": 4,
-        "device": device,
-        "prompt_tokens": len(ids),
-    }
 
 
 def render_neural(

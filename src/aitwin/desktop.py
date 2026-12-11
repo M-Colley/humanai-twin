@@ -477,6 +477,8 @@ class Workspace(ttk.Frame):
                     ", ".join(record["uses"]) or "none",
                 ),
             )
+        if self.edit_id is not None and not self.tree.exists(self.edit_id):
+            self.load_draft({})
 
     def _check_library(self):
         try:
@@ -511,8 +513,6 @@ class Workspace(ttk.Frame):
             "Forget experience", f"Delete {uid} from this vault?", parent=self
         ):
             self.vault.forget(uid)
-            if self.edit_id == uid:
-                self.load_draft({})
             self.refresh()
             self.status.set("Experience removed from this vault.")
 

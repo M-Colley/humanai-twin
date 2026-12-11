@@ -1,0 +1,125 @@
+"""Create a blinded pair of personal images and a separate private facilitator key."""
+
+import hashlib
+import io
+import json
+import os
+import secrets
+import sys
+from pathlib import Path
+from zipfile import ZIP_STORED, ZipFile, ZipInfo
+
+from .images import generated_png_bytes, write_new_files
+from .visual_memory import render_visual
+from .workflow import paired_creation
+
+
+def add_arguments(parser):
+    parser.add_argument("query", nargs="?", help="creation cue shared by both images")
+    parser.add_argument("--context", required=True, help="activity in which the choices apply")
+    parser.add_argument("--output", type=Path, required=True, help="new participant ZIP file")
+    parser.add_argument("--key-file", type=Path, help="new private facilitator JSON file")
+    parser.add_argument(
+        "--seed", type=int, default=0, help="rendering seed shared by both images"
+    )
+    parser.add_argument("--size", type=int, default=512, help="width and height in pixels")
+    parser.add_argument("--limit", type=int, default=3, help="source budget for each rendering")
+    parser.add_argument("--semantic-model", type=Path, help="local MiniLM retrieval directory")
+    parser.add_argument(
+        "--klein-model",
+        "--neural-model",
+        dest="neural_model",
+        type=Path,
+        help="local FLUX.2 Klein generation directory",
+    )
+    parser.add_argument(
+        "--device",
+        choices=["cpu", "cuda", "mps"],
+        default="cpu",
+        help="device for optional neural inference",
+    )
+
+
+def run(args, vault):
+    """Publish the two PNGs under one revision guard. Return the facilitator key in memory."""
+    key_file = getattr(args, "key_file", None)
+    if key_file is not None and Path(args.output).resolve() == Path(key_file).resolve():
+        raise ValueError("Choose separate paths for the participant ZIP and facilitator key.")
+    for destination in (args.output, key_file):
+        if destination is not None and os.path.lexists(destination):
+            raise FileExistsError(destination)
+    query = args.query
+    if query is None:
+        print("Creation cue: ", file=sys.stderr, end="", flush=True)
+        query = input()
+    neural = args.neural_model is not None
+    pair = paired_creation(
+        vault,
+        query,
+        args.context,
+        limit=args.limit,
+        semantic_model=args.semantic_model,
+        visual=not neural,
+        require_guide=neural,
+    )
+    if not pair["baseline"]["evidence_ids"] or not pair["personal"]["evidence_ids"]:
+        raise ValueError("Both images need eligible personal evidence for this cue.")
+    renderer = None
+    if neural:
+        from .neural import KleinRenderer
+
+        renderer = KleinRenderer(args.neural_model, device=args.device)
+    conditions = ("personal", "baseline") if secrets.randbelow(2) else ("baseline", "personal")
+    trial_id = secrets.token_hex(16)
+    key = {}
+    with io.BytesIO() as packet:
+        with ZipFile(packet, "w", compression=ZIP_STORED) as archive:
+            archive.comment = trial_id.encode("ascii")
+            for name, condition in zip(("A.png", "B.png"), conditions, strict=True):
+                brief = pair[condition]
+                settings = {"weights": brief["weights"], "seed": args.seed, "size": args.size}
+                if renderer is None:
+                    image, trace = render_visual(
+                        pair["records"], brief["evidence_ids"], **settings
+                    )
+                else:
+                    image, trace = renderer.generate(brief, pair["records"], **settings)
+                try:
+                    if image.size != (args.size, args.size):
+                        raise ValueError("The renderer returned an unexpected image size.")
+                    png = generated_png_bytes(image)
+                finally:
+                    image.close()
+                # ZipInfo gives both slots identical fixed timestamps and no comments or extra fields.
+                archive.writestr(ZipInfo(name), png)
+                key[name] = {
+                    "condition": condition,
+                    "sha256": hashlib.sha256(png).hexdigest(),
+                    "evidence_ids": brief["evidence_ids"],
+                    "weights": brief["weights"],
+                    "ranking": brief["ranking"],
+                    "generation": trace,
+                }
+        packet_bytes = packet.getvalue()
+    result = {
+        "trial_id": trial_id,
+        "revision": pair["revision"],
+        "evaluated_at": pair["evaluated_at"],
+        "query": query,
+        "context": pair["baseline"]["context"],
+        "seed": args.seed,
+        "size": args.size,
+        "limit": args.limit,
+        "device": args.device if neural else "cpu",
+        "renderer": key["A.png"]["generation"]["model"],
+        "retrieval": "hybrid MiniLM and TF-IDF" if args.semantic_model is not None else "TF-IDF",
+        "images": key,
+    }
+    outputs = []
+    if key_file is not None:
+        text = json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2) + "\n"
+        outputs.append((key_file, text.encode("utf-8")))
+    outputs.append((args.output, packet_bytes))
+    with vault.guard_revision(pair["revision"]):
+        write_new_files(outputs)
+    return result

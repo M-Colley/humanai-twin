@@ -38,6 +38,9 @@ jobs:
           uv run --no-sync pytest -q tests/test_aria.py
       - run: uv run python scripts/evaluate.py
       - run: uv run python scripts/evaluate_workflow.py --check
+      - name: Verify the paired image study workflow
+        if: runner.os == 'Linux'
+        run: uv run --locked python scripts/verify_contrast.py "${{ runner.temp }}/feedback-contrast"
       - name: Rehearse the item-level delayed recall analysis
         if: runner.os == 'Linux'
         env:

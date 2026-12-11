@@ -64,6 +64,69 @@ def test_concurrent_edit_requires_review_before_saving_scene(participant, tmp_pa
     assert out.is_file()
 
 
+def _poll_now(ui):
+    ui.after_cancel(ui.poll)
+    ui.poll = ui.after(0, ui._check_library)
+    ui.update()
+
+
+@pytest.mark.parametrize("entry", ["just_saved", "review_legacy"])
+def test_poll_clears_open_editor_after_remote_forget(participant, tmp_path, entry):
+    ui = participant.session
+    record = desktop.capture.observation(
+        "synthetic footbridge",
+        tags=["bridge"],
+        reaction="positive",
+        uses=["recall", "create"],
+        features={"material": "blue glass"},
+    )
+    if entry == "just_saved":
+        ui.load_draft(record)
+        for flag in ui.permissions.values():
+            flag.set(True)
+        ui.save()
+        uid = ui.edit_id
+    else:
+        record.pop("schema_version")
+        uid = ui.vault.add(record)
+        ui.refresh()
+        ui.tree.selection_set(uid)
+        ui.review()
+    ui.description.insert("end", " with an unsaved change")
+    with desktop.Vault.open(tmp_path / "participant.db", "owner") as other:
+        assert other.forget(uid)
+    _poll_now(ui)
+    assert not ui.tree.exists(uid)
+    assert ui.edit_id is None and ui.original is None and ui.base == {}
+    assert ui._form() == ui.baseline == ("", "", "unspecified", (), "{}")
+    assert ui.features.get("1.0", "end-1c") == "{}"
+    assert uid not in ui.heading.get() and ui.save_button.cget("text") == "Save experience"
+
+
+def test_poll_preserves_independent_draft_and_existing_edit_conflict(participant, tmp_path):
+    ui = participant.session
+    row = desktop.capture.observation("retained original")
+    uid = ui.vault.add(row)
+    discarded = ui.vault.add(desktop.capture.observation("elsewhere"))
+    ui.load_draft(desktop.capture.observation("new unsaved draft", features={"color": "blue"}))
+    ui.permissions["create"].set(True)
+    draft = ui._form()
+    with desktop.Vault.open(tmp_path / "participant.db", "owner") as other:
+        assert other.forget(discarded)
+        _poll_now(ui)
+        assert ui.edit_id is None and ui._form() == draft
+        ui.load_draft(ui.vault.get(uid))
+        ui.description.insert("end", " with my edit")
+        other.replace(uid, {**row, "description": "concurrent edit"})
+    _poll_now(ui)
+    assert (
+        ui.edit_id == uid
+        and ui.description.get("1.0", "end-1c") == "retained original with my edit"
+    )
+    with pytest.raises(ValueError, match="Reload"):
+        ui.save()
+
+
 def test_participant_capture_recall_export_revoke_lock(participant, tmp_path, monkeypatch):
     app = participant
     ui = app.session

@@ -56,6 +56,8 @@ class Twin:
         visual=False,
         require_guide=False,
         around_seconds=None,
+        owner_feedback=True,
+        _evaluated_at=None,
     ):
         if type(limit) is not int or not 1 <= limit <= 64:
             raise ValueError("Choose between 1 and 64 sources.")
@@ -69,7 +71,9 @@ class Twin:
             and not (purpose == "create" and r.get("reaction") == "negative")
         }
         ids = {uid for uid, r in sources.items() if not visual or uid in self.visual_ids}
-        eligible = self.model.iter_candidates(query, purpose, allowed_ids=ids)
+        eligible = self.model.iter_candidates(
+            query, purpose, allowed_ids=ids, use_reactions=owner_feedback
+        )
         excluded = []
         if purpose == "create":
             denied = {
@@ -81,16 +85,20 @@ class Twin:
                 excluded = [
                     r["id"]
                     for r in self.model.candidates(
-                        query, purpose, limit=limit, allowed_ids=denied
+                        query,
+                        purpose,
+                        limit=limit,
+                        allowed_ids=denied,
+                        use_reactions=owner_feedback,
                     )
                 ]
         selected, alternatives = rank(
             eligible,
             sources,
-            self.choices,
+            self.choices if owner_feedback else (),
             context=context,
             purpose=purpose,
-            at=self.before or instant(),
+            at=self.before or _evaluated_at or instant(),
             limit=limit,
             guide_ids=self.visual_ids if require_guide else None,
         )
@@ -128,6 +136,40 @@ class Twin:
                 self.records.values(), result["evidence_ids"], around_seconds
             )
         return result
+
+
+def paired_creation(
+    vault, query, context, *, limit=3, semantic_model=None, visual=True, require_guide=False
+):
+    """Compare learned and feedback-free creation from one authenticated owner snapshot.
+
+    Both briefs use the same retrieval index, query, evidence limit and guide rules.
+    The returned records are the union of their selected observations. Compare the
+    revision with the current vault before exporting either arm.
+    """
+    revision, rows = vault.records_with_revision()
+    evaluated_at = instant()
+    creation_rows = (
+        row
+        for row in rows
+        if "create" in row.get("uses", ())
+        or (row.get("kind") == "comparison" and row.get("purpose") == "create")
+    )
+    twin = Twin(creation_rows, semantic_model=semantic_model)
+    twin.revision = revision
+    options = dict(
+        limit=limit, visual=visual, require_guide=require_guide, _evaluated_at=evaluated_at
+    )
+    baseline = twin.assist(query, context, owner_feedback=False, **options)
+    personal = twin.assist(query, context, **options)
+    sources = dict.fromkeys([*baseline["evidence_ids"], *personal["evidence_ids"]])
+    return {
+        "revision": revision,
+        "evaluated_at": evaluated_at.isoformat(),
+        "records": [twin.records[uid] for uid in sources],
+        "baseline": baseline,
+        "personal": personal,
+    }
 
 
 class LiveTwin:

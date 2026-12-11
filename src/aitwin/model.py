@@ -91,7 +91,7 @@ class _Index:
         profile = self.matrix.T @ weights
         self.preference = self.matrix @ profile
 
-    def ranked(self, query, *, allowed_ids=None):
+    def ranked(self, query, *, allowed_ids=None, use_reactions=True):
         if not self.records or not _tokens(query):
             return
         lexical = np.zeros(len(self.records))
@@ -106,7 +106,11 @@ class _Index:
             semantic_similarity = self.dense @ self.semantic.encode([query])[0]
             relevance = 0.65 * lexical + 0.35 * semantic_similarity
             supported = semantic_similarity >= self.threshold
-        scores = relevance * (1 + self.preference_weight * self.preference)
+        scores = (
+            relevance * (1 + self.preference_weight * self.preference)
+            if use_reactions
+            else relevance
+        )
         eligible = np.flatnonzero(supported)
         if allowed_ids is not None:
             eligible = (i for i in eligible if self.records[i]["id"] in allowed_ids)
@@ -214,18 +218,25 @@ class PersonalModel:
         _limit(query, limit)
         return list(islice(self._recall.ranked(query), limit))
 
-    def candidates(self, query, purpose, limit=32, *, allowed_ids=None):
+    def candidates(self, query, purpose, limit=32, *, allowed_ids=None, use_reactions=True):
         """Return relevant source records in base ranking order for a personal activity."""
         _limit(query, limit)
-        return list(islice(self.iter_candidates(query, purpose, allowed_ids=allowed_ids), limit))
+        return list(
+            islice(
+                self.iter_candidates(
+                    query, purpose, allowed_ids=allowed_ids, use_reactions=use_reactions
+                ),
+                limit,
+            )
+        )
 
-    def iter_candidates(self, query, purpose, *, allowed_ids=None):
+    def iter_candidates(self, query, purpose, *, allowed_ids=None, use_reactions=True):
         """Yield every matching, permitted source in descending base-score and ID tie order."""
         _limit(query, 1)
         if purpose not in {"recall", "create"}:
             raise ValueError("Choose recall or create.")
         index = self._recall if purpose == "recall" else self._create
-        return index.ranked(query, allowed_ids=allowed_ids)
+        return index.ranked(query, allowed_ids=allowed_ids, use_reactions=use_reactions)
 
     def brief(self, query, limit=5):
         """Quote relevant observations and identify the basis of visual choices."""

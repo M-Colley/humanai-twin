@@ -48,7 +48,7 @@ def _metadata(p):
 
 
 def parser():
-    from . import contrast, field, journey
+    from . import contrast, field, journey, withdraw
     from .aria import add_arguments
 
     p = argparse.ArgumentParser(prog="aitwin", description=__doc__)
@@ -78,6 +78,11 @@ def parser():
     demo = sub.add_parser("demo", help="render the same cue for two synthetic owners")
     demo.add_argument("directory", type=Path, help="new output directory")
     sub.add_parser("list", help="list owner-approved experiences")
+    withdraw.add_arguments(
+        sub.add_parser(
+            "withdraw", help="preview or apply withdrawal over an observation interval"
+        )
+    )
     for cmd in ["show", "forget", "edit"]:
         u = sub.add_parser(cmd)
         u.add_argument("id")
@@ -183,6 +188,10 @@ def _capture(args):
 
 def _unlocked(args, vault):
     cmd = args.command
+    if cmd == "withdraw":
+        from .withdraw import run
+
+        return run(args, vault)
     if cmd == "contrast":
         from .contrast import run
 
@@ -254,6 +263,8 @@ def _unlocked(args, vault):
 def main(argv=None):
     args = parser().parse_args(argv)
     path = args.vault or default_vault()
+    if args.command == "withdraw":
+        args.vault = path
     try:
         if args.command == "desktop":
             from .desktop import launch
@@ -288,6 +299,8 @@ def main(argv=None):
                     if args.key_file is not None:
                         _print({"trial_id": result["trial_id"], "status": "saved"})
                         return 0
+                    revision = result["revision"]
+                if args.command == "withdraw" and result["status"] == "preview":
                     revision = result["revision"]
                 if revision:
                     with vault.guard_revision(revision):

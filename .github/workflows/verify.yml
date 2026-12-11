@@ -41,6 +41,9 @@ jobs:
       - name: Verify recall coverage across repeated captures
         if: runner.os == 'Linux'
         run: uv run --locked python scripts/verify_recall_groups.py
+      - name: Verify interval withdrawal through recall and generation
+        if: runner.os == 'Linux'
+        run: uv run --locked python scripts/verify_withdrawal.py
       - name: Verify the paired image study workflow
         if: runner.os == 'Linux'
         run: uv run --locked python scripts/verify_contrast.py "${{ runner.temp }}/feedback-contrast"

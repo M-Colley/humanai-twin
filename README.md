@@ -14,6 +14,8 @@ For a within-owner comparison, run `aitwin contrast` on an owner's vault. It ren
 
 When a recording has many similar samples, the owner can group nearby repeats in recall. The highest-ranked sample represents each group, leaving space to surface distinct encounters. [Recall command and reproduction](docs/journey.md#recall-distinct-encounters-from-densely-sampled-periods)
 
+Owners can preview and withdraw a recording interval after review. The transaction can remove one permission or forget the selected observations. [Interval withdrawal](docs/privacy.md#withdraw-an-interval-after-review)
+
 ## One cue, two owners
 
 Both synthetic owners received the cue “Generate a photograph of a stream in a forest.” Both saw the same two training images with the same caption. Rowan chose the autumn scene for the activity “illustrating my walks.” Linden chose the winter scene. The next day, each model ranked two new variants with equal base relevance. The learned choice selected a different source for each owner. The same local FLUX.2 Klein checkpoint and seed 23 produced the two images below. [Inputs, decisions and generation traces](examples/personal-forest/report.json) · [Reproduce the example](docs/neural.md)

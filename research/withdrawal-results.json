@@ -1,0 +1,45 @@
+{
+  "window": {
+    "since": "2026-01-06T12:00:00+00:00",
+    "before": "2026-01-06T12:00:10+00:00"
+  },
+  "initial_observations": 11,
+  "initial_comparisons": 4,
+  "independent_original_unchanged": true,
+  "definite_roles": [
+    "ends_at_since",
+    "left_overlap",
+    "point_at_since",
+    "point_inside",
+    "right_overlap",
+    "spans_window"
+  ],
+  "cases": [
+    {
+      "action": "recall",
+      "changed_observations": 7,
+      "unresolved_groups": 1,
+      "dependent_comparisons_removed": 2,
+      "unrelated_comparisons_retained": 2,
+      "unaffected_sources_verified_in_recall_and_generated_png": true,
+      "stale_confirmation_rejected": true
+    },
+    {
+      "action": "create",
+      "changed_observations": 6,
+      "unresolved_groups": 1,
+      "dependent_comparisons_removed": 2,
+      "unrelated_comparisons_retained": 2,
+      "unaffected_sources_verified_in_recall_and_generated_png": true
+    },
+    {
+      "action": "forget",
+      "changed_observations": 7,
+      "unresolved_groups": 0,
+      "dependent_comparisons_removed": 2,
+      "unrelated_comparisons_retained": 2,
+      "unaffected_sources_verified_in_recall_and_generated_png": true,
+      "uncertain_group_explicitly_included": true
+    }
+  ]
+}

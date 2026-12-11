@@ -685,6 +685,12 @@ class Vault:
         for child in tuple(catalog.children.get(uid, ())):
             self._remove(catalog, child, dirty)
 
+    def _replace_body(self, catalog, uid, data, refs, dirty):
+        page = catalog.locations[uid]
+        self._db.execute("DELETE FROM experiences WHERE token=?", (catalog.pages[page][uid],))
+        catalog.put(page, uid, self._insert(uid, data), refs)
+        dirty.add(page)
+
     def replace(self, identifier: str, record: dict, *, expected: dict | None = None) -> None:
         """Replace one source and invalidate dependent comparisons in the same transaction."""
         data = _encode_record(record)
@@ -701,12 +707,57 @@ class Vault:
             self._check_refs(catalog, refs)
             if uid in refs:
                 raise VaultError("A comparison cannot reference itself.")
-            page = catalog.locations[uid]
-            dirty = {page}
+            dirty = set()
             self._clear_dependents(catalog, uid, dirty)
-            self._db.execute("DELETE FROM experiences WHERE token=?", (catalog.pages[page][uid],))
-            catalog.put(page, uid, self._insert(uid, data), refs)
+            self._replace_body(catalog, uid, data, refs, dirty)
             self._write_inventory(dirty)
+
+    def withdraw(
+        self, identifiers: Iterable[str], *, revision: str, use: str | None = None
+    ) -> dict[str, list[str]]:
+        """Forget observations or revoke one use at the reviewed revision, in one transaction.
+
+        Return sorted, distinct changed source IDs and removed dependent comparison IDs.
+        An unchanged grant leaves the source, its comparisons and the revision intact.
+        """
+        if use not in (None, "recall", "create"):
+            raise ValueError("Choose recall, create or complete removal.")
+        if isinstance(identifiers, str):
+            identifiers = (identifiers,)
+        targets = sorted({self._uid(identifier) for identifier in identifiers})
+        changed = []
+        removed = set()
+        with self._transaction(write=True):
+            catalog = self._inventory()
+            if catalog.revision != revision:
+                raise VaultError("The vault changed. Reload the observations before withdrawal.")
+            dirty = set()
+            for uid in targets:
+                record = self._read(uid, catalog)
+                if record.get("kind") == "comparison":
+                    raise VaultError("Withdraw observations only. A target is a comparison.")
+                if use is not None:
+                    uses = record.get("uses", [])
+                    if not isinstance(uses, list):
+                        raise VaultError("The observation has an invalid grant list.")
+                    if use not in uses:
+                        continue
+                    record["uses"] = [grant for grant in uses if grant != use]
+                removed.update(catalog.children.get(uid, ()))
+                if use is None:
+                    self._remove(catalog, uid, dirty)
+                else:
+                    del record["id"]
+                    self._replace_body(catalog, uid, _encode_record(record), (), dirty)
+                changed.append(str(UUID(bytes=uid)))
+            for child in removed:
+                self._remove(catalog, child, dirty)
+            if dirty:
+                self._write_inventory(dirty)
+        return {
+            "changed_ids": changed,
+            "removed_comparison_ids": [str(UUID(bytes=uid)) for uid in sorted(removed)],
+        }
 
     def forget(self, identifier: str) -> bool:
         """Remove a source and its dependent comparisons atomically."""

@@ -8,7 +8,7 @@ import pytest
 from aitwin import field_control as fc
 
 
-def test_real_panel_acknowledges_reconnection_and_review_then_closes():
+def test_real_aria_panel_acknowledges_reconnection_and_review_then_closes():
     tk = pytest.importorskip("tkinter")
     try:
         display = tk.Tk()
@@ -16,7 +16,7 @@ def test_real_panel_acknowledges_reconnection_and_review_then_closes():
         pytest.skip(f"A graphical display is required: {exc}")
     display.withdraw()
     display.destroy()
-    with fc.BystanderControl(mode="audio") as control:
+    with fc.BystanderControl(mode="aria") as control:
         panel = control._process
         control.set_phase("capturing")
         control.set_phase("reconnecting")
@@ -24,6 +24,12 @@ def test_real_panel_acknowledges_reconnection_and_review_then_closes():
         control.set_phase("review")
         assert control.commit(lambda: "accepted") == "accepted"
     assert panel.returncode == 0 and control.vetoed()
+
+
+def test_aria_panel_discloses_camera_and_microphone():
+    label = fc._DEVICES["aria"].casefold()
+    assert "camera" in label and "microphone" in label
+    assert "additional sensors" in fc._SAMPLING["aria"]
 
 
 _PANEL = """

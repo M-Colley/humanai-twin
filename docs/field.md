@@ -30,6 +30,8 @@ Live UTC uses the host receipt of the first RGB callback by default. That anchor
 
 Use one controller per headset during capture. The SDK reports the current stream and accepts a device-wide stop command. Startup checks the requested profile and USB interface. Shutdown checks the reported start time, profile and interface again. The report distinguishes confirmed device stop from host teardown. An unexplained change or unconfirmed device stop discards pending drafts and asks the owner to check the glasses. Physical stop latency, indicator behavior and clock error require measurement on the actual device. [SDK streaming and stop methods](https://facebookresearch.github.io/projectaria_tools/gen2/technical-specs/client-sdk/api)
 
+Use an independent optical detector and trigger clock to measure the headset indicator after a stop. The lab verifier tracks physical indicator timing, device status, and the effect on the vault. [Field stop-rig procedure](aria-stop-rig.md)
+
 ## Give bystanders a stop control
 
 The example opens a dedicated Tk window before the owner starts acquisition. Place the window on a screen people nearby can see and reach. Keep the terminal on the owner's screen because it displays private descriptions during review. Establish consent before acquisition. The button lets anyone stop this session without a vault passphrase.

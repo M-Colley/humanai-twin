@@ -1,4 +1,4 @@
-"""Import reviewed RGB frames and optional timestamp-aligned Gen 1 microphone clips."""
+"""Import reviewed RGB frames and optional timestamp-aligned microphone clips."""
 
 from __future__ import annotations
 
@@ -24,6 +24,8 @@ _SPAN_DOMAIN = b"aitwin/aria-vrs/replay-span/v1\x00"
 _SOURCE_CHANGED = (
     "The Aria recording changed during review. Reopen the completed recording to continue."
 )
+# VRS AudioSampleFormat enum values for signed 16-bit and signed 32-bit little endian.
+_S16_LE, _S32_LE = 5, 13
 
 
 def _source_stamp(info):
@@ -81,7 +83,7 @@ def _sdk():
 
 
 class _Microphone:
-    """Read bounded PCM16 clips by the per-sample device times of a Gen 1 mic stream."""
+    """Read bounded PCM16 clips by the per-sample device times of the mic stream."""
 
     def __init__(self, provider, domain, after, channel):
         self.provider, self.domain, self.after = provider, domain, after
@@ -91,11 +93,17 @@ class _Microphone:
             raise ValueError("This option requires a nonempty mic stream.")
         config = provider.get_audio_configuration(self.stream)
         self.channels, self.rate, self.channel = config.num_channels, config.sample_rate, channel
-        # vrs::AudioSampleFormat::S32_LE is the native Gen 1 PCM format.
-        if config.sample_format != 13 or not 8000 <= self.rate <= 48000:
-            raise ValueError("Choose a Gen 1 recording with signed 32-bit LPCM at 8 to 48 kHz.")
+        if config.sample_format not in (_S16_LE, _S32_LE) or not 8000 <= self.rate <= 48000:
+            raise ValueError(
+                "Choose Aria audio with signed 16-bit or 32-bit samples at 8 to 48 kHz."
+            )
         if type(channel) is not int or not 0 <= channel < self.channels:
             raise ValueError("Choose a microphone channel present in this recording.")
+        self.shift = 16 if config.sample_format == _S32_LE else 0
+        self.sample_limit = 1 << (15 + self.shift)
+        if not self.shift:
+            # The SDK recognizes Opus on its first decoded packet and prerolls later seeks.
+            self.provider.get_audio_data_by_index(self.stream, 0)
 
     def clip(self, start, seconds, first_rgb):
         """Return an in-memory WAV and exact offsets, or a reason for missing coverage."""
@@ -111,6 +119,10 @@ class _Microphone:
             chunk, metadata = self.provider.get_audio_data_by_index(self.stream, i)
             times = np.asarray(metadata.capture_timestamps_ns, dtype=np.int64)
             if times.ndim != 1 or not times.size or np.any(np.diff(times) <= 0):
+                return None, status | {"audio_status": "discontinuous"}
+            data = np.asarray(chunk.data)
+            if not self.shift and data.size != len(times) * self.channels:
+                # A block timestamp alone cannot establish which samples cover the window.
                 return None, status | {"audio_status": "discontinuous"}
             left, right = np.searchsorted(times, (start, end))
             if left == right:
@@ -129,17 +141,18 @@ class _Microphone:
             ) or np.any(np.diff(selected) > 1.5 * period):
                 return None, status | {"audio_status": "discontinuous"}
             previous = int(selected[-1])
-            data = np.asarray(chunk.data)
             if (
                 data.ndim != 1
                 or data.size != len(times) * self.channels
                 or data.dtype.kind != "i"
-                or data.min() < -(2**31)
-                or data.max() >= 2**31
+                or data.min() < -self.sample_limit
+                or data.max() >= self.sample_limit
             ):
-                raise ValueError("Invalid interleaved Gen 1 microphone block.")
+                raise ValueError("Invalid interleaved microphone block.")
+            if not self.shift and getattr(chunk, "max_amplitude", None) != self.sample_limit - 1:
+                raise ValueError("Project Aria Tools did not return decoded 16-bit audio.")
             mono = data.reshape(-1, self.channels)[left:right, self.channel]
-            pcm.extend((mono >> 16).astype("<i2").tobytes())
+            pcm.extend((mono >> self.shift).astype("<i2").tobytes())
             if len(pcm) > 2 * (round(seconds * self.rate) + 2):
                 return None, status | {"audio_status": "discontinuous"}
             if right < len(times) or end - previous <= period:
@@ -194,7 +207,13 @@ def frame_drafts(
     if not path.is_file():
         raise FileNotFoundError(path)
     create_provider, device_time, after = _sdk()
-    provider = create_provider(str(path.resolve()))
+    try:
+        provider = create_provider(str(path.resolve()))
+    except RuntimeError as exc:
+        raise ValueError(
+            "Project Aria Tools could not open this recording. "
+            f"Check the recording and reader compatibility (see docs/aria.md). {exc}"
+        ) from exc
     if provider is None:
         raise ValueError("Project Aria Tools could not open this recording.")
     stream = provider.get_stream_id_from_label("camera-rgb")
@@ -274,7 +293,7 @@ def add_arguments(parser):
         "--audio-seconds",
         type=float,
         default=0,
-        help="pair each RGB sample with a bounded synchronized Gen 1 microphone clip",
+        help="pair each RGB sample with a bounded device-time microphone clip",
     )
     parser.add_argument(
         "--audio-channel", type=int, default=0, help="zero-based microphone channel"

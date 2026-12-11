@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import tkinter as tk
 from copy import deepcopy
 from pathlib import Path
@@ -168,6 +169,10 @@ class Workspace(ttk.Frame):
         bar.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         ttk.Label(bar, text=path.name, font="TkHeadingFont").pack(side="left")
         ttk.Button(bar, text="Lock vault  (Ctrl+L)", command=lock).pack(side="right")
+        self.copy_button = ttk.Button(
+            bar, text="Copy with a new passphrase…", command=_action(self, self.copy_vault)
+        )
+        self.copy_button.pack(side="right", padx=6)
         self.tabs = ttk.Notebook(self)
         self.tabs.grid(row=1, column=0, sticky="nsew")
         self.tabs.enable_traversal()
@@ -199,6 +204,31 @@ class Workspace(ttk.Frame):
         button = ttk.Button(parent, text=label, command=_action(self, fn))
         button.pack(side="left", padx=(0, 4))
         return button
+
+    def copy_vault(self):
+        path = filedialog.asksaveasfilename(
+            parent=self,
+            title="Choose a new vault file",
+            defaultextension=".db",
+            confirmoverwrite=False,
+        )
+        if not path:
+            return
+        if os.path.lexists(path):
+            raise FileExistsError("Choose an unused filename for the vault copy.")
+        title = "Copy with a new passphrase"
+        password = simpledialog.askstring(title, "Passphrase for the copy", show="*", parent=self)
+        if password is None:
+            return
+        if not password:
+            raise ValueError("Enter a nonempty passphrase for the vault copy.")
+        repeated = simpledialog.askstring(title, "Repeat the passphrase", show="*", parent=self)
+        if repeated is None:
+            return
+        if password != repeated:
+            raise ValueError("The passphrases must match.")
+        self.vault.rekey(path, password)
+        self.status.set(f"Copied vault to {path}.")
 
     def _build_editor(self):
         pane = self.editor

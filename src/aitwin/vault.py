@@ -479,10 +479,7 @@ class Vault:
         self._db.execute("UPDATE header SET inventory=? WHERE id=1", (header,))
         catalog.revision = hashlib.sha256(header).hexdigest()
 
-    def _read(self, uid, catalog):
-        if uid not in catalog.locations:
-            raise KeyError(str(UUID(bytes=uid)))
-        token = catalog.pages[catalog.locations[uid]][uid]
+    def _sealed_row(self, token):
         row = self._db.execute(
             "SELECT sealed FROM experiences WHERE token=?", (token,)
         ).fetchone()
@@ -492,7 +489,13 @@ class Vault:
             or hashlib.sha256(row[0]).digest() != token
         ):
             raise VaultError("Vault record failed inventory verification.")
-        record = json.loads(self._unseal(row[0], b"record/" + uid))
+        return row[0]
+
+    def _read(self, uid, catalog):
+        if uid not in catalog.locations:
+            raise KeyError(str(UUID(bytes=uid)))
+        token = catalog.pages[catalog.locations[uid]][uid]
+        record = json.loads(self._unseal(self._sealed_row(token), b"record/" + uid))
         record["id"] = str(UUID(bytes=uid))
         return record
 
@@ -644,22 +647,33 @@ class Vault:
 
     def migrate(self, destination: str | Path) -> None:
         """Export a compact segmented copy with the same password, UUIDs and insertion order."""
+        self._copy_segmented(destination, self._salt, self._cipher)
+
+    def rekey(self, destination: str | Path, password: str | bytes) -> None:
+        """Re-encrypt one authenticated snapshot into a new segmented vault with a fresh salt."""
+        salt = os.urandom(16)
+        self._copy_segmented(destination, salt, _cipher(password, salt))
+
+    def _copy_segmented(self, destination, salt, cipher):
         destination = Path(destination)
-        with self._transaction():
+        with _new_file(destination), self._transaction():
             original = self._inventory()
-            assert self._cipher is not None
-            with _new_file(destination), closing(_connect(destination)) as db:
-                copy = Vault(db, self._cipher, self._salt)
+            with closing(_connect(destination)) as db:
+                copy = Vault(db, cipher, salt)
                 with copy._transaction(write=True):
                     copy._initialize()
                     catalog = copy._catalog
                     assert catalog is not None
                     for page in original.pages:
                         for uid, token in page.items():
-                            (sealed,) = self._db.execute(
-                                "SELECT sealed FROM experiences WHERE token=?", (token,)
-                            ).fetchone()
-                            db.execute("INSERT INTO experiences VALUES (?, ?)", (token, sealed))
+                            sealed = self._sealed_row(token)
+                            data = self._unseal(sealed, b"record/" + uid)
+                            if cipher is self._cipher:
+                                db.execute(
+                                    "INSERT INTO experiences VALUES (?, ?)", (token, sealed)
+                                )
+                            else:
+                                token = copy._insert(uid, data)
                             catalog.put(
                                 catalog.append_page(),
                                 uid,

@@ -31,6 +31,8 @@ with Vault.open("participant-segmented.vault", password) as migrated:
 
 Replay fingerprints require format 2. Legacy observations without fingerprints retain their identifiers during migration. A source file that predates replay tracking carries no information that would allow the importer to deduplicate its historical records by origin.
 
+Use `Vault.rekey(destination, password)` to copy an authenticated snapshot under a new passphrase. The operation writes segmented format 2 even for a format 1 source. It verifies the authenticated ciphertext and record ID binding while reading each observation. The destination derives its own key from a fresh salt and saves each record under a fresh nonce. Its new inventory preserves record order, UUIDs, replay spans and links from comparisons to their source observations. Both `migrate` and `rekey` create a previously unused file and commit the copied records in one destination transaction. [Owner transfer procedure](privacy.md#copy-a-vault-under-a-new-passphrase)
+
 ## Reproduce the measurements
 
 Run the first command from a Git clone containing the 0.1 commit. It loads the published baseline implementation from that commit. The second command measures batched appends. The last command runs a multi-session sequence with corrections, feedback, owner withdrawals, replay, closure and compaction. Each run uses synthetic data in a temporary directory.

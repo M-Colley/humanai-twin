@@ -123,6 +123,9 @@ def parser():
     sub.add_parser("migrate", help="copy an older vault to the current format").add_argument(
         "destination", type=Path
     )
+    sub.add_parser(
+        "rekey", help="make a verified encrypted copy with a new passphrase"
+    ).add_argument("destination", type=Path)
     for cmd in ["timeline", "recall", "brief", "draw"]:
         q = sub.add_parser(cmd)
         q.add_argument("--since", help="include events from this ISO 8601 time with UTC offset")
@@ -186,6 +189,24 @@ def _capture(args):
     return encode_audio(source, args.speech_model)
 
 
+def _new_passphrase(from_stdin):
+    if from_stdin:
+        password = sys.stdin.readline()
+        repeated = sys.stdin.readline()
+        if not password or not repeated:
+            raise EOFError("Supply the new passphrase twice on separate lines.")
+        password = password.rstrip("\r\n")
+        repeated = repeated.rstrip("\r\n")
+    else:
+        password = getpass.getpass("New vault passphrase: ")
+        repeated = getpass.getpass("Repeat new vault passphrase: ")
+    if not password:
+        raise ValueError("A nonempty vault password is required.")
+    if password != repeated:
+        raise ValueError("New passphrases differ.")
+    return password
+
+
 def _unlocked(args, vault):
     cmd = args.command
     if cmd == "withdraw":
@@ -203,6 +224,11 @@ def _unlocked(args, vault):
     if cmd == "migrate":
         vault.migrate(args.destination)
         return {"migrated_vault": str(args.destination)}
+    if cmd == "rekey":
+        if os.path.lexists(args.destination):
+            raise FileExistsError(args.destination)
+        vault.rekey(args.destination, _new_passphrase(args.password_stdin))
+        return {"rekeyed_vault": str(args.destination)}
     if cmd == "session":
         from .field import review_session
 

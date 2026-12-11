@@ -595,3 +595,175 @@ def test_withdraw_on_released_flat_vault(tmp_path):
         assert [legacy.get(uid)["uses"] for uid in ids] == [["create"], ["create"]]
         assert legacy.withdraw(ids, revision=legacy.revision())["changed_ids"] == sorted(ids)
         assert legacy.records() == baseline
+
+
+@pytest.mark.parametrize("same_password", [False, True])
+def test_rekey_retains_records_links_and_replay_with_independent_ciphertext(
+    tmp_path, same_password
+):
+    source, destination = tmp_path / "original.db", tmp_path / "rotated.db"
+    old = "original private test password"
+    new = old if same_password else b"replacement test password"
+    body = {"description": "private study sentinel", "uses": ["create", "recall"]}
+    stream, key = "a1" * 32, "b2" * 32
+    with Vault.create(source, old) as vault:
+        first, _ = vault.add_once(body, ingest_key=key, source_span=(stream, 2, 5))
+        second = vault.add({**body, "uses": ["recall"]})
+        vault.replace(first, {**body, "description": "private corrected sentinel"})
+        a, b = vault.records()
+        decision = vault.add_checked(comparison(a, b), expected=[a, b])
+        original = vault.records_with_revision()
+        vault.rekey(destination, new)
+        assert vault.records_with_revision() == original
+
+    def sealed_rows(path):
+        with closing(sqlite3.connect(path)) as db:
+            header = db.execute("SELECT salt, inventory FROM header").fetchone()
+            records = set(db.execute("SELECT token, sealed FROM experiences"))
+            pages = set(db.execute("SELECT sealed FROM segments"))
+        return header, records, pages
+
+    (salt, header), rows, pages = sealed_rows(source)
+    (other_salt, other_header), new_rows, new_pages = sealed_rows(destination)
+    assert salt != other_salt and header != other_header
+    assert len(rows) == len(new_rows) == 3 and rows.isdisjoint(new_rows)
+    assert pages and new_pages and pages.isdisjoint(new_pages)
+    contents = destination.read_bytes()
+    for secret in (old, "replacement test password", "private corrected sentinel", first, second):
+        assert secret.encode() not in contents
+    if not same_password:
+        with pytest.raises(VaultError, match="authentication"):
+            Vault.open(destination, old)
+        with pytest.raises(VaultError, match="authentication"):
+            Vault.open(source, new)
+    with Vault.open(destination, new) as copy:
+        revision, records = copy.records_with_revision()
+        assert copy.format_version == 2 and records == original[1] and revision != original[0]
+        assert copy.add_once(body, ingest_key=key, source_span=(stream, 2, 5)) == (first, False)
+        assert copy.add_once(body, ingest_key="ab" * 32, source_span=(stream, 3, 4)) == (
+            first,
+            False,
+        )
+        assert copy.revision() == revision
+        assert copy.withdraw([first], revision=revision, use="create") == {
+            "changed_ids": [first],
+            "removed_comparison_ids": [decision],
+        }
+        assert copy.get(second) == b
+    with Vault.open(source, old) as vault:
+        assert vault.records_with_revision() == original
+
+
+def test_rekey_reads_a_single_snapshot_as_external_writer_changes_source(tmp_path, monkeypatch):
+    source, destination = tmp_path / "source.db", tmp_path / "updated-key.db"
+    with Vault.create(source, "owner") as vault:
+        first, second = vault.add_many([{"uses": ["recall"]}, {"uses": ["create"]}])
+    # WAL permits another connection to commit during the source read transaction.
+    with closing(sqlite3.connect(source)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+    with Vault.open(source, "owner") as vault, Vault.open(source, "owner") as other:
+        revision, rows = vault.records_with_revision()
+        unseal = vault._unseal
+        accessed = []
+
+        def interleave(sealed, label):
+            if label.startswith(b"record/"):
+                if not accessed:
+                    other.replace(second, {"uses": []})
+                accessed.append(label)
+            return unseal(sealed, label)
+
+        monkeypatch.setattr(vault, "_unseal", interleave)
+        vault.rekey(destination, "changed")
+        assert len(accessed) == 2
+        assert vault.revision() != revision and vault.get(second)["uses"] == []
+    with Vault.open(destination, "changed") as vault:
+        assert vault.records() == rows
+        assert [r["id"] for r in rows] == [first, second]
+
+
+@pytest.mark.parametrize("operation", ["rekey", "migrate"])
+def test_compact_copy_verifies_each_aead_envelope_and_cleans_up(tmp_path, monkeypatch, operation):
+    source, destination = tmp_path / "source.db", tmp_path / "copy.db"
+    with Vault.create(source, "owner") as vault:
+        vault.add({"keep": True})
+        seal = vault._seal
+
+        def damaged_record(data, label):
+            sealed = seal(data, label)
+            if label.startswith(b"record/"):
+                return sealed[:-1] + bytes([sealed[-1] ^ 1])
+            return sealed
+
+        # Simulate damaged encoder output with a matching inventory digest.
+        with monkeypatch.context() as patch:
+            patch.setattr(vault, "_seal", damaged_record)
+            vault.add({"broken": True})
+        revision = vault.revision()
+    with Vault.open(source, "owner") as vault:
+        assert vault.revision() == revision
+        with pytest.raises(VaultError, match="authentication"):
+            if operation == "rekey":
+                vault.rekey(destination, "changed")
+            else:
+                vault.migrate(destination)
+    assert set(tmp_path.iterdir()) == {source}
+
+
+def test_rekey_refuses_occupied_paths_and_cleans_up_interruption(tmp_path, monkeypatch):
+    source, destination = tmp_path / "source.db", tmp_path / "copy.db"
+    occupied = tmp_path / "existing.db"
+    occupied.write_bytes(b"existing study artifact")
+    with Vault.create(source, "owner") as vault:
+        vault.add_many([{"scene": 1}, {"scene": 2}])
+        original = vault.records_with_revision()
+        for path in (source, occupied):
+            with pytest.raises(FileExistsError):
+                vault.rekey(path, "updated")
+        with pytest.raises(ValueError, match="nonempty"):
+            vault.rekey(destination, b"")
+        unseal = vault._unseal
+        reads = []
+
+        def interrupt(sealed, label):
+            if label.startswith(b"record/"):
+                reads.append(label)
+                if len(reads) == 2:
+                    raise KeyboardInterrupt
+            return unseal(sealed, label)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(vault, "_unseal", interrupt)
+            with pytest.raises(KeyboardInterrupt):
+                vault.rekey(destination, "updated")
+        assert len(reads) == 2 and vault.records_with_revision() == original
+        assert occupied.read_bytes() == b"existing study artifact"
+        assert set(tmp_path.iterdir()) == {source, occupied}
+        vault.rekey(destination, "updated")
+    with Vault.open(destination, "updated") as vault:
+        assert vault.records() == original[1]
+
+
+def test_rekey_released_flat_vault_and_empty_vault(tmp_path):
+    import gzip
+    from pathlib import Path
+
+    source = tmp_path / "v1.db"
+    source.write_bytes(
+        gzip.decompress((Path(__file__).parent / "fixtures/vault-v1.gz").read_bytes())
+    )
+    with Vault.open(source, "v1 sample password") as old:
+        a, b = old.records()
+        decision = old.add_checked(comparison(a, b), expected=[a, b])
+        before = old.records_with_revision()
+        old.rekey(tmp_path / "converted.db", "new owner key")
+        assert old.records_with_revision() == before and old.format_version == 1
+    with Vault.open(tmp_path / "converted.db", "new owner key") as copy:
+        assert copy.format_version == 2 and copy.records() == before[1]
+        assert copy.withdraw([a["id"]], revision=copy.revision())["removed_comparison_ids"] == [
+            decision
+        ]
+    with Vault.create(tmp_path / "empty.db", "first") as empty:
+        empty.rekey(tmp_path / "empty-copy.db", "second")
+    with Vault.open(tmp_path / "empty-copy.db", "second") as copy:
+        assert copy.records() == [] and copy.add({"description": "fresh"})

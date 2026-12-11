@@ -170,6 +170,7 @@ def frame_drafts(
     audio_seconds=0,
     audio_channel=0,
     speech_model=None,
+    audio_memory=False,
 ):
     """Yield RGB drafts anchored to the owner-supplied wall time of the first RGB frame."""
     origin = datetime.fromisoformat(first_frame_at)
@@ -187,7 +188,7 @@ def frame_drafts(
         raise ValueError(
             "Use a clip of 1 ms to 30 seconds that fits inside the sampling interval."
         )
-    if (audio_channel or speech_model) and not audio_seconds:
+    if (audio_channel or speech_model or audio_memory) and not audio_seconds:
         raise ValueError("Select --audio-seconds to enable the microphone stream.")
     path = Path(path)
     if not path.is_file():
@@ -230,6 +231,7 @@ def frame_drafts(
                         vision_model=vision_model,
                         speech_model=speech_model,
                         visual_memory=visual_memory,
+                        audio_memory=audio_memory,
                     )
             draft["features"].update(coverage)
         delta = actual - first
@@ -279,6 +281,11 @@ def add_arguments(parser):
     )
     parser.add_argument("--speech-model", type=Path, help="optional local Vosk folder")
     parser.add_argument(
+        "--audio-memory",
+        action="store_true",
+        help="propose broad sound-band energy for microphone clips",
+    )
+    parser.add_argument(
         "--visual-memory", action="store_true", help="propose a compact appearance descriptor"
     )
     parser.add_argument(
@@ -312,6 +319,7 @@ def review_import(args, vault):
         audio_seconds=args.audio_seconds,
         audio_channel=args.audio_channel,
         speech_model=args.speech_model,
+        audio_memory=args.audio_memory,
     )
 
     def tracked_drafts():

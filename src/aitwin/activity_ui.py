@@ -275,6 +275,8 @@ class ActivityPanel(ttk.Frame):
                         f"{neighbor['description']} [{neighbor['id']}]"
                     )
         for hit in result["ranking"]:
+            if hit.get("sound"):
+                lines.append(f"{hit['sound']} [{hit['id']}]")
             for decision in hit["feedback"]:
                 lines.append(
                     f"Source {hit['id']} used activity choice {decision['comparison_id']}."
@@ -283,6 +285,8 @@ class ActivityPanel(ttk.Frame):
         for item in result["alternatives"]:
             uid = item["source"]["id"]
             label = f"{item['description'][:170]}\n{item['occurred_at']}\n{uid}"
+            if item.get("sound"):
+                label = f"{label}\n{item['sound']}"
             image = None
             if create and item["visual"]:
                 image, _ = render_visual([twin.records[uid]], [uid], size=84)

@@ -91,6 +91,9 @@ def parser():
             u.add_argument("--description")
             u.add_argument("--clear-tags", action="store_true")
             u.add_argument("--clear-features", action="store_true")
+            u.add_argument(
+                "--clear-audio-memory", action="store_true", help="remove the sound summary"
+            )
             _metadata(u)
     note = sub.add_parser("note", help="save an owner-authored experience")
     note.add_argument("description", nargs="?")
@@ -109,6 +112,9 @@ def parser():
         help="include a compact spatial and color descriptor",
     )
     cap.add_argument("--speech-model", type=Path)
+    cap.add_argument(
+        "--audio-memory", action="store_true", help="include broad sound-band energy proportions"
+    )
     cap.add_argument("--description", help="owner's replacement for the generated description")
     cap.add_argument(
         "--accept", action="store_true", help="save the preview without a second prompt"
@@ -167,6 +173,10 @@ def _updated(record, args):
         values["uses"] = [] if args.use == ["none"] else args.use
     if getattr(args, "clear_features", False):
         values["features"] = {}
+    elif getattr(args, "clear_audio_memory", False):
+        from .episodes import remove_audio_memory
+
+        values["features"] = remove_audio_memory(values.get("features", {}))
     if getattr(args, "description", None) is not None:
         values["description"] = args.description
     return observation(**values)
@@ -182,12 +192,15 @@ def _capture(args):
             vision_model=args.vision_model,
             speech_model=args.speech_model,
             visual_memory=args.visual_memory,
+            audio_memory=args.audio_memory,
         )
     if args.image or args.camera is not None:
+        if args.audio_memory:
+            raise ValueError("A sound summary requires an audio source.")
         source = args.image or io.BytesIO(camera_frame(args.camera))
         return encode_image(source, args.vision_model, visual_memory=args.visual_memory)
     source = args.audio or io.BytesIO(microphone_clip(args.microphone))
-    return encode_audio(source, args.speech_model)
+    return encode_audio(source, args.speech_model, audio_memory=args.audio_memory)
 
 
 def _new_passphrase(from_stdin):

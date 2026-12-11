@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from functools import cached_property, lru_cache
 
+from .audio_memory import DISTINCT_DISTANCE, audio_vector, descriptor_from
 from .history import _end, _instant
 
 _WORDS = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
@@ -69,6 +70,10 @@ def _caption(description):
     return _Caption(words, quantities, len(words) >= 8 and not guarded)
 
 
+def _compatible_sound(left, right):
+    return left is None or right is None or 1.0 - left @ right < DISTINCT_DISTANCE
+
+
 class NearbyRepeats:
     """Greedily compare eligible hits to retained representatives on the current snapshot."""
 
@@ -104,16 +109,19 @@ class NearbyRepeats:
                 end = _end(row, start)
                 caption = captions(row["description"])
                 if caption is not None:
+                    descriptor = descriptor_from(row)
+                    sound = audio_vector(descriptor) if descriptor is not None else None
                     previous = retained.setdefault(modality, [])
                     if any(
                         start - right <= self.window
                         and left - end <= self.window
                         and caption.matches(other)
-                        for left, right, other in previous
+                        and _compatible_sound(sound, other_sound)
+                        for left, right, other, other_sound in previous
                     ):
                         self.suppressed_count += 1
                         continue
-                    previous.append((start, end, caption))
+                    previous.append((start, end, caption, sound))
             selected.append(hit)
             if len(selected) == capacity:
                 break

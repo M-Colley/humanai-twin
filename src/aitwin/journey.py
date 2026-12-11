@@ -12,7 +12,9 @@ from .vault import ReplayOverlapError
 from .workflow import LiveTwin
 
 
-def replay(manifest, *, visual_memory=False, vision_model=None, speech_model=None):
+def replay(
+    manifest, *, visual_memory=False, audio_memory=False, vision_model=None, speech_model=None
+):
     """Stream a study's chronological JSON Lines manifest into unapproved memory drafts."""
     manifest = Path(manifest).resolve()
     previous = None
@@ -56,13 +58,16 @@ def replay(manifest, *, visual_memory=False, vision_model=None, speech_model=Non
                         vision_model=vision_model,
                         speech_model=speech_model,
                         visual_memory=visual_memory,
+                        audio_memory=audio_memory,
                     )
                 elif "image" in paths:
                     draft = capture.encode_image(
                         paths["image"], vision_model, visual_memory=visual_memory
                     )
                 elif "audio" in paths:
-                    draft = capture.encode_audio(paths["audio"], speech_model)
+                    draft = capture.encode_audio(
+                        paths["audio"], speech_model, audio_memory=audio_memory
+                    )
                 else:
                     draft = capture.observation(item["note"])
                 if paths and "note" in item:
@@ -85,6 +90,7 @@ def review_manifest(
     *,
     uses=(),
     visual_memory=False,
+    audio_memory=False,
     vision_model=None,
     speech_model=None,
     max_gap_seconds=30,
@@ -131,6 +137,7 @@ def review_manifest(
     drafts = replay(
         manifest,
         visual_memory=visual_memory,
+        audio_memory=audio_memory,
         vision_model=vision_model,
         speech_model=speech_model,
     )
@@ -197,6 +204,11 @@ def add_arguments(parser):
     )
     parser.add_argument("--vision-model", type=Path)
     parser.add_argument("--speech-model", type=Path)
+    parser.add_argument(
+        "--audio-memory",
+        action="store_true",
+        help="propose broad sound-band energy during replay",
+    )
     parser.add_argument("--semantic-model", type=Path)
     parser.add_argument("--max-gap-seconds", type=float, default=30)
     parser.add_argument("--limit", type=int, default=3)
@@ -223,6 +235,8 @@ def add_arguments(parser):
 
 
 def run(args, vault):
+    if args.audio_memory and not args.manifest:
+        raise ValueError("--audio-memory requires a replay manifest with audio.")
     if args.output and args.purpose != "create":
         raise ValueError("Image export needs creation permission.")
     if args.before and args.teach:
@@ -246,6 +260,7 @@ def run(args, vault):
             args.stream,
             uses=args.use,
             visual_memory=args.visual_memory,
+            audio_memory=args.audio_memory,
             vision_model=args.vision_model,
             speech_model=args.speech_model,
             max_gap_seconds=args.max_gap_seconds,
@@ -275,6 +290,8 @@ def run(args, vault):
                 print(f"{i}. {alt['occurred_at']}  {alt['description']} [{alt['source']['id']}]")
                 if alt.get("appearance"):
                     print(alt["appearance"])
+                if alt.get("sound"):
+                    print(alt["sound"])
         choice = input(f"For {args.context}, prefer source 1 or 2? Enter skips. ").strip()
         if choice in ("1", "2"):
             winner = brief["alternatives"][int(choice) - 1]["source"]["id"]

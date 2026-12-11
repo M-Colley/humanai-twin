@@ -12,6 +12,7 @@ from datetime import datetime
 
 import numpy as np
 
+from . import audio_memory
 from .capture import MAX_SECONDS, REACTIONS, USES, observation
 from .semantic import MiniLMEncoder
 
@@ -19,6 +20,7 @@ from .semantic import MiniLMEncoder
 _THRESHOLDS = {
     "palette_rgb": 0.20,
     "rms_db": 12.0,
+    "audio_cosine": audio_memory.DISTINCT_DISTANCE,
     "words": 0.70,
     "visual_cosine": 0.12,
     "text_cosine": 0.60,
@@ -50,6 +52,7 @@ class _Sample:
     lines: tuple[str, ...]
     owner_notes: tuple[str, ...]
     visual: np.ndarray | None
+    acoustic: np.ndarray | None
     semantic: np.ndarray | None
     proposed_uses: tuple
 
@@ -133,6 +136,13 @@ class _Sample:
                 key: deepcopy(features["visual_memory"][key])
                 for key in ("version", "colors", "spectrum", "trend")
             }
+        acoustic = None
+        if "audio_memory" in features:
+            descriptor = audio_memory.descriptor_from(draft)
+            if descriptor is None:
+                raise ValueError("Invalid sound summary in a captured sample.")
+            acoustic = audio_memory.audio_vector(descriptor)
+            retained["audio_memory"] = deepcopy(descriptor)
         proposed_uses = tuple(record["uses"])
         record["uses"] = []
         return cls(
@@ -145,6 +155,7 @@ class _Sample:
             lines,
             tuple(line for line in lines if line.startswith("Owner note: ")),
             visual,
+            acoustic,
             encoder.encode([content])[0] if encoder is not None and content else None,
             proposed_uses,
         )
@@ -160,6 +171,8 @@ def _distance(left, right):
         )
     if left.rms is not None and right.rms is not None:
         result["rms_db"] = abs(left.rms - right.rms)
+    if left.acoustic is not None and right.acoustic is not None:
+        result["audio_cosine"] = float(np.clip(1 - left.acoustic @ right.acoustic, 0.0, 1.0))
     if left.semantic is not None and right.semantic is not None:
         result["text_cosine"] = float(np.clip(1 - left.semantic @ right.semantic, 0.0, 2.0))
     elif left.words or right.words:
@@ -354,6 +367,23 @@ def _allow(action):
     return action()
 
 
+def remove_audio_memory(features):
+    """Copy features without the sound summary or any derived grouping distances."""
+    cleaned = deepcopy(features)
+    cleaned.pop("audio_memory", None)
+    episode = cleaned.get("episode")
+    if not isinstance(episode, dict):
+        return cleaned
+    spread = episode.get("max_distance_from_representative")
+    if isinstance(spread, dict):
+        spread.pop("audio_cosine", None)
+    boundary = episode.get("boundary")
+    distances = boundary.get("distances") if isinstance(boundary, dict) else None
+    if isinstance(distances, dict):
+        distances.pop("audio_cosine", None)
+    return cleaned
+
+
 def _review_choice(draft, sources, guard):
     def display(text):
         guard(lambda: print(text))
@@ -367,9 +397,16 @@ def _review_choice(draft, sources, guard):
     split = " / inspect and split original samples [x]" if len(sources) > 1 else ""
     while True:
         display(json.dumps(draft, ensure_ascii=False, indent=2))
+        sound = audio_memory.descriptor_from(draft)
+        if sound is not None:
+            display(audio_memory.describe_audio(sound))
+        remove_sound = (
+            " / remove sound summary [b]" if "audio_memory" in draft["features"] else ""
+        )
         choice = (
             ask(
-                f"Save / edit / clear features / reaction / tags / uses / next / quit [s/e/c/r/t/u/N/q]{split}: "
+                "Save / edit / clear features / reaction / tags / uses / next / quit "
+                f"[s/e/c/r/t/u/N/q]{remove_sound}{split}: "
             )
             .strip()
             .casefold()
@@ -387,6 +424,8 @@ def _review_choice(draft, sources, guard):
                 print("Enter 1 to 32000 characters.")
         elif choice == "c":
             draft["features"] = {}
+        elif choice == "b" and remove_sound:
+            draft["features"] = remove_audio_memory(draft["features"])
         elif choice == "r":
             reaction = (
                 ask("Reaction (positive, neutral, negative, unspecified): ").strip().lower()
@@ -488,14 +527,16 @@ def review(
 
 def _review_groups(groups, result, default_uses, options, save, guard):
     for original, samples in groups:
-        queue = deque([(original, samples, default_uses, False)])
+        queue = deque([(original, samples, default_uses, False, False)])
         result["episode_count"] += 1
         while queue:
-            source, samples, grants, clear_features = queue.popleft()
+            source, samples, grants, clear_features, clear_audio = queue.popleft()
             draft = deepcopy(source)
             draft["uses"] = [u for u in USES if u in grants]
             if clear_features:
                 draft["features"] = {}
+            elif clear_audio:
+                draft["features"] = remove_audio_memory(draft["features"])
             result["reviewed"] += 1
             try:
                 choice = _review_choice(draft, samples, guard)
@@ -530,8 +571,12 @@ def _review_groups(groups, result, default_uses, options, save, guard):
                 pieces[0][0]["features"]["episode"]["boundary"] = source["features"]["episode"][
                     "boundary"
                 ]
+                clear_audio = clear_audio or (
+                    "audio_memory" in source["features"]
+                    and "audio_memory" not in draft["features"]
+                )
                 queue.extendleft(
-                    (part, evidence, tuple(draft["uses"]), not draft["features"])
+                    (part, evidence, tuple(draft["uses"]), not draft["features"], clear_audio)
                     for part, evidence in reversed(pieces)
                 )
                 result["episode_count"] += len(pieces) - 1

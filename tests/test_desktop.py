@@ -2,6 +2,7 @@ import gc
 import io
 import wave
 
+import numpy as np
 import pytest
 from PIL import Image
 
@@ -147,6 +148,34 @@ def test_activity_rebuilds_on_query_after_external_withdrawal(participant, tmp_p
     assert activity.brief is None and activity.live.snapshot is None
     activity.run()
     assert activity.brief["evidence_ids"] == []
+
+
+def test_desktop_can_keep_and_remove_only_the_sound_summary(participant, tmp_path, monkeypatch):
+    ui = participant.session
+    audio = tmp_path / "synthetic.wav"
+    rate = 16000
+    waveform = (2000 * np.sin(2 * np.pi * 250 * np.arange(rate // 4) / rate)).astype("<i2")
+    with wave.open(str(audio), "wb") as stream:
+        stream.setparams((1, 2, rate, 0, "NONE", ""))
+        stream.writeframes(waveform.tobytes())
+    monkeypatch.setattr(desktop.filedialog, "askopenfilename", lambda **_: str(audio))
+    ui.audio_capture.set(True)
+    ui.preview("audio")
+    assert "audio_memory" in ui.base["features"]
+    assert not ui.remove_audio_button.instate(["disabled"])
+    ui.permissions["recall"].set(True)
+    ui.save()
+    uid = ui.edit_id
+    before = ui.vault.get(uid)
+    ui.remove_audio_button.invoke()
+    assert ui.remove_audio_button.instate(["disabled"])
+    assert "audio_memory" in ui.vault.get(uid)["features"]
+    ui.save()
+    after = ui.vault.get(uid)
+    assert after["uses"] == ["recall"]
+    assert after["features"] == {
+        k: v for k, v in before["features"].items() if k != "audio_memory"
+    }
 
 
 def test_forget_confirms_one_displayed_revision(participant, tmp_path, monkeypatch):

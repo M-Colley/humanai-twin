@@ -35,12 +35,15 @@ class SessionPlan:
     speech_model: Path | None = None
     visual_memory: bool = False
     recover: bool = False
+    audio_memory: bool = False
 
     def offsets(self):
         if self.mode not in {"image", "audio", "paired"}:
             raise ValueError("Choose image, audio or paired sampling.")
         if self.visual_memory and self.mode == "audio":
             raise ValueError("Visual memory requires image or paired sampling.")
+        if self.audio_memory and self.mode == "image":
+            raise ValueError("A sound summary requires audio or paired sampling.")
         if (
             not 0 < self.duration <= 3600
             or not math.isfinite(self.interval)
@@ -209,12 +212,13 @@ def _encode(plan, image, audio):
         if plan.mode == "image":
             return capture.encode_image(visual, plan.vision_model, **visual_options)
         if plan.mode == "audio":
-            return capture.encode_audio(sound, plan.speech_model)
+            return capture.encode_audio(sound, plan.speech_model, audio_memory=plan.audio_memory)
         return capture.encode_episode(
             visual,
             sound,
             vision_model=plan.vision_model,
             speech_model=plan.speech_model,
+            audio_memory=plan.audio_memory,
             **visual_options,
         )
 
@@ -519,6 +523,11 @@ def add_arguments(parser):
     parser.add_argument("--vision-model", type=Path)
     parser.add_argument("--speech-model", type=Path)
     parser.add_argument(
+        "--audio-memory",
+        action="store_true",
+        help="propose broad sound-band energy for audio clips",
+    )
+    parser.add_argument(
         "--visual-memory",
         action="store_true",
         help="encode image color and structure for personal synthesis",
@@ -548,6 +557,7 @@ def review_session(args, vault):
         args.speech_model,
         args.visual_memory,
         recover=getattr(args, "recover_devices", False),
+        audio_memory=args.audio_memory,
     )
     count = len(plan.offsets())
     if getattr(args, "bystander_control", False):

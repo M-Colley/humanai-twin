@@ -2,6 +2,7 @@ import argparse
 import io
 import sys
 import time
+import wave
 from contextlib import ExitStack
 from threading import Event
 from types import SimpleNamespace
@@ -253,6 +254,7 @@ def test_explicit_start_and_selected_review(tmp_path, monkeypatch):
         field.SessionPlan("image", 1, 0.001),
         field.SessionPlan("paired", float("inf"), 1),
         field.SessionPlan("audio", 2, 1, 0),
+        field.SessionPlan("image", 1, 1, audio_memory=True),
     ],
 )
 def test_unbounded_or_overlapping_requests_fail_before_open(plan):
@@ -301,3 +303,36 @@ def test_review_groups_before_persistence_and_splits_across_missed_slots(tmp_pat
     assert row["features"]["visual_memory"]["version"] == 1
     assert report["episode_count"] == 2 and report["saved_ids"] == [row["id"]]
     assert [s.get("saved_id") for s in report["slots"]] == [row["id"], row["id"], None, None]
+
+
+def test_field_audio_summary_survives_review_without_raw_sound(tmp_path, monkeypatch):
+    parser = argparse.ArgumentParser()
+    field.add_arguments(parser)
+    args = parser.parse_args(
+        "--mode audio --duration-seconds 1 --interval-seconds 1 --clip-seconds 0.25 "
+        "--episodes --audio-memory --use recall".split()
+    )
+    rate = 16000
+    waveform = (1800 * np.sin(2 * np.pi * 1250 * np.arange(rate // 4) / rate)).astype("<i2")
+    with io.BytesIO() as audio:
+        with wave.open(audio, "wb") as stream:
+            stream.setparams((1, 2, rate, 0, "NONE", ""))
+            stream.writeframes(waveform.tobytes())
+        payload = audio.getvalue()
+
+    def collect(plan, **_kwargs):
+        draft = field._encode(plan, None, payload)
+        return [draft], {"slots": [{"status": "completed"}]}
+
+    monkeypatch.setattr(field, "collect", collect)
+    answers = iter(["START", "s"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    path = tmp_path / "audio-session.vault"
+    with Vault.create(path, "owner") as vault:
+        report = field.review_session(args, vault)
+        (record,) = vault.records()
+    assert report["saved_ids"] == [record["id"]]
+    assert record["uses"] == ["recall"]
+    assert record["features"]["audio_memory"]["version"] == 1
+    assert set(record["features"]) == {"audio_memory", "duration_seconds", "rms_dbfs", "episode"}
+    assert payload[44:244] not in path.read_bytes()

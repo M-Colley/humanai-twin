@@ -42,6 +42,9 @@ jobs:
           uv run --no-sync python scripts/verify_aria_replay.py
       - run: uv run python scripts/evaluate.py
       - run: uv run python scripts/evaluate_workflow.py --check
+      - name: Verify sound-based preference transfer and withdrawal
+        if: runner.os == 'Linux'
+        run: uv run --locked python scripts/verify_acoustic_choice.py --check
       - name: Verify recall coverage across repeated captures
         if: runner.os == 'Linux'
         run: uv run --locked python scripts/verify_recall_groups.py

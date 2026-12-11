@@ -660,7 +660,11 @@ def _run_session(args, vault, plan, count, control=None):
         return {"reason": "start declined", "saved_ids": []}
     replay_identity = field_aria.prepare_replay(plan.aria, vault) if plan.aria else None
     if replay_identity is not None:
-        plan = replace(plan, aria=replace(plan.aria, replay_stamp=replay_identity[1]))
+        identity, stamp = replay_identity
+        source = replace(
+            plan.aria, replay_stamp=stamp, replay_blocks=vault.replay_block_ranges(identity.hex())
+        )
+        plan = replace(plan, aria=source)
     options = {}
     if plan.recover:
         options["reconnect"] = lambda failure: _confirm_reconnection(plan, failure, control)
@@ -679,8 +683,24 @@ def _run_session(args, vault, plan, count, control=None):
     options = {}
     if plan.aria:
         field_aria.require_replay_source(plan.aria)
-        options = field_aria.review_options(plan.aria, vault, report, replay_identity)
+        options = field_aria.review_options(
+            plan.aria, vault, report, replay_identity, grouped=args.episodes
+        )
+    if replay_identity is not None:
+        report["replay_blocked"] = sum(
+            slot["status"] == "replay_blocked" for slot in report["slots"]
+        )
     completed = (i for i, slot in enumerate(report["slots"]) if slot["status"] == "completed")
+
+    def print_report():
+        def display():
+            print(json.dumps(report, indent=2), flush=True)
+
+        if "disclose" in options:
+            options["disclose"](display)
+        else:
+            display()
+
     guard = None
     if control is not None:
         from .field_control import FieldVeto
@@ -693,13 +713,13 @@ def _run_session(args, vault, plan, count, control=None):
 
         try:
             control.set_phase("review")
-            control.commit(lambda: print(json.dumps(report, indent=2)))
+            control.commit(print_report)
         except FieldVeto:
             drafts.clear()
             _retract(report)
             return {**report, "saved_ids": [], "slot_ids": {}, "quit": True}
     else:
-        print(json.dumps(report, indent=2))
+        print_report()
     result = review(
         drafts,
         vault,

@@ -5,11 +5,10 @@ from __future__ import annotations
 import io
 import os
 import wave
-from bisect import bisect_left
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import UTC, datetime, timedelta
 from hashlib import file_digest, sha256
-from itertools import count
+from itertools import count, pairwise
 from pathlib import Path
 
 import numpy as np
@@ -18,6 +17,7 @@ from PIL import Image
 from .aria_range import coverage_microseconds, replay_key
 from .capture import MAX_PIXELS, USES, encode_episode, encode_image
 from .episodes import ReviewSkipped, ReviewSplit, review
+from .replay_policy import overlaps_block
 from .vault import ReplayOverlapError
 
 _SOURCE_DOMAIN = b"aitwin/aria-vrs/device-clock/v1\x00"
@@ -185,6 +185,7 @@ def frame_drafts(
     speech_model=None,
     audio_memory=False,
     _alignment=None,
+    _replay_blocks=(),
 ):
     """Yield RGB drafts using an explicit first-frame time or checked alignment."""
     if (first_frame_at is None) == (_alignment is None):
@@ -235,28 +236,35 @@ def frame_drafts(
         actual = metadata.capture_timestamp_ns
         if not image.is_valid() or not target <= actual <= last:
             raise ValueError("Project Aria Tools returned an invalid RGB sample or capture time.")
-        pixels = image.to_numpy_array()
-        if pixels.ndim != 3 or pixels.shape[2] != 3 or pixels.dtype != np.uint8:
-            raise ValueError("Choose a recording with decoded 8-bit RGB camera frames.")
-        if pixels.shape[0] * pixels.shape[1] > MAX_PIXELS:
-            raise ValueError("Choose a recording with frames of at most 32 megapixels.")
-        with io.BytesIO() as buffer:
+        delta = actual - first
+        target = actual + step
+        clip, coverage = mic.clip(actual, audio_seconds, first) if mic else (None, {})
+        if overlaps_block(_replay_blocks, delta, coverage.get("audio_last_offset_ns", delta)):
+            if clip is not None:
+                clip.close()
+            del image, metadata
+            # Keep the original sample index without creating any observation descriptor.
+            yield None
+            continue
+        with io.BytesIO() as buffer, clip if clip is not None else nullcontext():
+            pixels = image.to_numpy_array()
+            if pixels.ndim != 3 or pixels.shape[2] != 3 or pixels.dtype != np.uint8:
+                raise ValueError("Choose a recording with decoded 8-bit RGB camera frames.")
+            if pixels.shape[0] * pixels.shape[1] > MAX_PIXELS:
+                raise ValueError("Choose a recording with frames of at most 32 megapixels.")
             Image.fromarray(pixels).save(buffer, format="PPM")
             buffer.seek(0)
-            clip, coverage = mic.clip(actual, audio_seconds, first) if mic else (None, {})
             if clip is None:
                 draft = encode_image(buffer, vision_model, visual_memory=visual_memory)
             else:
-                with clip:
-                    draft = encode_episode(
-                        buffer,
-                        clip,
-                        vision_model=vision_model,
-                        speech_model=speech_model,
-                        visual_memory=visual_memory,
-                        audio_memory=audio_memory,
-                    )
-        delta = actual - first
+                draft = encode_episode(
+                    buffer,
+                    clip,
+                    vision_model=vision_model,
+                    speech_model=speech_model,
+                    visual_memory=visual_memory,
+                    audio_memory=audio_memory,
+                )
         if _alignment is None:
             occurred_at = origin + timedelta(microseconds=delta // 1000)
         else:
@@ -270,7 +278,6 @@ def frame_drafts(
         ]
         draft["features"]["rgb_offset_ns"] = delta
         draft["uses"] = []
-        target = actual + step
         # Release the decoded image before handing a draft to a participant for review.
         del pixels, image, metadata
         yield draft
@@ -342,6 +349,23 @@ def _apply_clock_timing(draft, alignment, first, last):
     return f"Calibrated UTC capture end {estimate.ended_at.isoformat()} ±{estimate.uncertainty_us} µs"
 
 
+def _replay_cuts(blocks, capture_slots):
+    """Keep a group from spanning a protected gap between individually allowed samples."""
+    return tuple(
+        slot
+        for (_, _, prior_end), (slot, start, _) in pairwise(capture_slots)
+        if prior_end < start and overlaps_block(blocks, prior_end, start)
+    )
+
+
+def _replay_disclosure(vault, identity, blocks):
+    def disclose(action):
+        with vault.guard_replay_blocks(identity.hex(), blocks):
+            return action()
+
+    return disclose
+
+
 def review_import(args, vault):
     """Show each complete derived descriptor and require explicit consent to store it."""
     if args.episode_text_model is not None and not args.episodes:
@@ -350,14 +374,15 @@ def review_import(args, vault):
         raise ValueError("Aria replay needs a version 2 vault. Use migrate to make a copy first.")
     source = Path(args.vrs).resolve(strict=True)
     identity, stamp = _source_identity(source)
+    blocks = vault.replay_block_ranges(identity.hex())
     alignment = None
     if (path := getattr(args, "clock_alignment", None)) is not None:
         from .aria_clock import load_alignment
 
         alignment = load_alignment(path)
         alignment.require_source(identity)
-    rgb_offsets, coverage_ends = [], []
-    counts = {"added": 0, "already_present": 0, "overlap_skipped": 0}
+    capture_slots, slots_by_rgb = {}, {}
+    counts = {"added": 0, "already_present": 0, "overlap_skipped": 0, "replay_blocked": 0}
     drafts = frame_drafts(
         source,
         first_frame_at=args.first_frame_at,
@@ -371,12 +396,17 @@ def review_import(args, vault):
         speech_model=args.speech_model,
         audio_memory=args.audio_memory,
         _alignment=alignment,
+        _replay_blocks=blocks,
     )
 
     def tracked_drafts():
         _require_same_source(source, stamp)
-        for draft in drafts:
+        previous_rgb = -1
+        for slot, draft in enumerate(drafts):
             _require_same_source(source, stamp)
+            if draft is None:
+                counts["replay_blocked"] += 1
+                continue
             features = draft["features"]
             rgb = features["rgb_offset_ns"]
             end = (
@@ -388,11 +418,12 @@ def review_import(args, vault):
                 type(rgb) is not int
                 or type(end) is not int
                 or not 0 <= rgb <= end < 2**64
-                or (rgb_offsets and rgb <= rgb_offsets[-1])
+                or rgb <= previous_rgb
             ):
                 raise ValueError("The recording returned inconsistent Aria capture offsets.")
-            rgb_offsets.append(rgb)
-            coverage_ends.append(end)
+            capture_slots[slot] = (rgb, end)
+            slots_by_rgb[rgb] = slot
+            previous_rgb = rgb
             yield draft
 
     def capture_span(original):
@@ -400,9 +431,9 @@ def review_import(args, vault):
         if (episode := features.get("episode")) is not None:
             start_slot, end_slot = episode["first_slot"], episode["last_slot"]
         else:
-            start_slot = end_slot = bisect_left(rgb_offsets, features["rgb_offset_ns"])
-        first = rgb_offsets[start_slot]
-        last = max(coverage_ends[start_slot : end_slot + 1])
+            start_slot = end_slot = slots_by_rgb[features["rgb_offset_ns"]]
+        first = capture_slots[start_slot][0]
+        last = max(capture_slots[i][1] for i in range(start_slot, end_slot + 1))
         return start_slot, end_slot, first, last
 
     def prepare(draft, original):
@@ -421,9 +452,17 @@ def review_import(args, vault):
         except ReplayOverlapError as exc:
             # A boundary between RGB samples maps to the next sample in this review.
             boundaries = {
-                bisect_left(rgb_offsets, cut, start_slot + 1, end_slot + 1) for cut in exc.cuts
+                next(
+                    (
+                        i
+                        for i in range(start_slot + 1, end_slot + 1)
+                        if capture_slots[i][0] >= cut
+                    ),
+                    None,
+                )
+                for cut in exc.cuts
             }
-            cuts = tuple(sorted(boundaries - {end_slot + 1}))
+            cuts = tuple(sorted(boundaries - {None}))
             if cuts:
                 return ReviewSplit(cuts, "This episode crosses previously approved Aria ranges.")
             counts["overlap_skipped"] += 1
@@ -440,14 +479,23 @@ def review_import(args, vault):
         return uid
 
     with closing(drafts), closing(tracked_drafts()) as tracked:
+        eligible = list(tracked) if alignment is not None or blocks else tracked
+        cuts = (
+            _replay_cuts(blocks, ((slot, *span) for slot, span in capture_slots.items()))
+            if blocks and args.episodes
+            else ()
+        )
         result = review(
-            list(tracked) if alignment is not None else tracked,
+            eligible,
             vault,
+            slots=capture_slots if blocks else None,
             grouped=args.episodes,
             default_uses=args.use,
+            cuts=cuts,
             max_gap_seconds=max(0.001, 2.0 * args.interval_seconds),
             semantic_model=args.episode_text_model,
             save=save,
             prepare=prepare if alignment is not None else None,
+            disclose=_replay_disclosure(vault, identity, blocks),
         )
     return {**result, **counts}

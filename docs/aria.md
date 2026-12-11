@@ -53,7 +53,7 @@ An episode with one RGB frame and no complete microphone clip has zero duration.
 
 The importer presents separately reviewable pieces when a proposed group overlaps an earlier approval. If a single RGB and microphone sample still crosses that boundary, the importer skips its save and continues review. Use a shorter microphone window, disable audio, or start at a later offset to review the disjoint material. The import receipt counts `added`, `already_present`, and `overlap_skipped`. The existing `saved_ids` field includes accepted existing IDs.
 
-Replay provenance requires a segmented format 2 vault. Use `aitwin --vault old.vault migrate owner.vault` to copy a format 1 vault first. Aria observations saved before this feature lack the original recording fingerprint and require manual comparison with earlier imports. Re-encoding a recording or changing its bytes gives it a different fingerprint. Forgetting an observation releases its range for deliberate reapproval under the existing vault rules.
+Replay provenance requires a segmented format 2 vault. Use `aitwin --vault old.vault migrate owner.vault` to copy a format 1 vault first. Aria observations saved before this feature lack the original recording fingerprint and require manual comparison with earlier imports. Re-encoding a recording or changing its bytes gives it a different fingerprint. Ordinary forgetting releases the source range for later review. Use interval withdrawal with `--forget --block-replay` to protect the approved range from future direct imports and callback replay. [Replay protection](privacy.md#withdraw-an-interval-after-review)
 
 ## Reproduce the recording test
 

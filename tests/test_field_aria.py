@@ -139,6 +139,86 @@ def test_field_replay_schedule_preserves_device_time_and_original_approval(tmp_p
         assert vault.revision() == current
 
 
+def test_field_replay_with_protected_microphone_tail_skips_only_that_slot(tmp_path, monkeypatch):
+    replay, source = _clocked_replay(tmp_path)
+    plan = field.SessionPlan("paired", 0.6, 0.2, 0.15, aria=source)
+    observed = []
+    encode_pair = field_aria._encode_pair
+
+    def ensure_safe(plan, pair, occurred_at, first_ns):
+        observed.append(pair.rgb_ns - first_ns)
+        return encode_pair(plan, pair, occurred_at, first_ns)
+
+    monkeypatch.setattr(field_aria, "_encode_pair", ensure_safe)
+    answers = iter(("START", "s"))
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+
+    def collect(selected, **_options):
+        assert selected.aria.replay_blocks == ((149_987_500, 149_987_500),)
+        report = field._capture_report(selected.offsets())
+        report["aria_source_status"] = "replay_stopped"
+        drafts = []
+
+        def receive(event):
+            if event[0] == "ready":
+                return
+            _, slot, timing, *data = event
+            report["slots"][slot].update(timing)
+            drafts.extend(data)
+
+        field_aria._consume(
+            selected,
+            receive,
+            threading.Event(),
+            SimpleNamespace(first_rgb_ns=_FRAME, finished=lambda: True),
+            _Buffer(_paired(0), _paired(200_000_000), _paired(400_000_000)),
+        )
+        report["completed"] = len(drafts)
+        return drafts, report
+
+    monkeypatch.setattr(field, "collect", collect)
+    with Vault.create(tmp_path / "owner.vault", "pass") as vault:
+        identity = field_aria.prepare_replay(source, vault)
+        tail = 149_987_500
+        original, created = aria._save_capture_span(
+            vault, replay, *identity, {"description": "A tail"}, tail, tail
+        )
+        assert created
+        vault.withdraw([original], revision=vault.revision(), block_replay=True)
+        report = field._run_session(_inputs("--episodes", "--use", "recall"), vault, plan, 3)
+        (safe,) = report["saved_ids"]
+        assert observed == [200_000_000, 400_000_000]
+        assert report["slots"][0]["status"] == "replay_blocked"
+        assert report["replay_blocked"] == 1 and report["slot_ids"] == {1: safe, 2: safe}
+        assert [record["id"] for record in vault.records()] == [safe]
+
+
+def test_field_replay_protection_during_capture_guards_pending_private_output(
+    tmp_path, monkeypatch, capsys
+):
+    replay, source = _clocked_replay(tmp_path)
+    plan = field.SessionPlan("paired", 0.2, 0.2, 0.15, aria=source)
+    path = tmp_path / "owner.vault"
+
+    def concurrent_protection(_selected, **_options):
+        with Vault.open(path, "pass") as other:
+            other.withdraw([original], revision=other.revision(), block_replay=True)
+        return [], {"slots": [], "aria_source_status": "replay_stopped", "private": "SENSITIVE"}
+
+    monkeypatch.setattr("builtins.input", lambda _: "START")
+    monkeypatch.setattr(field, "collect", concurrent_protection)
+    with Vault.create(path, "pass") as vault:
+        identity = field_aria.prepare_replay(source, vault)
+        original, created = aria._save_capture_span(
+            vault, replay, *identity, {"description": "Prior audio"}, 1, 3
+        )
+        assert created
+        with pytest.raises(ValueError, match="Replay blocks.*changed"):
+            field._run_session(_inputs(), vault, plan, 1)
+        assert vault.records() == []
+    assert "SENSITIVE" not in capsys.readouterr().out
+
+
 def test_grouped_coverage_includes_final_clip_after_features_cleared(tmp_path, monkeypatch):
     source = field_aria.AriaSource(serial="device", rate=16000)
     plan = field.SessionPlan("paired", 0.4, 0.2, 0.15, aria=source)

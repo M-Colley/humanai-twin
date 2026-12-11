@@ -130,6 +130,101 @@ def test_calibrated_offline_group_preserves_clock_bounds_after_clear(
     )
 
 
+def _protect_aria_span(vault, recording, first, last):
+    stored, created = aria._save_capture_span(
+        vault,
+        recording,
+        *aria._source_identity(recording),
+        observation("An approved observation to withdraw"),
+        first,
+        last,
+    )
+    assert created
+    vault.withdraw([stored], revision=vault.revision(), block_replay=True)
+    assert vault.records() == []
+
+
+@pytest.mark.parametrize(
+    ("interval", "maximum", "groups", "skipped"),
+    [(0.01, 5, (("0", "1"), ("3", "4")), 1), (0.03, 3, (("0",), ("1", "2")), 0)],
+    ids=["retained-slot-numbers", "sparse-protected-gap"],
+)
+def test_protected_aria_replay_approves_both_safe_sides_without_bridging(
+    tmp_path, monkeypatch, capsys, video, interval, maximum, groups, skipped
+):
+    path = tmp_path / "owner.vault"
+    with Vault.create(path, "owner") as vault:
+        _protect_aria_span(vault, video, 24_000_000, 24_000_000)
+    renamed = video.with_name("byte-identical-copy.vrs")
+    renamed.write_bytes(video.read_bytes())
+    observed = []
+    encode_image = aria.encode_image
+
+    def record_encoding(*args, **kwargs):
+        observed.append(True)
+        return encode_image(*args, **kwargs)
+
+    monkeypatch.setattr(aria, "encode_image", record_encoding)
+    report = receipt(
+        import_video(
+            monkeypatch,
+            capsys,
+            path,
+            renamed,
+            "--first-frame-at=2026-01-02T09:00:00Z",
+            f"--interval-seconds={interval}",
+            f"--max-frames={maximum}",
+            "--episodes",
+            responses=("s", "s"),
+        )
+    )
+    safe = report["saved_ids"]
+    assert len(observed) == maximum - skipped
+    assert report["replay_blocked"] == skipped and report["reviewed"] == 2
+    assert report["slot_ids"] == {
+        slot: uid for slots, uid in zip(groups, safe, strict=True) for slot in slots
+    }
+
+
+def test_protected_aria_microphone_tail_skips_encoding_and_review(
+    tmp_path, monkeypatch, capsys, video
+):
+    path = tmp_path / "owner.vault"
+    with Vault.create(path, "owner") as vault:
+        _protect_aria_span(vault, video, 32_000_000, 32_000_000)
+    clip = io.BytesIO(b"test audio window")
+
+    class Microphone:
+        def __init__(self, *_args):
+            pass
+
+        def clip(self, actual, _duration, first_rgb):
+            assert actual - first_rgb == 12_000_000
+            return clip, {"audio_status": "complete", "audio_last_offset_ns": 32_000_000}
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("A protected microphone tail cannot reach an encoder")
+
+    monkeypatch.setattr(aria, "_Microphone", Microphone)
+    monkeypatch.setattr(aria, "encode_episode", forbidden)
+    monkeypatch.setattr(aria, "encode_image", forbidden)
+    report = receipt(
+        import_video(
+            monkeypatch,
+            capsys,
+            path,
+            video,
+            "--first-frame-at=2026-01-02T09:00:00Z",
+            "--interval-seconds=.03",
+            "--offset-seconds=.012",
+            "--audio-seconds=.02",
+            "--max-frames=1",
+        )
+    )
+    assert clip.closed and report["replay_blocked"] == 1
+    assert not report["reviewed"] and not report["saved_ids"]
+
+
 def test_calibrated_offline_split_updates_preview_for_each_cleared_piece(
     tmp_path, monkeypatch, capsys, video
 ):

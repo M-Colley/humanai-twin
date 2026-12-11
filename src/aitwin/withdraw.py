@@ -19,6 +19,11 @@ def add_arguments(parser):
     action.add_argument("--forget", action="store_true", help="delete the matched observations")
     action.add_argument("--revoke", choices=("recall", "create"), help="remove one permitted use")
     parser.add_argument(
+        "--block-replay",
+        action="store_true",
+        help="with --forget, protect known source ranges from replay in this vault",
+    )
+    parser.add_argument(
         "--include",
         action="append",
         default=[],
@@ -28,10 +33,10 @@ def add_arguments(parser):
     parser.add_argument("--confirm", metavar="TOKEN", help="apply the exact preview")
 
 
-def _confirmation(path, revision, interval, revoke, ids):
+def _confirmation(path, revision, interval, revoke, ids, block_replay):
     selection = json.dumps(
         [
-            "withdraw-v1",
+            "withdraw-and-block-v1" if block_replay else "withdraw-v1",
             os.path.normcase(Path(path).resolve()),
             revision,
             interval,
@@ -63,6 +68,9 @@ def _with_legacy_aria_coverage(row, replay):
 
 def run(args, vault):
     """Bind an explicit confirmation to the interval, operation, IDs and vault revision."""
+    block_replay = getattr(args, "block_replay", False)
+    if block_replay and not args.forget:
+        raise ValueError("Use --block-replay with --forget.")
     try:
         since, before = _instant(args.since), _instant(args.before)
     except (ValueError, OverflowError) as exc:
@@ -85,10 +93,16 @@ def run(args, vault):
     ids = [row["id"] for row in targets]
     interval = {"since": since.isoformat(), "before": before.isoformat()}
     action = "forget" if args.forget else f"revoke {args.revoke}"
-    token = _confirmation(args.vault, revision, interval, args.revoke, ids) if ids else None
+    if block_replay:
+        action = "forget and block replay"
+    token = (
+        _confirmation(args.vault, revision, interval, args.revoke, ids, block_replay)
+        if ids
+        else None
+    )
     if args.confirm is None:
         selected = {UUID(uid).bytes for uid in ids}
-        return {
+        preview = {
             "status": "preview",
             "action": action,
             "interval": interval,
@@ -100,12 +114,20 @@ def run(args, vault):
                 record["id"] for record in records if selected.intersection(_references(record))
             ),
         }
+        if block_replay:
+            preview["planned_replay_blocks"] = [
+                {"id": uid, "start": spans[uid][1][1], "end": spans[uid][1][2]}
+                for uid in ids
+                if uid in spans
+            ]
+            preview["unprotected_replay_ids"] = [uid for uid in ids if uid not in spans]
+        return preview
     if token is None or not hmac.compare_digest(
         args.confirm.encode("utf-8"), token.encode("ascii")
     ):
         raise ValueError("Confirmation differs from the current selection. Preview again.")
 
-    receipt = vault.withdraw(ids, revision=revision, use=args.revoke)
+    receipt = vault.withdraw(ids, revision=revision, use=args.revoke, block_replay=block_replay)
     return {
         "status": "applied",
         "action": action,

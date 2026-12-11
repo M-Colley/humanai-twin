@@ -104,7 +104,7 @@ def test_reset_and_undo_one_activity_purpose_through_desktop_controls(workspace,
     assert "“trail planning”" in prompt and "recall" in prompt
     assert panel.brief is None and panel.live.snapshot is None
     assert "Saved activity reset" in panel.status.get()
-    [reset] = [row for row in view.vault.records() if row.get("kind") == "preference_reset"]
+    [reset] = [row for row in view.vault.records() if row.get("event") == "preference_reset"]
     reset_id = reset["id"]
     assert {row["id"]: row for row in view.vault.records() if row["id"] != reset_id} == original
     assert reset["context"] == "trail planning" and reset["purpose"] == "recall"
@@ -164,7 +164,7 @@ def test_reset_confirmation_refuses_stale_scope_or_revision(workspace, monkeypat
 
     assert len(errors) == 1 and "changed" in errors[0].lower()
     assert panel.brief is None and not any(
-        row.get("kind") == "preference_reset" for row in view.vault.records()
+        row.get("event") == "preference_reset" for row in view.vault.records()
     )
 
 

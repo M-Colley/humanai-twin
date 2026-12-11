@@ -63,7 +63,8 @@ def test_cli_reset_confirms_scope_and_revision_before_writing(tmp_path, monkeypa
 def test_feedback_events_stay_out_of_capture_history_and_source_references(tmp_path):
     event = {
         **observation("Forest stream", uses=["recall", "create"]),
-        "kind": "preference_reset",
+        "kind": "comparison",
+        "event": "preference_reset",
         "context": "walk",
         "purpose": "recall",
     }
@@ -82,4 +83,6 @@ def test_feedback_events_stay_out_of_capture_history_and_source_references(tmp_p
             vault.replace(marker, observation("Different record"))
         with pytest.raises(VaultError, match="current source observation"):
             vault.add({"kind": "comparison", "references": [{"id": marker}]})
+        with pytest.raises(ValueError, match="cannot reference observations"):
+            vault.add({**event, "references": [{"id": marker}]})
         assert vault.revision() == revision and vault.records() == rows

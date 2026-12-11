@@ -25,7 +25,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-from .history import is_preference_event
+from .history import is_preference_event, is_preference_reset
 
 _FORMAT = b"aitwin/vault/1/"
 _INVENTORY_ENTRY = struct.Struct("16s32s")
@@ -123,8 +123,10 @@ _VECTOR_PAGE_OVERHEAD = _ENCODER_KEY_BYTES + _NONCE_BYTES + 16
 
 
 def _references(record: dict) -> tuple[bytes, ...]:
-    if record.get("kind") != "comparison" or "references" not in record:
+    if not is_preference_event(record) or "references" not in record:
         return ()
+    if is_preference_reset(record):
+        raise ValueError("A preference reset cannot reference observations.")
     refs = record["references"]
     try:
         if not isinstance(refs, list) or not 1 <= len(refs) <= 255:
@@ -933,7 +935,7 @@ class Vault:
             del current["id"]
             if _same_snapshot(current, record):
                 return
-            if "preference_reset" in (current.get("kind"), record.get("kind")):
+            if is_preference_reset(current) or is_preference_reset(record):
                 raise VaultError(
                     "Preference resets are separate events. Forget this reset to undo it."
                 )
@@ -969,7 +971,7 @@ class Vault:
             for uid in targets:
                 record = self._read(uid, catalog)
                 if is_preference_event(record):
-                    kind = "comparison" if record["kind"] == "comparison" else "preference reset"
+                    kind = "preference reset" if is_preference_reset(record) else "comparison"
                     raise VaultError(f"Withdraw observations only. A target is a {kind}.")
                 if use is not None:
                     uses = record.get("uses", [])

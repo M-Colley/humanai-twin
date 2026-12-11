@@ -5,7 +5,12 @@ from datetime import UTC, datetime, timedelta
 
 def is_preference_event(row):
     """Identify owner feedback records outside the captured experience history."""
-    return row.get("kind") in ("comparison", "preference_reset")
+    return row.get("kind") == "comparison"
+
+
+def is_preference_reset(row):
+    """Identify resets stored in the backward-compatible feedback record format."""
+    return is_preference_event(row) and row.get("event") == "preference_reset"
 
 
 def _instant(value):

@@ -14,6 +14,8 @@ uv run aitwin journey "forest stream" --context "illustrating my walks" --purpos
 
 The **Library** lists resets alongside the record history. Select a reset, choose **Forget selected…**, and confirm **Forget preference reset**. The terminal equivalent is `aitwin forget RESET_ID`. The most recent remaining reset controls the fit. Earlier comparisons become available again when they fall in the resulting period and their sources remain eligible. A historical `journey --before` considers only resets and choices before its cutoff. In a blinded comparison, the private facilitator key carries the active reset for the personal image.
 
+Version 0.12 can open the vault and shows a reset as an activity choice. Use version 0.13 or later to fit choices within the new period and review the record as a reset.
+
 ## Why the owner records a reset
 
 Preferences can change over time. Recency weighting continues to combine older and newer choices as the new feedback accumulates. This project gives owners a direct way to mark a change for an activity, and lets them undo the marker. The reset is an owner action with an auditable timestamp. [Temporal preference modeling](https://doi.org/10.1145/1557019.1557072) · [Human-AI interaction guidelines](https://www.microsoft.com/en-us/research/project/guidelines-for-human-ai-interaction/)

@@ -14,7 +14,7 @@ from sklearn.feature_extraction.text import HashingVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import normalize
 
-from .history import is_preference_event
+from .history import is_preference_event, is_preference_reset
 
 _TEXT = HashingVectorizer(
     n_features=512,
@@ -116,8 +116,9 @@ def reset_preferences(vault, context, purpose, *, expected_revision):
         raise ValueError("Choose recall or create when resetting preferences.")
     record = {
         "schema_version": 1,
-        "kind": "preference_reset",
-        "modality": "preference_reset",
+        "kind": "comparison",
+        "modality": "comparison",
+        "event": "preference_reset",
         "occurred_at": datetime.now(UTC).isoformat(),
         "purpose": purpose,
         "context": context_name(context),
@@ -152,13 +153,16 @@ def activity_feedback(records, context, purpose, *, at, before=None):
         if recorded > at or (before is not None and recorded >= before):
             continue
         order = recorded, position
-        if row["kind"] == "comparison":
+        if "event" not in row:
             choices.append((order, row))
         elif (
-            type(row.get("schema_version")) is int
+            is_preference_reset(row)
+            and type(row.get("schema_version")) is int
             and row["schema_version"] == 1
-            and row.get("modality") == "preference_reset"
+            and row.get("modality") == "comparison"
             and row.get("uses") == []
+            and "references" not in row
+            and "winner" not in row
             and isinstance(row.get("id"), str)
             and row["id"].strip()
             and (latest is None or order > latest)

@@ -11,7 +11,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import audio_memory, capture
-from .history import is_preference_event
+from .history import is_preference_event, is_preference_reset
 from .images import save_generated_png
 from .model import PersonalModel, generate_scene
 from .vault import Vault, VaultError
@@ -563,7 +563,7 @@ class Workspace(ttk.Frame):
             self.tree.delete(*children)
         for record in rows:
             kind = record["modality"]
-            if record.get("kind") == "preference_reset":
+            if is_preference_reset(record):
                 kind = "Reset"
                 description = f"Reset choices for {record['context']} ({record['purpose']})"
             elif is_preference_event(record):
@@ -628,11 +628,7 @@ class Workspace(ttk.Frame):
     def _review_record(self, identifier):
         selected = self.vault.get(identifier)
         if is_preference_event(selected):
-            title = (
-                "Preference reset"
-                if selected["kind"] == "preference_reset"
-                else "Activity choice"
-            )
+            title = "Preference reset" if is_preference_reset(selected) else "Activity choice"
             messagebox.showinfo(
                 title, json.dumps(selected, indent=2, ensure_ascii=False), parent=self
             )

@@ -182,7 +182,9 @@ def trial(folder, established):
         trace = {"id": identifier, "occurred_at": RESET_TIME.isoformat()}
         checks["reset_preserves_all_existing_observations_and_feedback"] = (
             rows_with_reset == before_reset
-            and reset_row["kind"] == "preference_reset"
+            and reset_row["kind"] == reset_row["modality"] == "comparison"
+            and reset_row["event"] == "preference_reset"
+            and "references" not in reset_row
             and reset_row["context"] == ACTIVITY
             and reset_row["purpose"] == "create"
             and reset_row["uses"] == []

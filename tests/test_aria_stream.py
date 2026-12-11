@@ -3,6 +3,7 @@
 from threading import Event
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from aitwin import aria_stream
@@ -26,13 +27,29 @@ class Handler:
         self.cleared = True
 
 
+class ReplayFrame:
+    def __init__(self, *, decoded=False, keyframe=True):
+        self.decoded = decoded
+        self.keyframe = keyframe
+        self.pixels = np.full((4, 8, 3), 121, dtype=np.uint8)
+
+    def is_valid(self):
+        return True
+
+    def to_numpy_array(self):
+        if not self.decoded:
+            raise RuntimeError("Encoded H.265 samples do not expose pixels yet")
+        return self.pixels
+
+
 class Replay:
-    def __init__(self, config, handler, events):
+    def __init__(self, config, handler, events, image):
         self.config = config
         self.handler = handler
         self.events = events
         self.done = False
-        handler.rgb("rgb", "rgb time")
+        self.record = SimpleNamespace(capture_timestamp_ns=100_500_302, camera_id=64)
+        handler.rgb(image, self.record)
         handler.audio("pcm", "pcm dates", 3)
 
     def is_finished(self):
@@ -98,9 +115,10 @@ class Sdk:
         self.events = events
         self.device = Device(events)
         self.targets = [SimpleNamespace(serial="A9", ip="169.254.25.40")]
+        self.image = ReplayFrame()
 
     def create_replay_source(self, config, handler):
-        self.session = Replay(config, handler, self.events)
+        self.session = Replay(config, handler, self.events, self.image)
         return self.session
 
     def DeviceClient(self):
@@ -145,11 +163,14 @@ def transport(tmp_path, monkeypatch):
 
     def decode(image, record):
         sdk.decoded.append((image, record))
+        if isinstance(image, ReplayFrame):
+            image.decoded = image.keyframe
+            return image.decoded
         return image != "non-keyframe"
 
     monkeypatch.setattr(
         aria_stream,
-        "_live_decoder",
+        "_image_decoder",
         lambda: SimpleNamespace(
             decode_image=decode, cleanup=lambda: events.append("decoder closed")
         ),
@@ -185,13 +206,26 @@ def test_native_replay_forwards_same_callbacks_and_real_recording_anchor(transpo
         assert replay.first_rgb_ns == 100_500_302
         assert sdk.session.config.filename == str(path.resolve())
         assert sdk.session.config.speed_multiplier == 0.0
-        assert sdk.session.handler.decode and 1 <= sdk.session.handler.capacity <= 8
+        assert not sdk.session.handler.decode and 1 <= sdk.session.handler.capacity <= 8
         assert not replay.finished()
         sdk.session.done = True
         assert replay.finished()
     assert sdk.session.handler.cleared
-    assert payloads == [("rgb", "rgb time"), ("pcm", "pcm dates", 3)]
-    assert events == ["replay_started", "native replay stop", "replay_stopped"]
+    assert payloads == [(sdk.image, sdk.session.record), ("pcm", "pcm dates", 3)]
+    assert sdk.decoded == [(sdk.image, sdk.session.record)]
+    assert sdk.image.to_numpy_array().shape == (4, 8, 3)
+    assert events == ["replay_started", "native replay stop", "replay_stopped", "decoder closed"]
+
+
+def test_native_replay_reuses_decoded_frames_and_discards_unreadable_frames(transport):
+    sdk, path, source, options, _, payloads = transport
+    source.replay = path
+    sdk.image = ReplayFrame(decoded=True)
+    missing = ReplayFrame(keyframe=False)
+    with aria_stream.open_source(source, **options):
+        sdk.session.handler.rgb(missing, sdk.session.record)
+    assert payloads == [(sdk.image, sdk.session.record), ("pcm", "pcm dates", 3)]
+    assert sdk.decoded == [(missing, sdk.session.record)]
 
 
 def test_usb_tls_selected_profile_forwarding_and_confirmed_stop(transport):
@@ -356,4 +390,4 @@ def test_callback_failure_aborts_replay_without_private_diagnostics(transport):
             replay.finished()
     assert not payloads
     assert sdk.session.handler.cleared
-    assert events == ["replay_started", "native replay stop", "replay_stopped"]
+    assert events == ["replay_started", "native replay stop", "replay_stopped", "decoder closed"]

@@ -40,10 +40,20 @@ def _replay_origin(path):
     return first
 
 
-def _live_decoder():
+def _image_decoder():
     from aria.image_decoder import ImageDecoder
 
     return ImageDecoder(hw_accel=platform.system() == "Darwin")
+
+
+def _decode_replay_rgb(image, record, decoder):
+    if not image.is_valid():
+        return False
+    try:
+        image.to_numpy_array()
+    except RuntimeError:
+        return decoder.decode_image(image, record)
+    return True
 
 
 @dataclass(frozen=True)
@@ -78,9 +88,13 @@ class _Callbacks:
     def rgb(self, image, record, device_id=None):
         if self.active(device_id):
             try:
-                if self.decoder is not None and not self.decoder.decode_image(image, record):
-                    return
-                self.on_rgb(image, record)
+                decoded = (
+                    _decode_replay_rgb(image, record, self.decoder)
+                    if self.serial is None
+                    else self.decoder.decode_image(image, record)
+                )
+                if decoded and self.active(device_id):
+                    self.on_rgb(image, record)
             except Exception:
                 self.error.set()
 
@@ -92,12 +106,17 @@ class _Callbacks:
                 self.error.set()
 
     def register(self, sdk):
-        # The public wheel decodes live HTTP H.265 through its Python receiver helper.
-        # The native VRS replay sample enables decoded replay on StreamDataInterface.
-        handler = sdk.StreamDataInterface(self.decoder is None)
+        # The public wheel uses its Python helper to materialize H.265 image data.
+        handler = sdk.StreamDataInterface(False)
         handler.set_rgb_queue_size(_RGB_QUEUE)
-        handler.register_rgb_callback(self.rgb)
-        handler.register_audio_callback(self.audio)
+        if self.serial is None:
+            handler.register_rgb_callback(lambda image, record: self.rgb(image, record))
+            handler.register_audio_callback(
+                lambda data, record, channels: self.audio(data, record, channels)
+            )
+        else:
+            handler.register_rgb_callback(self.rgb)
+            handler.register_audio_callback(self.audio)
         return handler
 
 
@@ -113,26 +132,26 @@ def _replay(sdk, source, callbacks, status):
     config.filename = str(path)
     config.speed_multiplier = source.speed
     session = None
-    handler = callbacks.register(sdk)
-    try:
-        if callbacks.stop.is_set():
-            yield _OpenSource(first, callbacks.stop.is_set, callbacks.error)
-            return
-        callbacks.enabled.set()
-        session = sdk.create_replay_source(config, handler)
-        if session is None:
-            raise ValueError("Project Aria could not open the replay source.")
-        status("replay_started")
-        yield _OpenSource(first, session.is_finished, callbacks.error)
-    finally:
-        callbacks.closed.set()
+    with ExitStack() as cleanup:
+        callbacks.decoder = _image_decoder()
+        cleanup.callback(callbacks.decoder.cleanup)
+        handler = callbacks.register(sdk)
+        cleanup.callback(handler.clear_callbacks)
         try:
+            if callbacks.stop.is_set():
+                yield _OpenSource(first, callbacks.stop.is_set, callbacks.error)
+                return
+            callbacks.enabled.set()
+            session = sdk.create_replay_source(config, handler)
+            if session is None:
+                raise ValueError("Project Aria could not open the replay source.")
+            status("replay_started")
+            yield _OpenSource(first, session.is_finished, callbacks.error)
+        finally:
+            callbacks.closed.set()
             if session is not None:
                 session.stop()
-        finally:
-            handler.clear_callbacks()
-        if session is not None:
-            status("replay_stopped")
+                status("replay_stopped")
 
 
 def _certificates(cert_name):
@@ -289,7 +308,7 @@ def _live(sdk, source, callbacks, status):
             ):
                 raise ValueError("Choose a streaming profile installed on these glasses.")
             device.set_streaming_config(_device_config(sdk, source))
-            callbacks.decoder = _live_decoder()
+            callbacks.decoder = _image_decoder()
             cleanup.callback(callbacks.decoder.cleanup)
             address = _usb_address(target.ip)
             server = sdk.AriaGen2HttpServer(_server_config(sdk, address, certificates), factory)

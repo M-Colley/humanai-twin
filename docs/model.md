@@ -67,6 +67,8 @@ The image brief scores the creation index once. It selects positive, neutral and
 
 ## Fit an activity from owner feedback
 
+An owner may reset the choice history for one activity and purpose. The latest applicable reset delimits the choices used for the fit. A historical cutoff can evaluate an earlier period, subject to the current source grants and retained choices. Episode reactions continue to contribute to scoring. [Owner controls and rationale](preference-reset.md)
+
 Use `LiveTwin` with an unlocked vault to capture a consistent revision, present a comparison and refresh after consent changes. The first call below proposes two alternatives. In an application, display their descriptions, timestamps and available appearance summaries. Store a choice only when the participant selects a winner.
 
 ```python

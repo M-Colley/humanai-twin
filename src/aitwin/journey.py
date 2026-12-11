@@ -185,6 +185,8 @@ def export(live, brief, path, *, seed=0, size=512, neural_model=None, device="cp
         )
     with live.vault.guard_revision(brief["revision"]):
         save_generated_png(image, path)
+    if "preference_reset" in brief:
+        trace["preference_reset"] = brief["preference_reset"]
     return trace
 
 

@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image, ImageColor, ImageDraw
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
 
+from .history import is_preference_event
 from .images import save_generated_png
 from .semantic import DocumentEmbeddings, MiniLMEncoder, document_text
 
@@ -179,6 +180,8 @@ class PersonalModel:
         eligible = {"recall": [], "create": []}
         seen = set()
         for record in records:
+            if is_preference_event(record):
+                continue
             record_id = record["id"]
             if record_id in excluded:
                 continue

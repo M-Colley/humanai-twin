@@ -1,0 +1,67 @@
+{
+  "protocol": "synthetic-longitudinal-preference-reset-v1",
+  "runtime": {
+    "os": "Windows",
+    "python": "3.12.13",
+    "numpy": "2.5.5",
+    "Pillow": "13.0.0",
+    "scikit-learn": "1.9.1"
+  },
+  "synthetic_owners": 2,
+  "established_daily_choices": 12,
+  "recent_opposing_choices": 3,
+  "checks_passed": 28,
+  "failures": [],
+  "trials": [
+    {
+      "established_orientation": "vertical",
+      "new_orientation": "horizontal",
+      "established_weight_before_opposing_choices": 0.909043,
+      "established_weight_after_three_opposing_choices": 0.742839,
+      "new_weight_immediately_after_reset": 0.5,
+      "new_weight_after_one_later_choice": 0.684016,
+      "new_image_gradient_balance": -0.187371,
+      "checks": {
+        "held_out_experiences_have_distinct_ids": true,
+        "stale_confirmation_preserves_all_rows": true,
+        "three_recent_reversals_leave_established_preference": true,
+        "preview_reports_current_scope_and_all_stored_choices_without_writing": true,
+        "reset_preserves_all_existing_observations_and_feedback": true,
+        "recall_and_other_activity_keep_their_own_choices": true,
+        "ordinary_reaction_scoring_survives_reset": true,
+        "creation_matches_feedback_free_png_immediately_after_reset": true,
+        "blinded_comparison_carries_reset_only_in_private_personal_trace": true,
+        "one_same_timestamp_new_choice_changes_held_out_image": true,
+        "historical_cutoff_keeps_old_output_and_hides_reset_and_new_choice": true,
+        "latest_same_timestamp_reset_takes_precedence": true,
+        "forgetting_latest_reset_restores_previous_reset": true,
+        "undo_matches_equivalent_no_reset_vault_and_keeps_prior_rows": true
+      }
+    },
+    {
+      "established_orientation": "horizontal",
+      "new_orientation": "vertical",
+      "established_weight_before_opposing_choices": 0.909043,
+      "established_weight_after_three_opposing_choices": 0.742839,
+      "new_weight_immediately_after_reset": 0.5,
+      "new_weight_after_one_later_choice": 0.684016,
+      "new_image_gradient_balance": 0.188234,
+      "checks": {
+        "held_out_experiences_have_distinct_ids": true,
+        "stale_confirmation_preserves_all_rows": true,
+        "three_recent_reversals_leave_established_preference": true,
+        "preview_reports_current_scope_and_all_stored_choices_without_writing": true,
+        "reset_preserves_all_existing_observations_and_feedback": true,
+        "recall_and_other_activity_keep_their_own_choices": true,
+        "ordinary_reaction_scoring_survives_reset": true,
+        "creation_matches_feedback_free_png_immediately_after_reset": true,
+        "blinded_comparison_carries_reset_only_in_private_personal_trace": true,
+        "one_same_timestamp_new_choice_changes_held_out_image": true,
+        "historical_cutoff_keeps_old_output_and_hides_reset_and_new_choice": true,
+        "latest_same_timestamp_reset_takes_precedence": true,
+        "forgetting_latest_reset_restores_previous_reset": true,
+        "undo_matches_equivalent_no_reset_vault_and_keeps_prior_rows": true
+      }
+    }
+  ]
+}

@@ -3,6 +3,16 @@
 from datetime import UTC, datetime, timedelta
 
 
+def is_preference_event(row):
+    """Identify owner feedback records outside the captured experience history."""
+    return row.get("kind") == "comparison"
+
+
+def is_preference_reset(row):
+    """Identify resets stored in the backward-compatible feedback record format."""
+    return is_preference_event(row) and row.get("event") == "preference_reset"
+
+
 def _instant(value):
     stamp = datetime.fromisoformat(value)
     if stamp.utcoffset() is None:
@@ -23,7 +33,7 @@ def select_history(records, *, since=None, before=None, modality=None):
         raise ValueError("The start of the interval must precede the end.")
     selected = []
     for row in records:
-        if modality and row["modality"] != modality:
+        if is_preference_event(row) or (modality and row["modality"] != modality):
             continue
         if start or stop:
             when = _instant(row["occurred_at"])
@@ -97,7 +107,7 @@ def withdrawal_scope(records, *, since, before, use=None):
 
     targets, uncertain = [], []
     for row in records:
-        if row.get("kind") == "comparison":
+        if is_preference_event(row):
             continue
         grants = row.get("uses", [])
         known_grants = isinstance(grants, list)
@@ -137,7 +147,7 @@ def withdrawal_scope(records, *, since, before, use=None):
 def timeline(records):
     """Return recall-permitted observations ordered by event time."""
     return sorted(
-        (r for r in records if "recall" in r.get("uses", ())),
+        (r for r in records if not is_preference_event(r) and "recall" in r.get("uses", ())),
         key=lambda r: (_instant(r["occurred_at"]), r["id"]),
     )
 
@@ -148,7 +158,7 @@ def neighbors(records, anchor_ids, seconds):
         raise ValueError("Choose a temporal window of 1 to 86400 seconds.")
     intervals = {}
     for row in records:
-        if "recall" not in row.get("uses", ()):
+        if is_preference_event(row) or "recall" not in row.get("uses", ()):
             continue
         start = _instant(row["occurred_at"])
         end = _end(row, start)

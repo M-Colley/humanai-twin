@@ -3,9 +3,9 @@
 from math import exp
 
 from . import audio_memory
-from .history import neighbors, select_history
+from .history import is_preference_event, neighbors, select_history
 from .model import PersonalModel, grounded_brief
-from .preferences import context_name, instant, rank, source_ref
+from .preferences import activity_feedback, context_name, instant, rank, source_ref
 from .recall_groups import NearbyRepeats
 from .semantic import DocumentEmbeddings, MiniLMEncoder
 from .visual_memory import describe_visual, descriptor_from
@@ -26,25 +26,14 @@ class Twin:
         _revision=None,
     ):
         records = list(records)
-        self.choices = [r for r in records if r.get("kind") == "comparison"]
-        observations = (r for r in records if r.get("kind") != "comparison")
-        history = select_history(observations, since=since, before=before, modality=modality)
+        self._preference_events = [r for r in records if is_preference_event(r)]
+        history = select_history(records, since=since, before=before, modality=modality)
         self.records = {r["id"]: r for r in history}
         self.visual_ids = {
             r["id"] for r in history if r.get("uses") and descriptor_from(r) is not None
         }
         self.before = instant(before) if before else None
         self.revision = _revision
-        if self.before:
-            historical_choices = []
-            for choice in self.choices:
-                try:
-                    recorded = instant(choice["occurred_at"])
-                except (KeyError, TypeError, ValueError):
-                    continue
-                if recorded < self.before:
-                    historical_choices.append(choice)
-            self.choices = historical_choices
         self.model = PersonalModel(
             history,
             semantic_model=semantic_model,
@@ -106,13 +95,21 @@ class Twin:
                         use_reactions=owner_feedback,
                     )
                 ]
+        evaluated_at = self.before or _evaluated_at or instant()
+        choices, active_reset = (
+            activity_feedback(
+                self._preference_events, context, purpose, at=evaluated_at, before=self.before
+            )
+            if owner_feedback
+            else ((), None)
+        )
         selected, alternatives = rank(
             eligible,
             sources,
-            self.choices if owner_feedback else (),
+            choices,
             context=context,
             purpose=purpose,
-            at=self.before or _evaluated_at or instant(),
+            at=evaluated_at,
             limit=limit,
             guide_ids=self.visual_ids if require_guide else None,
             select_representatives=grouping,
@@ -121,6 +118,8 @@ class Twin:
         result["purpose"] = purpose
         result["revision"] = self.revision
         result["context"] = context
+        if active_reset is not None:
+            result["preference_reset"] = active_reset
         sound = {
             uid: {"sound": audio_memory.describe_audio(descriptor)}
             for uid in dict.fromkeys(r["id"] for r in [*selected, *alternatives])
@@ -184,7 +183,7 @@ def paired_creation(
         row
         for row in rows
         if "create" in row.get("uses", ())
-        or (row.get("kind") == "comparison" and row.get("purpose") == "create")
+        or (is_preference_event(row) and row.get("purpose") == "create")
     )
     twin = Twin(
         creation_rows,

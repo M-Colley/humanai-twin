@@ -11,6 +11,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import audio_memory, capture
+from .history import is_preference_event, is_preference_reset
 from .images import save_generated_png
 from .model import PersonalModel, generate_scene
 from .vault import Vault, VaultError
@@ -561,18 +562,22 @@ class Workspace(ttk.Frame):
         if children:
             self.tree.delete(*children)
         for record in rows:
+            kind = record["modality"]
+            if is_preference_reset(record):
+                kind = "Reset"
+                description = f"Reset choices for {record['context']} ({record['purpose']})"
+            elif is_preference_event(record):
+                description = f"Choice for {record['context']} ({record['purpose']})"
+            else:
+                description = " ".join(record["description"].split())[:100]
             self.tree.insert(
                 "",
                 "end",
                 iid=record["id"],
                 values=(
                     record["occurred_at"][:16].replace("T", " "),
-                    record["modality"],
-                    (
-                        f"Choice for {record['context']} ({record['purpose']})"
-                        if record.get("kind") == "comparison"
-                        else " ".join(record["description"].split())[:100]
-                    ),
+                    kind,
+                    description,
                     ", ".join(record["uses"]) or "none",
                 ),
             )
@@ -615,16 +620,17 @@ class Workspace(ttk.Frame):
 
     def review_by_id(self):
         identifier = simpledialog.askstring(
-            "Review by record ID", "Enter an observation or activity choice ID.", parent=self
+            "Review by record ID", "Enter a saved record ID.", parent=self
         )
         if identifier and identifier.strip():
             self._review_record(identifier.strip())
 
     def _review_record(self, identifier):
         selected = self.vault.get(identifier)
-        if selected.get("kind") == "comparison":
+        if is_preference_event(selected):
+            title = "Preference reset" if is_preference_reset(selected) else "Activity choice"
             messagebox.showinfo(
-                "Activity choice", json.dumps(selected, indent=2, ensure_ascii=False), parent=self
+                title, json.dumps(selected, indent=2, ensure_ascii=False), parent=self
             )
             return
         if self._can_discard():
@@ -635,16 +641,24 @@ class Workspace(ttk.Frame):
     def forget(self):
         uid = self._selected()
         revision = self.library_revision
-        if messagebox.askyesno(
-            "Forget experience", f"Delete {uid} from this vault?", parent=self
-        ):
+        reset = self.tree.set(uid, "kind") == "Reset"
+        if reset:
+            title = "Forget preference reset"
+            scope = self.tree.set(uid, "description")
+            question = f"{scope}\n\nDelete {uid}? Earlier choices may apply again."
+        else:
+            title = "Forget experience"
+            question = f"Delete {uid} from this vault?"
+        if messagebox.askyesno(title, question, parent=self):
             try:
                 self.vault.forget(uid, expected_revision=revision)
             except VaultError:
                 self.refresh()
                 raise
             self.refresh()
-            self.status.set("Experience removed from this vault.")
+            self.status.set(
+                "Preference reset removed." if reset else "Experience removed from this vault."
+            )
 
     def run_query(self, create):
         self.clear_results()

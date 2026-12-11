@@ -14,6 +14,8 @@ from sklearn.feature_extraction.text import HashingVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import normalize
 
+from .history import is_preference_event, is_preference_reset
+
 _TEXT = HashingVectorizer(
     n_features=512,
     alternate_sign=False,
@@ -88,7 +90,7 @@ def comparison(vault, offer, winner):
         if (
             purpose not in row.get("uses", ())
             or source_ref(row) != ref
-            or row.get("kind") == "comparison"
+            or is_preference_event(row)
             or (purpose == "create" and row.get("reaction") == "negative")
         ):
             raise ValueError("The source or its permissions changed. Compare again.")
@@ -104,6 +106,70 @@ def comparison(vault, offer, winner):
         "uses": [],
     }
     return vault.add_checked(record, expected=originals, expected_revision=offer.get("revision"))
+
+
+def reset_preferences(vault, context, purpose, *, expected_revision):
+    """Save an activity's preference boundary at the reviewed vault revision."""
+    if not isinstance(expected_revision, str) or not expected_revision.strip():
+        raise ValueError("Review the current vault revision before resetting preferences.")
+    if purpose not in ("recall", "create"):
+        raise ValueError("Choose recall or create when resetting preferences.")
+    record = {
+        "schema_version": 1,
+        "kind": "comparison",
+        "modality": "comparison",
+        "event": "preference_reset",
+        "occurred_at": datetime.now(UTC).isoformat(),
+        "purpose": purpose,
+        "context": context_name(context),
+        "uses": [],
+    }
+    return vault.add_checked(record, expected=[], expected_revision=expected_revision)
+
+
+def activity_feedback(records, context, purpose, *, at, before=None):
+    """Select comparisons after the latest applicable reset and report its provenance.
+
+    The input sequence follows vault insertion order, which breaks equal-time ties.
+    Comparison sources and grants are checked separately when fitting.
+    """
+    context = context_name(context)
+    if purpose not in ("recall", "create"):
+        raise ValueError("Choose recall or create for activity feedback.")
+    choices = []
+    latest = active = None
+    for position, row in enumerate(records):
+        if row.get("context") != context or row.get("purpose") != purpose:
+            continue
+        if not is_preference_event(row):
+            continue
+        timestamp = row.get("occurred_at")
+        if not isinstance(timestamp, str):
+            continue
+        try:
+            recorded = instant(timestamp)
+        except (OverflowError, ValueError):
+            continue
+        if recorded > at or (before is not None and recorded >= before):
+            continue
+        order = recorded, position
+        if "event" not in row:
+            choices.append((order, row))
+        elif (
+            is_preference_reset(row)
+            and type(row.get("schema_version")) is int
+            and row["schema_version"] == 1
+            and row.get("modality") == "comparison"
+            and row.get("uses") == []
+            and "references" not in row
+            and "winner" not in row
+            and isinstance(row.get("id"), str)
+            and row["id"].strip()
+            and (latest is None or order > latest)
+        ):
+            latest = order
+            active = {"id": row["id"], "occurred_at": timestamp}
+    return [row for order, row in choices if latest is None or order > latest], active
 
 
 def _valid_choices(choices, sources, context, purpose, at):

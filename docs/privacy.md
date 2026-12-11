@@ -45,6 +45,8 @@ If a group or Aria microphone observation starts before the interval and its end
 
 Revoking a grant keeps the observation and its other permission. Forgetting deletes the observation from the active vault. Both operations remove comparisons that depended on a changed observation, including comparisons made for another purpose. One transaction commits the whole selection. Future queries use the revised evidence. Original recordings, earlier exports and independent backups each have their own retention controls.
 
+An activity preference reset is a separate encrypted feedback record. Capture interval withdrawal targets observations. Use the Library or `aitwin forget RESET_ID` to remove an individual reset. For source privacy, withdraw the observation or its purpose grant. [Reset and undo controls](preference-reset.md)
+
 Run `uv run --locked python scripts/verify_withdrawal.py` to reproduce a synthetic session with groups spanning both interval boundaries. The script opens fresh vault connections to test stale confirmation, each withdrawal action, recall and generated PNGs. Each action removed the two dependent comparisons and retained two unrelated comparisons. [Verification results](../research/withdrawal-results.json)
 
 ## Threat model

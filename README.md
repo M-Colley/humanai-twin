@@ -22,6 +22,8 @@ MiniLM can reuse encrypted document vectors when the owner reopens the vault. A 
 
 An owner can approve coarse sound bands during capture. A later choice can use those bands to favor relevant experiences for recall or to change the mix of visual evidence for an image. [Sound-based choices and owner controls](docs/audio-memory.md)
 
+An owner can reset learned choices for one activity and purpose when their preference changes. Earlier choices remain inspectable and apply to historical queries before the reset. [Reset, review, and undo](docs/preference-reset.md)
+
 ## One cue, two owners
 
 Both synthetic owners received the cue “Generate a photograph of a stream in a forest.” Both saw the same two training images with the same caption. Rowan chose the autumn scene for the activity “illustrating my walks.” Linden chose the winter scene. The next day, each model ranked two new variants with equal base relevance. The learned choice selected a different source for each owner. The same local FLUX.2 Klein checkpoint and seed 23 produced the two images below. [Inputs, decisions and generation traces](examples/personal-forest/report.json) · [Reproduce the example](docs/neural.md)

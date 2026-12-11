@@ -26,7 +26,7 @@ def _end(row, start):
 
 
 def select_history(records, *, since=None, before=None, modality=None):
-    """Select a half-open interval on the observation clock before any model fitting."""
+    """Select observations known to lie within the requested times before model fitting."""
     start = _instant(since) if since else None
     stop = _instant(before) if before else None
     if start and stop and start >= stop:
@@ -36,12 +36,18 @@ def select_history(records, *, since=None, before=None, modality=None):
         if is_preference_event(row) or (modality and row["modality"] != modality):
             continue
         if start or stop:
-            when = _instant(row["occurred_at"])
-            if start and when < start:
+            when = _stored_instant(row.get("occurred_at"))
+            error, _ = _wall_time_error(row)
+            if when is None or error is None:
                 continue
+            if start:
+                earliest, _ = _time_bounds(when, error)
+                if earliest is None or earliest < start:
+                    continue
             if stop:
                 last, _ = _withdrawal_end(row, when)
-                if last is None or last >= stop:
+                _, latest = _time_bounds(last, error)
+                if latest is None or latest >= stop:
                     continue
         selected.append(row)
     return selected
@@ -52,6 +58,45 @@ def _stored_instant(value):
         return _instant(value)
     except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _wall_time_error(row):
+    features = row.get("features")
+    if not isinstance(features, dict):
+        return timedelta(0), None
+    basis = features.get("aria_wall_time_basis")
+    if basis == "first_rgb_host_receipt":
+        return None, (
+            "The Aria wall time uses the host receipt of the first RGB frame, "
+            "with unmeasured transport and processing delay."
+        )
+    if basis == "owner_edited_wall_time":
+        return None, "The owner edited the Aria wall time after capture."
+    if basis == "calibrated_device_anchor":
+        uncertainty = features.get("aria_wall_time_uncertainty_us")
+        if type(uncertainty) is int and uncertainty >= 0:
+            try:
+                return timedelta(microseconds=uncertainty), None
+            except OverflowError:
+                pass
+        return None, "The calibrated Aria wall time has no valid uncertainty bound."
+    return timedelta(0), None
+
+
+def _time_bounds(nominal, error):
+    if nominal is None or error is None:
+        return None, None
+    if not error:
+        return nominal, nominal
+    try:
+        earliest = nominal - error
+    except OverflowError:
+        earliest = None
+    try:
+        latest = nominal + error
+    except OverflowError:
+        latest = None
+    return earliest, latest
 
 
 def _withdrawal_end(row, start):
@@ -113,16 +158,14 @@ def withdrawal_scope(records, *, since, before, use=None):
         known_grants = isinstance(grants, list)
         if use is not None and known_grants and use not in grants:
             continue
-        features = row.get("features", {})
-        time_estimated = (
-            isinstance(features, dict)
-            and features.get("aria_wall_time_basis") == "first_rgb_host_receipt"
-        )
+        error, clock_reason = _wall_time_error(row)
         start = _stored_instant(row.get("occurred_at"))
-        if not time_estimated and start is not None and start >= right:
+        earliest_start, latest_start = _time_bounds(start, error)
+        if earliest_start is not None and earliest_start >= right:
             continue
-        last, reason = _withdrawal_end(row, start)
-        if not time_estimated and start is not None and last is not None and last < left:
+        last, end_reason = _withdrawal_end(row, start)
+        earliest_end, latest_end = _time_bounds(last, error)
+        if start is not None and latest_end is not None and latest_end < left:
             continue
         if use is not None and not known_grants:
             raise ValueError(f"Invalid saved permissions for observation {row['id']}.")
@@ -136,16 +179,23 @@ def withdrawal_scope(records, *, since, before, use=None):
         }
         if start is None:
             entry["reason"] = "The observation start is missing, invalid or lacks a UTC offset."
-        elif time_estimated:
-            entry["reason"] = (
-                "The Aria wall time uses the host receipt of the first RGB frame, "
-                "with unmeasured transport and processing delay."
+        elif clock_reason is not None:
+            entry["reason"] = clock_reason
+        elif (
+            latest_start is not None
+            and latest_start < right
+            and (
+                (earliest_start is not None and earliest_start >= left)
+                or (earliest_end is not None and earliest_end >= left)
             )
-        elif start < left and last is None:
-            entry["reason"] = reason
-        else:
+        ):
             targets.append(entry)
             continue
+        else:
+            entry["reason"] = (
+                end_reason
+                or "The calibrated Aria clock bounds cannot establish interval overlap."
+            )
         uncertain.append(entry)
 
     def order(entry):

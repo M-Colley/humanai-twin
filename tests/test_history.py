@@ -84,3 +84,110 @@ def test_unknown_aria_microphone_end_requires_review_and_stays_out_of_held_out_f
     targets, uncertain = withdrawal_scope([legacy], since=left, before=right)
     assert not uncertain
     assert targets[0]["last_sample_at"] == "2026-01-01T12:00:00.129994+00:00"
+
+
+@pytest.mark.parametrize("basis", ["first_rgb_host_receipt", "owner_edited_wall_time"])
+def test_unbounded_aria_clock_is_eligible_for_recall_but_uncertain_at_either_cutoff(basis):
+    row = {
+        "id": "host-receipt",
+        "description": "forest stream",
+        "modality": "episode",
+        "encoder": "aria-rgb-mic+owner",
+        "occurred_at": "2026-01-01T12:00:00Z",
+        "uses": ["recall"],
+        "features": {
+            "aria_wall_time_basis": basis,
+            "aria_coverage_us": 100_000,
+        },
+    }
+    verified = {
+        **row,
+        "id": "device-anchor",
+        "features": {**row["features"], "aria_wall_time_basis": "explicit_device_anchor"},
+    }
+    recorded = {
+        **row,
+        "id": "recording-anchor",
+        "features": {**row["features"], "aria_wall_time_basis": "recording_rgb_anchor"},
+    }
+    since, before = "2026-01-01T11:59:59Z", "2026-01-01T12:00:01Z"
+    assert select_history([row, verified, recorded]) == [row, verified, recorded]
+    assert select_history([row, verified, recorded], since=since) == [verified, recorded]
+    assert select_history([row, verified, recorded], before=before) == [verified, recorded]
+    assert select_history([row, verified, recorded], since=since, before=before) == [
+        verified,
+        recorded,
+    ]
+    targets, uncertain = withdrawal_scope([row, verified, recorded], since=since, before=before)
+    assert {target["id"] for target in targets} == {verified["id"], recorded["id"]}
+    assert [item["id"] for item in uncertain] == [row["id"]]
+
+
+def _calibrated_capture(**features):
+    return {
+        "id": "calibrated",
+        "modality": "episode",
+        "encoder": "aria-rgb-mic+owner",
+        "occurred_at": "2026-01-01T12:00:00.100000Z",
+        "uses": ["recall"],
+        "features": {
+            "aria_wall_time_basis": "calibrated_device_anchor",
+            "aria_coverage_us": 300_000,
+            **features,
+        },
+    }
+
+
+def test_calibrated_history_uses_earliest_start_and_latest_inclusive_end():
+    row = _calibrated_capture(aria_wall_time_uncertainty_us=25_000)
+    since = "2026-01-01T12:00:00.075000Z"
+    before = "2026-01-01T12:00:00.425001Z"
+    assert select_history([row], since=since, before=before) == [row]
+    assert select_history([row], since="2026-01-01T12:00:00.075001Z") == []
+    assert select_history([row], before="2026-01-01T12:00:00.425000Z") == []
+
+
+@pytest.mark.parametrize(
+    "left,right,expected",
+    [
+        ("360000", "380000", "definite"),
+        ("400000", "450000", "uncertain"),
+        ("420000", "450000", "uncertain"),
+        ("425000", "450000", "uncertain"),
+        ("425001", "450000", "disjoint"),
+        ("050000", "075000", "disjoint"),
+        ("050000", "080000", "uncertain"),
+        ("050000", "125000", "uncertain"),
+        ("050000", "125001", "definite"),
+    ],
+)
+def test_calibrated_withdrawal_distinguishes_certain_possible_and_disjoint_overlap(
+    left, right, expected
+):
+    row = _calibrated_capture(aria_wall_time_uncertainty_us=25_000)
+    targets, uncertain = withdrawal_scope(
+        [row], since=f"2026-01-01T12:00:00.{left}Z", before=f"2026-01-01T12:00:00.{right}Z"
+    )
+    assert len(targets) == (expected == "definite")
+    assert len(uncertain) == (expected == "uncertain")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        {},
+        {"aria_wall_time_uncertainty_us": None},
+        {"aria_wall_time_uncertainty_us": True},
+        {"aria_wall_time_uncertainty_us": "10"},
+        {"aria_wall_time_uncertainty_us": -1},
+        {"aria_wall_time_uncertainty_us": 10**100},
+    ],
+)
+def test_invalid_calibration_is_unknown_even_when_nominal_window_is_disjoint(error):
+    row = _calibrated_capture(**error)
+    assert select_history([row]) == [row]
+    assert select_history([row], before="2026-01-01T12:00:01Z") == []
+    targets, uncertain = withdrawal_scope(
+        [row], since="2026-01-01T11:00:00Z", before="2026-01-01T11:01:00Z"
+    )
+    assert not targets and [item["id"] for item in uncertain] == [row["id"]]

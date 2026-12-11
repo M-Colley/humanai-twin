@@ -2,15 +2,16 @@
 
 import argparse
 import io
+import json
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from aitwin import aria, cli, field, field_aria, history
+from aitwin import aria, cli, episodes, field, field_aria, history
 from aitwin.vault import Vault
 
 _FRAME = 9_000_000_000
@@ -55,6 +56,44 @@ def _inputs(*flags):
             *flags,
         )
     )
+
+
+def _clocked_replay(tmp_path, *, end_ms=1000):
+    replay = tmp_path / "calibrated.vrs"
+    replay.write_bytes(b"fixture bound to its measured clock")
+    clock = tmp_path / "calibrated.clock.json"
+    anchors = []
+    for offset_ms in (0, end_ms):
+        earliest = _ANCHOR + timedelta(milliseconds=offset_ms)
+        anchors.append(
+            {
+                "offset_ns": offset_ms * 1_000_000,
+                "earliest": earliest.isoformat(),
+                "latest": (earliest + timedelta(microseconds=20)).isoformat(),
+            }
+        )
+    clock.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "recording_fingerprint": aria._source_identity(replay)[0].hex(),
+                "max_drift_ppm": 0,
+                "anchors": anchors,
+            }
+        ),
+        encoding="utf-8",
+    )
+    source = field_aria.source_from_args(
+        _inputs(
+            "--aria-replay",
+            str(replay),
+            "--aria-clock-alignment",
+            str(clock),
+            "--aria-rate",
+            "16000",
+        )
+    )
+    return replay, source
 
 
 def test_field_replay_schedule_preserves_device_time_and_original_approval(tmp_path):
@@ -112,16 +151,19 @@ def test_grouped_coverage_includes_final_clip_after_features_cleared(tmp_path, m
         _Buffer(_paired(0), _paired(200_000_000)),
     )
     slots = [item[2] for item in seen if item[0] == "draft"]
-    first = next(item[3] for item in seen if item[0] == "draft")
-    original = {
-        **first,
-        "features": {**first["features"], "episode": {"first_slot": 0, "last_slot": 1}},
-    }
+    drafts = [item[3] for item in seen if item[0] == "draft"]
     vault_path = tmp_path / "owner.vault"
+    answers = iter(("c", "s"))
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
     with Vault.create(vault_path, "pass") as vault:
-        uid = field_aria.approval(source, vault, {"slots": slots}, None)(
-            {**first, "features": {"palette": ["#a3bcde"]}, "uses": ["recall"]}, original
+        approved = episodes.review(
+            drafts,
+            vault,
+            default_uses=("recall",),
+            save=field_aria.approval(source, vault, {"slots": slots}, None),
         )
+        (uid,) = approved["saved_ids"]
+        assert approved["slot_ids"] == {0: uid, 1: uid}
     monkeypatch.setattr("sys.stdin", io.StringIO("pass\n"))
     assert (
         cli.main(
@@ -143,6 +185,83 @@ def test_grouped_coverage_includes_final_clip_after_features_cleared(tmp_path, m
         )
         assert targets == [] and [match["id"] for match in uncertain] == [uid]
         assert uncertain[0]["last_sample_at"] == "2026-01-02T09:00:00.349988+00:00"
+
+
+def test_calibrated_callback_group_keeps_full_audio_span(tmp_path, monkeypatch):
+    _, source = _clocked_replay(tmp_path)
+    plan = field.SessionPlan("paired", 0.4, 0.2, 0.15, aria=source)
+    stream = SimpleNamespace(first_rgb_ns=_FRAME, finished=lambda: True)
+    seen = []
+    assert (
+        field_aria._consume(
+            plan,
+            seen.append,
+            threading.Event(),
+            stream,
+            _Buffer(_paired(0), _paired(200_000_000)),
+        )
+        == "finished schedule"
+    )
+    slots = [item[2] for item in seen if item[0] == "draft"]
+    drafts = [item[3] for item in seen if item[0] == "draft"]
+    assert [row["occurred_at"] for row in drafts] == [
+        "2026-01-02T09:00:00.000010+00:00",
+        "2026-01-02T09:00:00.200010+00:00",
+    ]
+    answers = iter(("c", "s"))
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    with Vault.create(tmp_path / "owner.vault", "pass") as vault:
+        prepared = field_aria.prepare_replay(source, vault)
+        approved = episodes.review(
+            drafts,
+            vault,
+            default_uses=("recall",),
+            save=field_aria.approval(source, vault, {"slots": slots}, prepared),
+        )
+        (uid,) = approved["saved_ids"]
+        assert approved["slot_ids"] == {0: uid, 1: uid}
+        record = vault.get(uid)
+    assert record["occurred_at"] == "2026-01-02T09:00:00.000010+00:00"
+    assert record["features"] == {
+        "aria_wall_time_basis": "calibrated_device_anchor",
+        "aria_wall_time_uncertainty_us": 11,
+        "aria_coverage_us": 349_988,
+    }
+
+
+def test_calibrated_callback_rejects_audio_tail_outside_anchors(tmp_path):
+    _, source = _clocked_replay(tmp_path, end_ms=100)
+    plan = field.SessionPlan("paired", 0.2, 0.2, 0.15, aria=source)
+    stream = SimpleNamespace(first_rgb_ns=_FRAME, finished=lambda: True)
+    seen = []
+    result = field_aria._consume(
+        plan, seen.append, threading.Event(), stream, _Buffer(_paired(0))
+    )
+    assert "bracket the full capture span" in result
+    assert seen[-1] == ("slot", 0, {"status": "missed", "reason": result})
+    assert all(event[0] != "draft" for event in seen)
+
+
+def test_calibrated_callback_rejects_changed_recording_before_review(tmp_path, monkeypatch):
+    replay, source = _clocked_replay(tmp_path)
+    plan = field.SessionPlan("paired", 0.2, 0.2, 0.15, aria=source)
+
+    def replace_recording(plan, **_options):
+        assert plan.aria.replay_stamp == aria._source_identity(replay)[1]
+        replay.write_bytes(b"changed during replay")
+        return [], {"aria_source_status": "replay_stopped"}
+
+    monkeypatch.setattr("builtins.input", lambda _: "START")
+    monkeypatch.setattr(field, "collect", replace_recording)
+    monkeypatch.setattr(
+        field, "review", lambda *_args, **_kw: pytest.fail("Reviewed changed capture")
+    )
+    with Vault.create(tmp_path / "owner.vault", "pass") as vault:
+        with pytest.raises(ValueError, match="changed during review"):
+            field._run_session(None, vault, plan, 1)
+        with pytest.raises(ValueError, match="different Aria recording"):
+            field_aria.prepare_replay(source, vault)
+        assert vault.records() == []
 
 
 def _unconfirmed_worker(plan, sender, stop):

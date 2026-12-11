@@ -34,7 +34,13 @@ uv run aitwin journey "forest stream" --context "planning a quiet walk" --output
 uv run aitwin journey "bridge" --purpose recall --context "remembering my route" --around-seconds 600
 ```
 
-Import a later walk before the third command to test transfer to new sources. Choose a new output filename for every export. The recall command quotes matching memories and the nearest recall-permitted observations before and after each match within ten minutes. It reports capture times, gaps and tied neighbors. Unsampled intervals leave gaps in the account. The optional `--before` cutoff includes only events known to end before the cutoff and choices made before it. The current vault supplies the corrected descriptions and permissions.
+Import a later walk before the third command to test transfer to new sources. Choose a new output filename for every export. The recall command quotes matching memories and the nearest recall-permitted observations before and after each match within ten minutes. It reports capture times, gaps and tied neighbors. Unsampled intervals leave gaps in the account. The current vault supplies the corrected descriptions and permissions.
+
+### Set a cutoff for a prospective study
+
+Use `--before` to fit on observations whose latest possible end precedes the cutoff. The same cutoff excludes choices made at or after it. When a history command also accepts `--since`, an observation qualifies when its earliest possible start falls on or after that boundary. For a recording with calibrated timing, these comparisons use the full saved uncertainty bound, including the final microphone sample.
+
+Aria observations with unbounded wall-clock uncertainty stay available to ordinary recall under the owner's permissions. Time-filtered recall and creation exclude those observations. Unmeasured host receipt and changes to the saved Aria wall time both leave wall-clock uncertainty unbounded. An explicit live anchor supplies the operator's timing assertion and inherits its accuracy. An SDK latency estimate without an error bound leaves the timing unverified for a prospective cutoff.
 
 ## Recall distinct encounters from densely sampled periods
 

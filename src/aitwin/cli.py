@@ -20,7 +20,7 @@ from .capture import (
     microphone_clip,
     observation,
 )
-from .history import is_preference_event, select_history, timeline
+from .history import _instant, is_preference_event, select_history, timeline
 from .images import save_generated_png
 from .model import PersonalModel, generate_scene
 from .semantic import DocumentEmbeddings
@@ -50,7 +50,7 @@ def _metadata(p):
 
 
 def parser():
-    from . import contrast, field, journey, preference_reset, withdraw
+    from . import aria_clock, contrast, field, journey, preference_reset, withdraw
     from .aria import add_arguments
 
     p = argparse.ArgumentParser(prog="aitwin", description=__doc__)
@@ -76,6 +76,9 @@ def parser():
         sub.add_parser(
             "aria", help="review RGB and optional synchronized audio from a Project Aria VRS"
         )
+    )
+    aria_clock.add_arguments(
+        sub.add_parser("aria-clock", help="fit or apply a measured Aria recording clock")
     )
     demo = sub.add_parser("demo", help="render the same cue for two synthetic owners")
     demo.add_argument("directory", type=Path, help="new output directory")
@@ -145,8 +148,10 @@ def parser():
     ).add_argument("destination", type=Path)
     for cmd in ["timeline", "recall", "brief", "draw"]:
         q = sub.add_parser(cmd)
-        q.add_argument("--since", help="include events from this ISO 8601 time with UTC offset")
-        q.add_argument("--before", help="exclude events at or after this ISO 8601 time")
+        q.add_argument(
+            "--since", help="require observations to start at or after this ISO 8601 time"
+        )
+        q.add_argument("--before", help="require observations to end before this ISO 8601 time")
         q.add_argument("--modality", choices=["note", "audio", "image", "episode"])
         if cmd == "timeline":
             continue
@@ -189,6 +194,21 @@ def _updated(record, args):
         values["features"] = remove_audio_memory(values.get("features", {}))
     if getattr(args, "description", None) is not None:
         values["description"] = args.description
+    features = values.get("features", {})
+    if (
+        args.at is not None
+        and ("aria_wall_time_basis" in features or "aria_coverage_us" in features)
+        and _instant(args.at) != _instant(record["occurred_at"])
+    ):
+        features = {**features, "aria_wall_time_basis": "owner_edited_wall_time"}
+        features.pop("aria_wall_time_uncertainty_us", None)
+        if isinstance(features.get("episode"), dict):
+            features["episode"] = {
+                key: value
+                for key, value in features["episode"].items()
+                if key not in ("representative_at", "last_sample_at")
+            }
+        values["features"] = features
     return observation(**values)
 
 
@@ -233,6 +253,10 @@ def _new_passphrase(from_stdin):
 
 def _unlocked(args, vault):
     cmd = args.command
+    if cmd == "aria-clock":
+        from .aria_clock import apply_alignment
+
+        return apply_alignment(args, vault)
     if cmd == "reset-preferences":
         from .preference_reset import run
 
@@ -337,6 +361,11 @@ def main(argv=None):
 
             print(demonstration(args.directory))
             return 0
+        if args.command == "aria-clock" and args.clock_action == "fit":
+            from .aria_clock import fit_recording
+
+            _print(fit_recording(args))
+            return 0
         if args.password_stdin:
             password = sys.stdin.readline().rstrip("\r\n")
         else:
@@ -362,7 +391,7 @@ def main(argv=None):
                         return 0
                     revision = result["revision"]
                 if (
-                    args.command in {"withdraw", "reset-preferences"}
+                    args.command in {"withdraw", "reset-preferences", "aria-clock"}
                     and result["status"] == "preview"
                 ):
                     revision = result["revision"]

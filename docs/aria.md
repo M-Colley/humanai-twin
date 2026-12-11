@@ -29,6 +29,8 @@ Press Enter to skip, `e` to edit the description, `c` to clear descriptive featu
 
 The reader accepts decoded 8-bit RGB arrays and extracts colors. A local `--vision-model` directory enables the optional SqueezeNet classifier. Some recording profiles require debayering before they can supply RGB pixels. [Upstream image utilities](https://facebookresearch.github.io/projectaria_tools/docs/data_utilities/advanced_code_snippets/image_utilities)
 
+Use measured reference intervals when a study needs a defensible UTC cutoff. A fitted alignment supplies wall times during import or native replay. It can also retime one already approved VRS observation after owner confirmation. [Recording clock alignment](aria-clock.md)
+
 ## Synchronized microphone clips and episode review
 
 ```sh

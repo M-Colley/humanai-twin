@@ -113,11 +113,16 @@ def withdrawal_scope(records, *, since, before, use=None):
         known_grants = isinstance(grants, list)
         if use is not None and known_grants and use not in grants:
             continue
+        features = row.get("features", {})
+        time_estimated = (
+            isinstance(features, dict)
+            and features.get("aria_wall_time_basis") == "first_rgb_host_receipt"
+        )
         start = _stored_instant(row.get("occurred_at"))
-        if start is not None and start >= right:
+        if not time_estimated and start is not None and start >= right:
             continue
         last, reason = _withdrawal_end(row, start)
-        if start is not None and last is not None and last < left:
+        if not time_estimated and start is not None and last is not None and last < left:
             continue
         if use is not None and not known_grants:
             raise ValueError(f"Invalid saved permissions for observation {row['id']}.")
@@ -131,12 +136,17 @@ def withdrawal_scope(records, *, since, before, use=None):
         }
         if start is None:
             entry["reason"] = "The observation start is missing, invalid or lacks a UTC offset."
-            uncertain.append(entry)
+        elif time_estimated:
+            entry["reason"] = (
+                "The Aria wall time uses the host receipt of the first RGB frame, "
+                "with unmeasured transport and processing delay."
+            )
         elif start < left and last is None:
             entry["reason"] = reason
-            uncertain.append(entry)
         else:
             targets.append(entry)
+            continue
+        uncertain.append(entry)
 
     def order(entry):
         return entry["occurred_at"] is None, entry["occurred_at"], entry["id"]

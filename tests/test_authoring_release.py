@@ -11,8 +11,10 @@ from PIL import Image
 from aitwin import authoring_session
 from aitwin.authoring_packet import read_packet
 from aitwin.authoring_protocol import CSI_FACTORS
+from aitwin.capture import observation
 from aitwin.images import generated_png_bytes
 from aitwin.vault import Vault
+from aitwin.visual_memory import encode_visual
 
 
 @pytest.fixture(scope="function")
@@ -25,6 +27,16 @@ def owner(tmp_path, index, approved):
     source = tmp_path / f"owner-{index}.vault"
     journal = tmp_path / f"study-{index}.vault"
     with Vault.create(source, "owner") as vault, Vault.create(journal, "journal") as records:
+        with Image.new("RGB", (16, 16), "forestgreen") as guide:
+            feature = encode_visual(guide)
+        vault.add(
+            observation(
+                "A gate and a path",
+                uses=["create"],
+                modality="image",
+                features={"visual_memory": feature},
+            )
+        )
         session = authoring_session.AuthoringSession.prepare(
             vault,
             records,
@@ -67,6 +79,70 @@ def render_and_unlock(study, monkeypatch):
 
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_prepare_receipt_reports_readiness_without_owner_material(
+    study, tmp_path, capsys, render_and_unlock
+):
+    source = tmp_path / "owner.vault"
+    journal = tmp_path / "study.vault"
+    config = tmp_path / "config.json"
+    config.write_text(
+        json.dumps(
+            {
+                "briefs": ["Design a gate.", "Design a path."],
+                "retrieval_cues": ["gate", "path"],
+                "context": "private activity",
+                "seed": 300,
+                "duration_seconds": 30,
+                "attempt_limit": 2,
+                "size": 64,
+                "limit": 1,
+            }
+        ),
+        encoding="utf-8",
+    )
+    args = [
+        "prepare",
+        "--source",
+        str(source),
+        "--journal",
+        str(journal),
+        "--config",
+        str(config),
+        "--index",
+        "0",
+        "--rehearsal",
+    ]
+    with Vault.create(source, "owner"):
+        pass
+    assert study.main(args) == 1
+    result = capsys.readouterr()
+    assert not result.out
+    assert "Brief 1 needs eligible creation evidence" in result.err
+    with Vault.open(journal, "journal") as records:
+        assert records.records() == []
+    with (
+        Vault.open(source, "owner") as vault,
+        Image.new("RGB", (16, 16), "forestgreen") as image,
+    ):
+        uid = vault.add(
+            observation(
+                "Private gate and path",
+                modality="image",
+                uses=["create"],
+                features={"visual_memory": encode_visual(image)},
+            )
+        )
+    assert study.main(args) == 0
+    result = capsys.readouterr()
+    assert "Private" not in result.out and uid not in result.out
+    receipt = json.loads(result.out)["readiness"]
+    assert receipt["renderer"] == "procedural"
+    assert len(receipt["briefs"]) == 2
+    assert all(
+        brief["baseline_sources"] == brief["feedback_sources"] == 1 for brief in receipt["briefs"]
+    )
 
 
 def test_owner_contributions_to_blinded_judging_and_decode_without_credentials(

@@ -141,7 +141,8 @@ def test_grouped_coverage_includes_final_clip_after_features_cleared(tmp_path, m
             before="2026-01-02T09:00:00.350Z",
             use="recall",
         )
-        assert [match["id"] for match in targets] == [uid] and uncertain == []
+        assert targets == [] and [match["id"] for match in uncertain] == [uid]
+        assert uncertain[0]["last_sample_at"] == "2026-01-02T09:00:00.349988+00:00"
 
 
 def _unconfirmed_worker(plan, sender, stop):

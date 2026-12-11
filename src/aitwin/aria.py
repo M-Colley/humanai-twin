@@ -15,12 +15,12 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .aria_range import coverage_microseconds, replay_key
 from .capture import MAX_PIXELS, USES, encode_episode, encode_image
 from .episodes import ReviewSkipped, ReviewSplit, review
 from .vault import ReplayOverlapError
 
 _SOURCE_DOMAIN = b"aitwin/aria-vrs/device-clock/v1\x00"
-_SPAN_DOMAIN = b"aitwin/aria-vrs/replay-span/v1\x00"
 _SOURCE_CHANGED = (
     "The Aria recording changed during review. Reopen the completed recording to continue."
 )
@@ -318,8 +318,7 @@ def add_arguments(parser):
 
 def _save_capture_span(vault, source, identity, stamp, edited, first, last):
     """Revalidate an approved VRS range and reuse its durable identity across readers."""
-    span = first.to_bytes(8, "big") + last.to_bytes(8, "big")
-    key = sha256(_SPAN_DOMAIN + identity + span).hexdigest()
+    key = replay_key(identity, first, last).hex()
     _require_same_source(source, stamp)
     return vault.add_once(edited, ingest_key=key, source_span=(identity.hex(), first, last))
 
@@ -379,8 +378,8 @@ def review_import(args, vault):
             start_slot = end_slot = bisect_left(rgb_offsets, features["rgb_offset_ns"])
         first = rgb_offsets[start_slot]
         last = max(coverage_ends[start_slot : end_slot + 1])
-        if last > first:
-            edited["features"]["aria_coverage_us"] = (last + 999) // 1000 - first // 1000
+        if episode or last > first:
+            edited["features"]["aria_coverage_us"] = coverage_microseconds(first, last)
         try:
             uid, created = _save_capture_span(vault, source, identity, stamp, edited, first, last)
         except ReplayOverlapError as exc:

@@ -47,6 +47,8 @@ Review a finished local recording. The importer streams its bytes through a fing
 
 The approved range runs from the first selected RGB capture time through the last selected RGB frame or the end of any complete microphone window used by the group, whichever is later. Reapproving a range already covered by one observation returns the saved ID and preserves its description, features, and permissions. A different wall-clock anchor, capture spacing, or review edit leaves the source identity intact. To change a saved observation, open its ID in the desktop Library or use `aitwin edit`.
 
+An episode with one RGB frame and no complete microphone clip has zero duration. Interval withdrawal uses that frame's recorded time. For older imports with cleared timing features, the withdrawal preview recovers the capture end from an authenticated Aria source range when one is available. The preview reads the saved record and source range at the same vault revision. Recovery leaves the stored descriptor untouched. Observations without a verifiable range follow the existing timing review. [Interval withdrawal](privacy.md#withdraw-an-interval-after-review)
+
 The importer presents separately reviewable pieces when a proposed group overlaps an earlier approval. If a single RGB and microphone sample still crosses that boundary, the importer skips its save and continues review. Use a shorter microphone window, disable audio, or start at a later offset to review the disjoint material. The import receipt counts `added`, `already_present`, and `overlap_skipped`. The existing `saved_ids` field includes accepted existing IDs.
 
 Replay provenance requires a segmented format 2 vault. Use `aitwin --vault old.vault migrate owner.vault` to copy a format 1 vault first. Aria observations saved before this feature lack the original recording fingerprint and require manual comparison with earlier imports. Re-encoding a recording or changing its bytes gives it a different fingerprint. Forgetting an observation releases its range for deliberate reapproval under the existing vault rules.
@@ -69,4 +71,16 @@ The Gen 2 verifier reads the pinned RGB and eight-channel Opus fixture with Proj
 
 ```sh
 uv run --no-sync python scripts/verify_aria_gen2.py --fixture /path/to/aria_gen2_unit_test_sequence_with_bluetooth.vrs
+```
+
+## Rehearse assistance and withdrawal from native callbacks
+
+The callback verifier follows one approved observation through the encrypted vault. Recall works with its first grant, and image creation requires the owner to add a separate grant. The owner compares the recording with a synthetic image under the same description. At a fixed seed, the matched pair shows how that choice changes the capture weight and the generated PNG. The renderer uses stored color and spatial statistics.
+
+The owner then previews and confirms creation withdrawal over an interval that starts after the RGB frame and overlaps the microphone tail. The verifier checks that recall continues, the dependent comparison is removed, and the unrelated image can still support creation. A replay of the renamed recording leaves the withdrawn grant in place. The optional output contains metadata and check results. Temporary vaults, comparison images, and the paired export are removed when the verifier exits.
+
+Use the Linux x86-64 setup from the field guide. Supply the same pinned Gen 2 fixture as above. [Aria callback setup](field.md#use-aria-gen-2-callbacks)
+
+```sh
+uv run --no-sync python scripts/verify_aria_callbacks.py --fixture /path/to/aria_gen2_unit_test_sequence_with_bluetooth.vrs --output callback-receipt.json
 ```

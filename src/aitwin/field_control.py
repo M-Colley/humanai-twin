@@ -14,8 +14,10 @@ from pathlib import Path
 _PHASES = {
     "ready": "Ready. Sampling has not started.",
     "capturing": "Preparing devices or sampling.",
+    "reconnecting": "Sensors have stopped. The owner can confirm reconnection. You can still stop the session.",
     "review": "Sampling has ended. The owner is reviewing pending observations.",
 }
+_PHASE_TOKENS = {phase.encode("ascii"): phase for phase in _PHASES}
 _DEVICES = {"image": "Camera", "audio": "Microphone", "paired": "Camera and microphone"}
 _SAMPLING = {
     "image": "The camera may stay active between scheduled images.",
@@ -132,9 +134,9 @@ class BystanderControl:
                     return
                 elif token == b"pulse":
                     self._last_seen = now
-                elif token in (b"ready", b"capturing", b"review"):
+                elif token in _PHASE_TOKENS:
                     self._last_seen = now
-                    self._shown = token.decode("ascii")
+                    self._shown = _PHASE_TOKENS[token]
                     self._display.set()
                 else:
                     break
@@ -157,7 +159,7 @@ class BystanderControl:
 
     def set_phase(self, phase):
         if phase not in _PHASES:
-            raise ValueError("Choose ready, capturing or review for the bystander panel.")
+            raise ValueError(f"Choose a bystander panel phase from {', '.join(_PHASES)}.")
         with self._phase_lock:
             self._display.clear()
             self.check()
@@ -294,8 +296,8 @@ def _panel(mode):
                 stopped = True
                 button.configure(state="disabled")
                 state.set("Stop recorded. Pending saves are blocked.")
-            elif token in (b"ready", b"capturing", b"review") and not stopped:
-                phase = token.decode("ascii")
+            elif token in _PHASE_TOKENS and not stopped:
+                phase = _PHASE_TOKENS[token]
                 state.set(_PHASES[phase])
                 root.update_idletasks()
                 send(phase)

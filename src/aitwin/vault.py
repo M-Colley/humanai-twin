@@ -16,8 +16,9 @@ import struct
 from bisect import bisect_left
 from collections.abc import Iterable, Iterator
 from contextlib import closing, contextmanager
+from itertools import islice
 from pathlib import Path
-from typing import Self
+from typing import NamedTuple, Self
 from uuid import UUID, uuid4
 
 from cryptography.exceptions import InvalidTag
@@ -43,6 +44,16 @@ class ReplayOverlapError(VaultError):
             f"Slots {first} through {last} cross earlier approvals at slots {intervals}. "
             f"Review separate pieces starting at {', '.join(map(str, self.cuts))}."
         )
+
+
+class RecordsPage(NamedTuple):
+    """A bounded view of one authenticated vault revision."""
+
+    revision: str
+    total: int
+    offset: int
+    rows: list[dict]
+    included_exists: bool
 
 
 def _encode_record(record: dict) -> bytes:
@@ -127,6 +138,10 @@ def _references(record: dict) -> tuple[bytes, ...]:
 def _same_snapshot(first, second):
     # Python equality treats True, 1 and 1.0 as equal. An owner edit may change any JSON type.
     return json.dumps(first, sort_keys=True) == json.dumps(second, sort_keys=True)
+
+
+def _matches_token(token, sealed):
+    return isinstance(sealed, bytes) and hashlib.sha256(sealed).digest() == token
 
 
 class _Catalog:
@@ -413,11 +428,7 @@ class Vault:
         legacy_refs = {}
         for token, sealed in self._db.execute("SELECT token, sealed FROM experiences"):
             uid = expected.pop(token, None)
-            if (
-                uid is None
-                or not isinstance(sealed, bytes)
-                or hashlib.sha256(sealed).digest() != token
-            ):
+            if uid is None or not _matches_token(token, sealed):
                 raise VaultError("Vault row failed inventory verification.")
             if catalog.version == 1:
                 record = json.loads(self._unseal(sealed, b"record/" + uid))
@@ -487,11 +498,7 @@ class Vault:
         row = self._db.execute(
             "SELECT sealed FROM experiences WHERE token=?", (token,)
         ).fetchone()
-        if (
-            row is None
-            or not isinstance(row[0], bytes)
-            or hashlib.sha256(row[0]).digest() != token
-        ):
+        if row is None or not _matches_token(token, row[0]):
             raise VaultError("Vault record failed inventory verification.")
         return row[0]
 
@@ -499,7 +506,10 @@ class Vault:
         if uid not in catalog.locations:
             raise KeyError(str(UUID(bytes=uid)))
         token = catalog.pages[catalog.locations[uid]][uid]
-        record = json.loads(self._unseal(self._sealed_row(token), b"record/" + uid))
+        return self._decode_record(uid, self._sealed_row(token))
+
+    def _decode_record(self, uid, sealed):
+        record = json.loads(self._unseal(sealed, b"record/" + uid))
         record["id"] = str(UUID(bytes=uid))
         return record
 
@@ -639,8 +649,58 @@ class Vault:
         """Read one revision and all of its records within one SQLite snapshot."""
         with self._transaction():
             catalog = self._inventory()
-            records = [self._read(uid, catalog) for page in catalog.pages for uid in page]
+            entries = (entry for page in catalog.pages for entry in page.items())
+            expected = {token: (position, uid) for position, (uid, token) in enumerate(entries)}
+            records = [None] * len(catalog.locations)
+            if len(expected) != len(records):
+                raise VaultError("Duplicate encrypted row.")
+
+            for token, sealed in self._db.execute("SELECT token, sealed FROM experiences"):
+                match = expected.pop(token, None)
+                if match is None or not _matches_token(token, sealed):
+                    raise VaultError("Vault record failed inventory verification.")
+                position, uid = match
+                records[position] = self._decode_record(uid, sealed)
+            if expected:
+                raise VaultError("Vault is missing an authenticated record.")
             return catalog.revision, records
+
+    def records_page(
+        self, offset: int = 0, *, limit: int = 100, include_id: str | None = None
+    ) -> RecordsPage:
+        """Read up to `limit` records in newest-first insertion order.
+
+        `offset` is zero-based. An out-of-range offset selects the last page, or
+        zero for an empty vault. Membership of `include_id`, even outside the
+        page, is checked against the same revision.
+        """
+        if type(offset) is not int or offset < 0:
+            raise ValueError("Record offset must be a nonnegative integer.")
+        if type(limit) is not int or limit <= 0:
+            raise ValueError("Record page size must be a positive integer.")
+        include = self._uid(include_id) if include_id is not None else None
+        with self._transaction():
+            catalog = self._inventory()
+            total = len(catalog.locations)
+            if offset >= total:
+                offset = max(0, (total - 1) // limit) * limit
+
+            rows = []
+            skip, remaining = offset, limit
+            for page in reversed(catalog.pages):
+                if skip >= len(page):
+                    skip -= len(page)
+                    continue
+                count = min(remaining, len(page) - skip)
+                for uid in islice(reversed(page), skip, skip + count):
+                    rows.append(self._read(uid, catalog))
+                remaining -= count
+                if not remaining:
+                    break
+                skip = 0
+
+            included_exists = include is not None and include in catalog.locations
+            return RecordsPage(catalog.revision, total, offset, rows, included_exists)
 
     def _has_document_vectors(self):
         return (
@@ -923,14 +983,18 @@ class Vault:
             "removed_comparison_ids": [str(UUID(bytes=uid)) for uid in sorted(removed)],
         }
 
-    def forget(self, identifier: str) -> bool:
-        """Remove a source and its dependent comparisons atomically."""
+    def forget(self, identifier: str, *, expected_revision: str | None = None) -> bool:
+        """Remove a record and its dependents, optionally guarding a reviewed revision."""
         try:
             uid = self._uid(identifier)
         except KeyError:
             return False
         with self._transaction(write=True):
             catalog = self._inventory()
+            if expected_revision is not None and catalog.revision != expected_revision:
+                raise VaultError(
+                    "The vault changed. Review the current record before forgetting it."
+                )
             if uid not in catalog.locations:
                 return False
             self._read(uid, catalog)

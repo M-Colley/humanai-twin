@@ -13,7 +13,9 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from . import capture
 from .images import save_generated_png
 from .model import PersonalModel, generate_scene
-from .vault import Vault
+from .vault import Vault, VaultError
+
+LIBRARY_PAGE_SIZE = 100
 
 
 def _text(parent, *, height, readonly=False):
@@ -162,6 +164,9 @@ class Workspace(ttk.Frame):
         self.edit_id = None
         self.base = {}
         self.brief_query = None
+        self.library_revision = None
+        self.library_offset = 0
+        self.library_page_count = 0
         self.models = {"image": "", "audio": ""}
         self.columnconfigure(0, weight=1)
         self.rowconfigure(1, weight=1)
@@ -325,10 +330,37 @@ class Workspace(ttk.Frame):
         bar = ttk.Frame(pane)
         bar.grid(row=1, column=0, sticky="w", pady=(8, 0))
         self._button(bar, "Review selected", self.review)
+        self.review_id_button = self._button(bar, "Review by ID…", self.review_by_id)
         self._button(bar, "Forget selected…", self.forget)
         self._button(bar, "Refresh library", self.refresh)
+        pager = ttk.Frame(pane)
+        pager.grid(row=2, column=0, sticky="w", pady=(8, 0))
+        self.newer_page_button = self._button(
+            pager, "Newer", lambda: self._move_library(-LIBRARY_PAGE_SIZE)
+        )
+        self.older_page_button = self._button(
+            pager, "Older", lambda: self._move_library(LIBRARY_PAGE_SIZE)
+        )
+        self.jump_page_button = self._button(pager, "Go to page…", self._jump_library)
+        self.page_summary = tk.StringVar(self)
+        ttk.Label(pager, textvariable=self.page_summary).pack(side="left", padx=(6, 0))
         for event in ("<Double-1>", "<Return>"):
             self.tree.bind(event, lambda _: _action(self, self.review)())
+
+    def _move_library(self, delta):
+        self.refresh(max(0, self.library_offset + delta))
+
+    def _jump_library(self):
+        page = simpledialog.askinteger(
+            "Go to library page",
+            f"Enter a page number from 1 to {self.library_page_count:,}.",
+            initialvalue=self.library_offset // LIBRARY_PAGE_SIZE + 1,
+            minvalue=1,
+            maxvalue=self.library_page_count,
+            parent=self,
+        )
+        if page is not None:
+            self.refresh((page - 1) * LIBRARY_PAGE_SIZE)
 
     def _build_search(self):
         pane = self.search
@@ -479,19 +511,27 @@ class Workspace(ttk.Frame):
         self.refresh()
         self.status.set(f"Saved. Allowed uses: {', '.join(uses) or 'none'}.")
 
-    def refresh(self):
-        self.clear_results()
-        self.activity.reset()
-        self.library_revision, rows = self.vault.records_with_revision()
+    def refresh(self, offset=None):
+        revision, total, start, rows, edit_exists = self.vault.records_page(
+            self.library_offset if offset is None else offset,
+            limit=LIBRARY_PAGE_SIZE,
+            include_id=self.edit_id,
+        )
+        if offset is None or revision != self.library_revision:
+            self.clear_results()
+            self.activity.reset()
+        self.library_revision = revision
+        self.library_offset = start
         if (
             self.activity.live.snapshot is not None
             and self.activity.live.token != self.library_revision
         ):
             self.activity.live.clear()
+        selected = self.tree.selection()
         children = self.tree.get_children()
         if children:
             self.tree.delete(*children)
-        for record in reversed(rows):
+        for record in rows:
             self.tree.insert(
                 "",
                 "end",
@@ -507,7 +547,24 @@ class Workspace(ttk.Frame):
                     ", ".join(record["uses"]) or "none",
                 ),
             )
-        if self.edit_id is not None and not self.tree.exists(self.edit_id):
+        if selected and self.tree.exists(selected[0]):
+            self.tree.selection_set(selected[0])
+            self.tree.focus(selected[0])
+            self.tree.see(selected[0])
+        else:
+            self.tree.yview_moveto(0)
+        self.library_page_count = (total + LIBRARY_PAGE_SIZE - 1) // LIBRARY_PAGE_SIZE
+        self.newer_page_button.state(["!disabled" if start > 0 else "disabled"])
+        self.older_page_button.state(["!disabled" if start + len(rows) < total else "disabled"])
+        self.jump_page_button.state(["!disabled" if self.library_page_count > 1 else "disabled"])
+        page_number = start // LIBRARY_PAGE_SIZE + 1
+        self.page_summary.set(
+            f"Page {page_number:,} of {self.library_page_count:,}  |  "
+            f"Records {start + 1:,} to {start + len(rows):,} of {total:,}"
+            if total
+            else "No saved experiences"
+        )
+        if self.edit_id is not None and not edit_exists:
             self.load_draft({})
 
     def _check_library(self):
@@ -525,8 +582,17 @@ class Workspace(ttk.Frame):
         return selected[0]
 
     def review(self):
-        uid = self._selected()
-        selected = self.vault.get(uid)
+        self._review_record(self._selected())
+
+    def review_by_id(self):
+        identifier = simpledialog.askstring(
+            "Review by record ID", "Enter an observation or activity choice ID.", parent=self
+        )
+        if identifier and identifier.strip():
+            self._review_record(identifier.strip())
+
+    def _review_record(self, identifier):
+        selected = self.vault.get(identifier)
         if selected.get("kind") == "comparison":
             messagebox.showinfo(
                 "Activity choice", json.dumps(selected, indent=2, ensure_ascii=False), parent=self
@@ -539,10 +605,15 @@ class Workspace(ttk.Frame):
 
     def forget(self):
         uid = self._selected()
+        revision = self.library_revision
         if messagebox.askyesno(
             "Forget experience", f"Delete {uid} from this vault?", parent=self
         ):
-            self.vault.forget(uid)
+            try:
+                self.vault.forget(uid, expected_revision=revision)
+            except VaultError:
+                self.refresh()
+                raise
             self.refresh()
             self.status.set("Experience removed from this vault.")
 

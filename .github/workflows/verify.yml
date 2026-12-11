@@ -23,6 +23,9 @@ jobs:
       - name: Run tests with a virtual display
         if: runner.os == 'Linux'
         run: xvfb-run -a uv run pytest -q
+      - name: Rehearse desktop review across library pages
+        if: runner.os == 'Linux'
+        run: xvfb-run -a uv run --locked python scripts/verify_library_pages.py --records 207
       - name: Run tests
         if: runner.os != 'Linux'
         run: uv run pytest -q

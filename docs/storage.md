@@ -8,7 +8,15 @@ A replay importer computes a canonical SHA-256 fingerprint before calling `vault
 
 ## Reusing a model snapshot
 
-`records_with_revision()` returns the authenticated revision and ordered records in one read transaction. `revision()` provides a cheap cache check on an unchanged warm connection. A new connection or an intervening commit from another connection triggers complete verification of all encrypted pages and row digests. A reader therefore pays a cost proportional to history size on first open and after an external writer commits. The private catalog uses memory proportional to record count and the number of comparison references. [SQLite data-version semantics](https://sqlite.org/pragma.html#pragma_data_version)
+`records_with_revision()` returns the authenticated revision and ordered records in one read transaction. It reads the sealed records in one scan, verifies their digests and observation bindings, then returns them in inventory order. `revision()` provides a cheap cache check on an unchanged warm connection. A new connection or an intervening commit from another connection triggers complete verification of all encrypted pages and row digests. A reader therefore pays a cost proportional to history size on first open and after an external writer commits. The private catalog uses memory proportional to record count and the number of comparison references. [SQLite data-version semantics](https://sqlite.org/pragma.html#pragma_data_version)
+
+`records_page(offset=0, limit=100, include_id=None)` reads a bounded view in reverse insertion order. The count, offset, visible records and optional membership check share the same transaction. The desktop uses the membership check to track the open draft even when its record is on another page. Whole-vault authentication still checks the encrypted inventory and record digests when required. Legacy format 1 also decrypts records during that authentication to recover old comparison references. [SQLite isolation](https://sqlite.org/isolation.html)
+
+At 65,536 synthetic observations, the median authenticated read on an already open connection fell from 1.32 s to 0.79 s across three runs per version on one Windows host. The subsequent lexical CLI call fell from 2.63 s to 2.41 s, including vault opening and fitting and excluding process startup and imports. Peak Python allocations during the full read rose from 98.0 MB to 100.7 MB in a separately traced run. The ordered records and parsed recall results matched in each comparison. [Raw full-read trials](../research/history-read-results.json)
+
+```sh
+uv run --locked python scripts/benchmark_history_reads.py
+```
 
 A long inference can run on an in-memory snapshot. Generate the result in memory, then acquire `vault.guard_revision(revision)` for its final export. The guard obtains SQLite's write reservation and verifies the current authenticated header before yielding. Other editors can commit after the guard exits. Callers should keep the guard brief and finish other vault operations before entering. A restored authentic snapshot can reproduce its old revision. A separately trusted history anchor would be needed to distinguish rollback from intentional restore. [SQLite transactions](https://sqlite.org/lang_transaction.html) · [Threat model](privacy.md)
 

@@ -139,6 +139,31 @@ def test_oneshot_audio_and_paired_captures_follow_recorded_event_time():
     assert all(r["occurred_at"] == r["last_sample_at"] for r in targets)
 
 
+def test_aria_host_clock_estimates_stay_uncertain_outside_nominal_interval():
+    def aria(uid, at, basis, grant="recall"):
+        row = point(uid, at, uses=(grant,), modality="episode")
+        row["features"] = {"aria_coverage_us": 1_000_000, "aria_wall_time_basis": basis}
+        return row
+
+    estimated = "first_rgb_host_receipt"
+    targets, uncertain = scope(
+        [
+            aria("earlier", "2026-03-12T08:59:58Z", estimated),
+            aria("inside", SINCE, estimated),
+            aria("later", BEFORE, estimated),
+            aria("other-grant", SINCE, estimated, grant="create"),
+            aria("verified", "2026-03-12T08:59:59Z", "explicit_device_anchor"),
+            aria("verified-later", BEFORE, "explicit_device_anchor"),
+            aria("replay", SINCE, "recording_rgb_anchor"),
+        ],
+        use="recall",
+    )
+    assert [row["id"] for row in targets] == ["verified", "replay"]
+    assert [row["id"] for row in uncertain] == ["earlier", "inside", "later"]
+    assert uncertain[0]["last_sample_at"] == "2026-03-12T08:59:59+00:00"
+    assert all("unmeasured transport and processing delay" in row["reason"] for row in uncertain)
+
+
 def test_reviewed_cleared_group_retains_recognizable_encoder_but_its_end_is_unknown(
     tmp_path, monkeypatch
 ):

@@ -121,3 +121,34 @@ def test_manual_inclusion_requires_a_separately_confirmed_selection(
     assert set(result["changed_ids"]) == {unknown, known}
     with Vault.open(path, "synthetic owner") as vault:
         assert [r["id"] for r in vault.records()] == [unrelated]
+
+
+def test_withdrawal_explicitly_includes_a_live_aria_clock_estimate(tmp_path, capsys, monkeypatch):
+    path = tmp_path / "owner.vault"
+    with Vault.create(path, "synthetic owner") as vault:
+        uid = vault.add(
+            observation(
+                "Estimated time of a live field capture",
+                occurred_at="2026-01-07T13:00:00Z",
+                modality="episode",
+                uses=["recall", "create"],
+                features={
+                    "aria_coverage_us": 350_000,
+                    "aria_wall_time_basis": "first_rgb_host_receipt",
+                },
+            )
+        )
+    action = ("--revoke", "create")
+    preview = command(path, capsys, monkeypatch, *action)
+    assert preview["targets"] == [] and preview["confirmation"] is None
+    assert [row["id"] for row in preview["uncertain"]] == [uid]
+
+    picked = (*action, "--include", uid)
+    selected = command(path, capsys, monkeypatch, *picked)
+    token = selected["confirmation"]
+    assert token and [row["id"] for row in selected["targets"]] == [uid]
+    assert "Preview again" in command(path, capsys, monkeypatch, *action, "--confirm", token)
+    result = command(path, capsys, monkeypatch, *picked, "--confirm", token)
+    assert result["changed_ids"] == [uid] and result["unresolved_ids"] == []
+    with Vault.open(path, "synthetic owner") as vault:
+        assert vault.get(uid)["uses"] == ["recall"]

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
 from threading import Event, Lock
+from time import monotonic
 
 import numpy as np
 
@@ -17,6 +18,7 @@ from .capture import MAX_PIXELS
 _PORT = 6768
 _HOST = "oatmeal_server"
 _RGB_QUEUE = 4
+_REPLAY_DRAIN_SECONDS = 0.1
 
 
 def _sdk():
@@ -105,6 +107,30 @@ class _OpenSource:
         return self.done()
 
 
+class _ReplayLifetime:
+    def __init__(self, native):
+        self.native = native
+        self.stop_attempted = False
+        self.stopped = False
+        self.drain_until = None
+
+    def stop(self):
+        if not self.stop_attempted:
+            self.stop_attempted = True
+            self.native.stop()
+            self.stopped = True
+        return self.stopped
+
+    def finished(self):
+        if self.drain_until is None:
+            if not self.native.is_finished():
+                return False
+            # EOF describes the reader. SDK callback processing can still be pending.
+            self.stop()
+            self.drain_until = monotonic() + _REPLAY_DRAIN_SECONDS
+        return monotonic() >= self.drain_until
+
+
 class _Callbacks:
     def __init__(self, stop, on_rgb, on_audio, serial):
         self.stop, self.on_rgb, self.on_audio, self.serial = stop, on_rgb, on_audio, serial
@@ -143,8 +169,8 @@ class _Callbacks:
                 self.error.set()
 
     def register(self, sdk):
-        # The public wheel uses its Python helper to materialize H.265 image data.
-        handler = sdk.StreamDataInterface(False)
+        # Match the SDK replay example. Live HTTP uses its Python decoder instead.
+        handler = sdk.StreamDataInterface(self.replay_rgb is not None)
         handler.set_rgb_queue_size(_RGB_QUEUE)
         if self.serial is None:
             handler.register_rgb_callback(lambda image, record: self.rgb(image, record))
@@ -169,7 +195,7 @@ def _replay(sdk, source, callbacks, status):
     config = sdk.ReplaySourceConfig()
     config.filename = str(path)
     config.speed_multiplier = source.speed
-    session = None
+    replay = None
     with ExitStack() as cleanup:
         callbacks.decoder = _image_decoder()
         cleanup.callback(callbacks.decoder.cleanup)
@@ -180,15 +206,15 @@ def _replay(sdk, source, callbacks, status):
                 yield _OpenSource(first, callbacks.stop.is_set, callbacks.error)
                 return
             callbacks.enabled.set()
-            session = sdk.create_replay_source(config, handler)
-            if session is None:
+            native = sdk.create_replay_source(config, handler)
+            if native is None:
                 raise ValueError("Project Aria could not open the replay source.")
+            replay = _ReplayLifetime(native)
             status("replay_started")
-            yield _OpenSource(first, session.is_finished, callbacks.error)
+            yield _OpenSource(first, replay.finished, callbacks.error)
         finally:
             callbacks.closed.set()
-            if session is not None:
-                session.stop()
+            if replay is not None and replay.stop():
                 status("replay_stopped")
 
 

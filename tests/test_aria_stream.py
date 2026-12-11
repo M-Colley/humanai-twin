@@ -48,6 +48,7 @@ class Replay:
         self.handler = handler
         self.events = events
         self.done = False
+        self.deliver_pending = None
         self.record = SimpleNamespace(capture_timestamp_ns=100_500_302, camera_id=64)
         handler.rgb(image, self.record)
         handler.audio("pcm", "pcm dates", 3)
@@ -57,7 +58,8 @@ class Replay:
 
     def stop(self):
         self.events.append("native replay stop")
-        self.handler.rgb("late", "late")
+        if self.deliver_pending is not None:
+            self.deliver_pending()
 
 
 class Device:
@@ -216,16 +218,20 @@ def transport(tmp_path, monkeypatch):
     return sdk, path, source, options, events, payloads
 
 
-def test_native_replay_forwards_same_callbacks_and_real_recording_anchor(transport):
+def test_native_replay_forwards_same_callbacks_and_real_recording_anchor(transport, monkeypatch):
     sdk, path, source, options, events, payloads = transport
     source.replay = path
+    now = [42.0]
+    monkeypatch.setattr(aria_stream, "monotonic", lambda: now[0])
     with aria_stream.open_source(source, **options) as replay:
         assert replay.first_rgb_ns == 100_500_302
         assert sdk.session.config.filename == str(path.resolve())
         assert sdk.session.config.speed_multiplier == 0.0
-        assert not sdk.session.handler.decode and 1 <= sdk.session.handler.capacity <= 8
+        assert sdk.session.handler.decode and 1 <= sdk.session.handler.capacity <= 8
         assert not replay.finished()
         sdk.session.done = True
+        assert not replay.finished()
+        now[0] += 1
         assert replay.finished()
     assert sdk.session.handler.cleared
     assert payloads == [(sdk.image, sdk.session.record), ("pcm", "pcm dates", 3)]
@@ -233,6 +239,36 @@ def test_native_replay_forwards_same_callbacks_and_real_recording_anchor(transpo
     assert sdk.opened == [str(path.resolve())] and sdk.provider_calls == []
     assert sdk.image.to_numpy_array().shape == (4, 8, 3)
     assert events == ["replay_started", "native replay stop", "replay_stopped", "decoder closed"]
+
+
+def test_native_replay_keeps_callbacks_open_during_natural_eof_drain(transport, monkeypatch):
+    sdk, path, source, options, events, payloads = transport
+    source.replay = path
+    now = [42.0]
+    monkeypatch.setattr(aria_stream, "monotonic", lambda: now[0])
+    pending_rgb = ReplayFrame(decoded=True)
+    pending_meta = SimpleNamespace(capture_timestamp_ns=100_600_302)
+    with aria_stream.open_source(source, **options) as replay:
+        sdk.session.done = True
+        sdk.session.deliver_pending = lambda: sdk.session.handler.rgb(pending_rgb, pending_meta)
+        assert not replay.finished()
+        assert payloads[-1] == (pending_rgb, pending_meta)
+        sdk.session.handler.audio("queued audio", "dates", 3)
+        now[0] += 1
+        assert replay.finished()
+        assert payloads[-1] == ("queued audio", "dates", 3)
+    assert events.count("native replay stop") == 1
+
+
+def test_native_replay_closes_callback_admission_on_early_stop(transport):
+    sdk, path, source, options, events, payloads = transport
+    source.replay = path
+    with aria_stream.open_source(source, **options):
+        sdk.session.deliver_pending = lambda: sdk.session.handler.rgb(
+            ReplayFrame(decoded=True), SimpleNamespace(capture_timestamp_ns=100_600_302)
+        )
+    assert events.count("native replay stop") == 1
+    assert payloads == [(sdk.image, sdk.session.record), ("pcm", "pcm dates", 3)]
 
 
 def test_native_replay_reuses_decoded_frames_and_discards_unreadable_frames(transport):

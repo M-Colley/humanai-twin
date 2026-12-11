@@ -16,6 +16,7 @@ from hashlib import file_digest
 from importlib.metadata import version
 from pathlib import Path
 from shutil import copyfile
+from threading import Event
 
 import numpy as np
 from verify_aria_gen2 import FIXTURE_SHA256
@@ -256,6 +257,35 @@ def _json_result(command, marker, label, *, cwd, input_text=None):
     raise ValueError(f"{label} did not return its verification receipt.")
 
 
+def _probe_transport(fixture):
+    """Confirm that the actual source supplies decoded RGB before field review."""
+    from aitwin.aria_stream import open_source
+    from aitwin.field_aria import AriaSource
+
+    decoded, audio_packets, statuses = [], [], []
+
+    def on_rgb(image, record):
+        rgb = image.to_numpy_array()
+        decoded.append((record.capture_timestamp_ns, list(rgb.shape), str(rgb.dtype)))
+
+    def on_audio(_samples, record, _channels):
+        audio_packets.append(len(record.capture_timestamps_ns))
+
+    with open_source(
+        AriaSource(replay=fixture, speed=0),
+        on_rgb=on_rgb,
+        on_audio=on_audio,
+        stop=Event(),
+        status=statuses.append,
+    ) as stream:
+        deadline = time.monotonic() + 10
+        while not stream.finished():
+            if time.monotonic() >= deadline:
+                raise ValueError("Callback transport did not quiesce within ten seconds.")
+            time.sleep(0.01)
+    return {"decoded": decoded, "audio_packets": len(audio_packets), "source_status": statuses}
+
+
 def _field(fixture, vault, answers, *, speed, cwd, uses="recall"):
     return _json_result(
         [
@@ -273,9 +303,9 @@ def _field(fixture, vault, answers, *, speed, cwd, uses="recall"):
             "--mode",
             "paired",
             "--duration-seconds",
-            "0.2",
+            "1.0",
             "--interval-seconds",
-            "0.2",
+            "1.0",
             "--clip-seconds",
             str(CLIP_NS / 1_000_000_000),
             "--aria-channel",
@@ -414,7 +444,7 @@ def main():
             f"Use Client SDK {CLIENT_SDK} and Aria Tools {ARIA_TOOLS} to verify callbacks."
         )
     if args.probe_sdk:
-        print(json.dumps(_probe_sdk(fixture)))
+        print(json.dumps(_probe_sdk(fixture) | {"field_transport": _probe_transport(fixture)}))
         return
 
     with tempfile.TemporaryDirectory(prefix="aitwin-aria-callbacks-") as temp:
@@ -434,6 +464,9 @@ def main():
         scale_verified = _matches_declared_scale(native)
         if not args.probe:
             print(json.dumps({"native_callbacks": native}), file=sys.stderr, flush=True)
+            transport = native["field_transport"]
+            assert transport["decoded"] and transport["decoded"][0][0] == FIRST_RGB_NS, transport
+            assert transport["audio_packets"] == 15, transport
         checks = (
             {
                 "declared_pcm_scale_matches_offline_within_one_lsb": True,

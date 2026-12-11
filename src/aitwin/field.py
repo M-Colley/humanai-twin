@@ -12,7 +12,7 @@ import threading
 import time
 import wave
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -659,6 +659,8 @@ def _run_session(args, vault, plan, count, control=None):
     if start != "START":
         return {"reason": "start declined", "saved_ids": []}
     replay_identity = field_aria.prepare_replay(plan.aria, vault) if plan.aria else None
+    if replay_identity is not None:
+        plan = replace(plan, aria=replace(plan.aria, replay_stamp=replay_identity[1]))
     options = {}
     if plan.recover:
         options["reconnect"] = lambda failure: _confirm_reconnection(plan, failure, control)
@@ -676,7 +678,8 @@ def _run_session(args, vault, plan, count, control=None):
         print("Capture stopped. Device worker closed.")
     options = {}
     if plan.aria:
-        options["save"] = field_aria.approval(plan.aria, vault, report, replay_identity)
+        field_aria.require_replay_source(plan.aria)
+        options = field_aria.review_options(plan.aria, vault, report, replay_identity)
     completed = (i for i, slot in enumerate(report["slots"]) if slot["status"] == "completed")
     guard = None
     if control is not None:

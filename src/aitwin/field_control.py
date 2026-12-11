@@ -22,13 +22,13 @@ _DEVICES = {
     "image": "Camera",
     "audio": "Microphone",
     "paired": "Camera and microphone",
-    "aria": "Aria glasses",
+    "aria": "Aria glasses with camera and microphone",
     "aria_replay": "Local Aria recording",
 }
 _SAMPLING = {
     "image": "The camera may stay active between scheduled images.",
     "audio": "The microphone collects bounded audio clips at scheduled times.",
-    "aria": "Glasses can stream continuously during sampling. The owner chooses the sensor profile.",
+    "aria": "Camera and microphone data can stream continuously during sampling. The selected profile can activate additional sensors.",
     "aria_replay": "The computer replays a selected recording for review.",
 }
 _SAMPLING["paired"] = _SAMPLING["image"] + " " + _SAMPLING["audio"]

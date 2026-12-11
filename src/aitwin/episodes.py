@@ -13,7 +13,7 @@ from datetime import datetime
 import numpy as np
 
 from . import audio_memory
-from .capture import MAX_SECONDS, REACTIONS, USES, observation
+from .capture import MAX_SECONDS, REACTIONS, USES, capture_timing, observation
 from .semantic import MiniLMEncoder
 
 # Each threshold has the units of its reported channel.
@@ -384,7 +384,7 @@ def remove_audio_memory(features):
     return cleaned
 
 
-def _review_choice(draft, sources, guard):
+def _review_choice(draft, sources, guard, notice):
     def display(text):
         guard(lambda: print(text))
 
@@ -395,8 +395,11 @@ def _review_choice(draft, sources, guard):
         return answer
 
     split = " / inspect and split original samples [x]" if len(sources) > 1 else ""
+    clear_features = False
     while True:
         display(json.dumps(draft, ensure_ascii=False, indent=2))
+        if notice:
+            display(notice)
         sound = audio_memory.descriptor_from(draft)
         if sound is not None:
             display(audio_memory.describe_audio(sound))
@@ -412,7 +415,7 @@ def _review_choice(draft, sources, guard):
             .casefold()
         )
         if choice in {"s", "", "n", "q"}:
-            return choice
+            return choice, clear_features
         if choice == "e":
             text = ask("Replacement description: ").strip()
             if 0 < len(text) <= 32_000:
@@ -423,7 +426,8 @@ def _review_choice(draft, sources, guard):
             else:
                 print("Enter 1 to 32000 characters.")
         elif choice == "c":
-            draft["features"] = {}
+            draft["features"] = capture_timing(draft["features"])
+            clear_features = True
         elif choice == "b" and remove_sound:
             draft["features"] = remove_audio_memory(draft["features"])
         elif choice == "r":
@@ -461,7 +465,7 @@ def _review_choice(draft, sources, guard):
             if cut.isascii() and cut.isdigit() and len(cut) <= 12:
                 index = int(cut)
                 if index in sources and index != next(iter(sources)):
-                    return index
+                    return index, clear_features
             print("Split cancelled.")
 
 
@@ -493,8 +497,9 @@ def review(
     cuts=(),
     save=None,
     guard=None,
+    prepare=None,
 ):
-    """Review samples. Optional guard(action) may raise ReviewStopped before display or save."""
+    """Review samples. Optional prepare(draft, source) enriches each private preview."""
     if isinstance(default_uses, str):
         raise ValueError("Choose only recall or create permissions.")
     default_uses = frozenset(default_uses)
@@ -519,13 +524,13 @@ def review(
     groups = _groups(checked_samples() if guard is not None else indexed, grouped, cuts, options)
     persist = save if save is not None else lambda draft, _original: vault.add(draft)
     try:
-        _review_groups(groups, result, default_uses, options, persist, guard or _allow)
+        _review_groups(groups, result, default_uses, options, persist, guard or _allow, prepare)
     except ReviewStopped:
         result["quit"] = True
     return result
 
 
-def _review_groups(groups, result, default_uses, options, save, guard):
+def _review_groups(groups, result, default_uses, options, save, guard, prepare):
     for original, samples in groups:
         queue = deque([(original, samples, default_uses, False, False)])
         result["episode_count"] += 1
@@ -533,13 +538,14 @@ def _review_groups(groups, result, default_uses, options, save, guard):
             source, samples, grants, clear_features, clear_audio = queue.popleft()
             draft = deepcopy(source)
             draft["uses"] = [u for u in USES if u in grants]
+            notice = prepare(draft, source) if prepare is not None else None
             if clear_features:
-                draft["features"] = {}
+                draft["features"] = capture_timing(draft["features"])
             elif clear_audio:
                 draft["features"] = remove_audio_memory(draft["features"])
             result["reviewed"] += 1
             try:
-                choice = _review_choice(draft, samples, guard)
+                choice, cleared_here = _review_choice(draft, samples, guard, notice)
             except (EOFError, KeyboardInterrupt):
                 choice = "q"
             if choice == "q":
@@ -576,7 +582,13 @@ def _review_groups(groups, result, default_uses, options, save, guard):
                     and "audio_memory" not in draft["features"]
                 )
                 queue.extendleft(
-                    (part, evidence, tuple(draft["uses"]), not draft["features"], clear_audio)
+                    (
+                        part,
+                        evidence,
+                        tuple(draft["uses"]),
+                        clear_features or cleared_here,
+                        clear_audio,
+                    )
                     for part, evidence in reversed(pieces)
                 )
                 result["episode_count"] += len(pieces) - 1

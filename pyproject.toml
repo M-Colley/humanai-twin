@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "humanai-twin"
-version = "0.17.0"
+version = "0.18.0"
 description = "Local, owner-controlled multimodal memory and personal generation for HCI research"
 readme = "README.md"
 requires-python = ">=3.11"

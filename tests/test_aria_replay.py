@@ -1,7 +1,7 @@
 import gzip
 import io
 import json
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -60,6 +60,145 @@ def receipt(response):
     status, output = response
     assert status == 0 and not output.err, output.err
     return json.loads(output.out[output.out.rfind("\n{") + 1 :])
+
+
+def _clock_file(video, end_ms=200):
+    start = datetime(2026, 2, 9, 12, tzinfo=UTC)
+    anchors = []
+    for offset_ms in (0, end_ms):
+        earliest = start + timedelta(milliseconds=offset_ms)
+        anchors.append(
+            {
+                "offset_ns": offset_ms * 1_000_000,
+                "earliest": earliest.isoformat(),
+                "latest": (earliest + timedelta(microseconds=20)).isoformat(),
+            }
+        )
+    path = video.with_suffix(".clock.json")
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "recording_fingerprint": aria._source_identity(video)[0].hex(),
+                "max_drift_ppm": 0,
+                "anchors": anchors,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_calibrated_offline_group_preserves_clock_bounds_after_clear(
+    tmp_path, monkeypatch, capsys, video
+):
+    path = tmp_path / "owner.vault"
+    with Vault.create(path, "owner"):
+        pass
+    clock = _clock_file(video)
+    response = import_video(
+        monkeypatch,
+        capsys,
+        path,
+        video,
+        "--clock-alignment",
+        clock,
+        "--interval-seconds=.020",
+        "--max-frames=3",
+        "--episodes",
+        "--use=recall",
+        responses=("c", "s"),
+    )
+    imported = receipt(response)
+    (uid,) = imported["saved_ids"]
+    assert imported["slot_ids"] == {str(index): uid for index in range(3)}
+    with Vault.open(path, "owner") as vault:
+        record = vault.get(uid)
+    assert record["occurred_at"] == "2026-02-09T12:00:00.000010+00:00"
+    assert record["features"] == {
+        "aria_wall_time_basis": "calibrated_device_anchor",
+        "aria_wall_time_uncertainty_us": 10,
+        "aria_coverage_us": 52_000,
+    }
+    for name, value in record["features"].items():
+        assert response[1].out.count(f'"{name}": {json.dumps(value)}') == 2
+    assert (
+        response[1].out.count(
+            "Calibrated UTC capture end 2026-02-09T12:00:00.052010+00:00 ±10 µs"
+        )
+        == 2
+    )
+
+
+def test_calibrated_offline_split_updates_preview_for_each_cleared_piece(
+    tmp_path, monkeypatch, capsys, video
+):
+    path = tmp_path / "owner.vault"
+    with Vault.create(path, "owner"):
+        pass
+    response = import_video(
+        monkeypatch,
+        capsys,
+        path,
+        video,
+        "--clock-alignment",
+        _clock_file(video),
+        "--interval-seconds=.020",
+        "--max-frames=3",
+        "--episodes",
+        responses=("c", "x", "1", "s", "s"),
+    )
+    imported = receipt(response)
+    assert imported["reviewed"] == 3
+    with Vault.open(path, "owner") as vault:
+        first, second = [vault.get(uid)["features"] for uid in imported["saved_ids"]]
+    assert first == {
+        "aria_wall_time_basis": "calibrated_device_anchor",
+        "aria_wall_time_uncertainty_us": 10,
+        "aria_coverage_us": 0,
+    }
+    assert second == {**first, "aria_coverage_us": 28_000}
+    output = response[1].out
+    assert '"aria_coverage_us": 28000' in output
+    assert output.count("Calibrated UTC capture end 2026-02-09T12:00:00.052010+00:00 ±10 µs") == 3
+    assert "Calibrated UTC capture end 2026-02-09T12:00:00.000010+00:00 ±10 µs" in output
+
+
+def test_calibrated_offline_import_preflights_full_selection_before_review(
+    tmp_path, monkeypatch, capsys, video
+):
+    path = tmp_path / "owner.vault"
+    with Vault.create(path, "owner") as vault:
+        prior = vault.records_with_revision()
+    clock = _clock_file(video, end_ms=70)
+    code, output = import_video(
+        monkeypatch,
+        capsys,
+        path,
+        video,
+        "--clock-alignment",
+        clock,
+        "--interval-seconds=.030",
+        "--max-frames=4",
+        "--episodes",
+    )
+    assert code == 1 and "bracket the full capture span" in output.err
+    with Vault.open(path, "owner") as vault:
+        assert vault.records_with_revision() == prior
+
+    reused = video.with_name("different.vrs")
+    reused.write_bytes(b"unmeasured recording")
+    monkeypatch.setattr(aria, "_sdk", lambda: pytest.fail("Must authenticate before decoding."))
+    code, output = import_video(
+        monkeypatch,
+        capsys,
+        path,
+        reused,
+        "--clock-alignment",
+        clock,
+        "--interval-seconds=.030",
+    )
+    assert code == 1 and "different Aria recording" in output.err
 
 
 def test_resume_after_rename_and_resampling_preserves_revised_owner_state(

@@ -306,7 +306,12 @@ def _owner_command(vault, args, marker, *, cwd, answers=()):
     )
 
 
-def _field(fixture, vault, answers, *, speed, cwd, uses="recall"):
+def _field(fixture, vault, answers, *, speed, cwd, uses="recall", alignment=None):
+    timing = (
+        ["--aria-first-frame-at", ANCHOR]
+        if alignment is None
+        else ["--aria-clock-alignment", str(alignment)]
+    )
     return _owner_command(
         vault,
         [
@@ -327,8 +332,7 @@ def _field(fixture, vault, answers, *, speed, cwd, uses="recall"):
             str(CHANNEL),
             "--aria-rate",
             str(RATE),
-            "--aria-first-frame-at",
-            ANCHOR,
+            *timing,
             "--audio-memory",
             "--visual-memory",
             "--use",
@@ -542,6 +546,112 @@ def _verify_owner_workflow(vault, saved_id, native, cwd):
     }
 
 
+def _verify_clock_alignment(fixture, folder, native):
+    anchor = datetime.fromisoformat(ANCHOR)
+    references = folder / "reference-events.json"
+    references.write_text(
+        json.dumps(
+            [
+                {
+                    "offset_ns": at * 1000,
+                    "earliest": (anchor + timedelta(microseconds=at)).isoformat(),
+                    "latest": (anchor + timedelta(microseconds=at + 20)).isoformat(),
+                }
+                for at in (0, 300_000)
+            ]
+        ),
+        encoding="utf-8",
+    )
+    alignment = folder / "alignment.json"
+    fit = _json_result(
+        [
+            sys.executable,
+            "-m",
+            "aitwin.cli",
+            "aria-clock",
+            "fit",
+            str(fixture),
+            "--anchors",
+            str(references),
+            "--max-drift-ppm",
+            "0",
+            "--output",
+            str(alignment),
+        ],
+        "anchor_count",
+        "The clock fit command",
+        cwd=folder,
+    )
+    assert fit == {"status": "fitted", "anchor_count": 2}
+    vault = folder / "calibrated.vault"
+    with Vault.create(vault, PASSWORD):
+        pass
+    approved = _field(
+        fixture,
+        vault,
+        ("START", "e", DESCRIPTION, "c", "s"),
+        speed=0,
+        cwd=folder,
+        alignment=alignment,
+    )
+    (uid,) = approved["saved_ids"]
+    state = _snapshot(vault)
+    (record,) = state[1]
+    end_ns = native["audio_last_device_ns"] - native["rgb_first_device_ns"]
+    end_us = (end_ns + 999) // 1000 + 10
+    uncertainty = 10 + int(end_ns % 1000 != 0)
+    assert record["occurred_at"] == (anchor + timedelta(microseconds=10)).isoformat()
+    assert record["features"] == {
+        "aria_wall_time_basis": "calibrated_device_anchor",
+        "aria_coverage_us": end_us - 10,
+        "aria_wall_time_uncertainty_us": uncertainty,
+    }
+
+    # A historical query must exclude the entire possible tail at the boundary.
+    latest = anchor + timedelta(microseconds=end_us + uncertainty)
+    base = ["journey", DESCRIPTION, "--context", "calibrated recall", "--purpose", "recall"]
+    cutoff = _owner_command(
+        vault, [*base, "--before", latest.isoformat()], "assistance", cwd=folder
+    )
+    after = _owner_command(
+        vault,
+        [*base, "--before", (latest + timedelta(microseconds=1)).isoformat()],
+        "assistance",
+        cwd=folder,
+    )
+    assert cutoff["assistance"]["evidence_ids"] == []
+    assert after["assistance"]["evidence_ids"] == [uid]
+
+    reimported = _owner_command(
+        vault,
+        [
+            "aria",
+            str(fixture),
+            "--clock-alignment",
+            str(alignment),
+            "--interval-seconds",
+            "0.2",
+            "--max-frames",
+            "1",
+            "--audio-seconds",
+            "0.15",
+            "--audio-channel",
+            str(CHANNEL),
+            "--use",
+            "create",
+        ],
+        "saved_ids",
+        cwd=folder,
+        answers=("s",),
+    )
+    assert reimported["saved_ids"] == [uid] and _snapshot(vault) == state
+    return {
+        "clock_alignment_survived_feature_clear": True,
+        "prospective_query_waited_for_latest_possible_microphone_sample": True,
+        "aligned_offline_import_preserved_callback_approval": True,
+    }
+
+
 def verify(fixture, folder, native):
     path = folder / "replay.vault"
     with Vault.create(path, PASSWORD):
@@ -590,6 +700,8 @@ def verify(fixture, folder, native):
     withdrawn_state = _snapshot(path)
     replayed = _field(renamed, path, ("START", "s"), speed=0, cwd=folder, uses="create")
     assert replayed["saved_ids"] == [id_saved] and _snapshot(path) == withdrawn_state
+    with tempfile.TemporaryDirectory(dir=folder, prefix="clock-") as temp:
+        calibrated = _verify_clock_alignment(fixture, Path(temp), native)
     return {
         "start_declined_without_save": True,
         "review_declined_without_save": True,
@@ -600,6 +712,7 @@ def verify(fixture, folder, native):
         "renamed_source_could_not_restore_withdrawn_grant": True,
         "no_raw_media_retained": True,
         **assistance,
+        **calibrated,
     }
 
 

@@ -937,12 +937,21 @@ class Vault:
         catalog.put(page, uid, self._insert(uid, data), refs)
         dirty.add(page)
 
-    def replace(self, identifier: str, record: dict, *, expected: dict | None = None) -> None:
+    def replace(
+        self,
+        identifier: str,
+        record: dict,
+        *,
+        expected: dict | None = None,
+        expected_revision: str | None = None,
+    ) -> None:
         """Replace one source and invalidate dependent comparisons in the same transaction."""
         data = _encode_record(record)
         uid = self._uid(identifier)
         with self._transaction(write=True):
             catalog = self._inventory()
+            if expected_revision is not None and catalog.revision != expected_revision:
+                raise VaultError("The vault changed. Preview the edit again.")
             current = self._read(uid, catalog)
             if expected is not None and not _same_snapshot(current, expected):
                 raise VaultError("This experience changed. Reload it before saving your edits.")

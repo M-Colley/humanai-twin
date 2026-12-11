@@ -174,8 +174,8 @@ class _Microphone:
 def frame_drafts(
     path,
     *,
-    first_frame_at,
     interval_seconds,
+    first_frame_at=None,
     max_frames=10,
     offset_seconds=0,
     vision_model=None,
@@ -184,12 +184,16 @@ def frame_drafts(
     audio_channel=0,
     speech_model=None,
     audio_memory=False,
+    _alignment=None,
 ):
-    """Yield RGB drafts anchored to the owner-supplied wall time of the first RGB frame."""
-    origin = datetime.fromisoformat(first_frame_at)
-    if origin.utcoffset() is None:
-        raise ValueError("The first RGB frame time requires an explicit UTC offset.")
-    origin = origin.astimezone(UTC)
+    """Yield RGB drafts using an explicit first-frame time or checked alignment."""
+    if (first_frame_at is None) == (_alignment is None):
+        raise ValueError("Supply the first RGB frame time or one recording clock alignment.")
+    if first_frame_at is not None:
+        origin = datetime.fromisoformat(first_frame_at)
+        if origin.utcoffset() is None:
+            raise ValueError("The first RGB frame time requires an explicit UTC offset.")
+        origin = origin.astimezone(UTC)
     max_seconds = (2**63 - 1) / 1_000_000_000
     if not 1e-9 <= interval_seconds <= max_seconds:
         raise ValueError("Choose a positive interval representable in device-clock nanoseconds.")
@@ -252,9 +256,15 @@ def frame_drafts(
                         visual_memory=visual_memory,
                         audio_memory=audio_memory,
                     )
-            draft["features"].update(coverage)
         delta = actual - first
-        draft["occurred_at"] = (origin + timedelta(microseconds=delta // 1000)).isoformat()
+        if _alignment is None:
+            occurred_at = origin + timedelta(microseconds=delta // 1000)
+        else:
+            estimate = _alignment.estimate(delta, coverage.get("audio_last_offset_ns", delta))
+            occurred_at = estimate.occurred_at
+            coverage.update(estimate.features())
+        draft["features"].update(coverage)
+        draft["occurred_at"] = occurred_at.isoformat()
         draft["encoder"] = ("aria-rgb-mic+" if clip is not None else "aria-rgb+") + draft[
             "encoder"
         ]
@@ -268,10 +278,12 @@ def frame_drafts(
 
 def add_arguments(parser):
     parser.add_argument("vrs", type=Path, help="local Aria recording with a camera-rgb stream")
-    parser.add_argument(
-        "--first-frame-at",
-        required=True,
-        help="known wall time of the first RGB frame, with offset",
+    clock = parser.add_mutually_exclusive_group(required=True)
+    clock.add_argument(
+        "--first-frame-at", help="known wall time of the first RGB frame, with offset"
+    )
+    clock.add_argument(
+        "--clock-alignment", type=Path, help="use a measured clock alignment for this recording"
     )
     parser.add_argument(
         "--interval-seconds", required=True, type=float, help="minimum RGB capture spacing"
@@ -323,6 +335,13 @@ def _save_capture_span(vault, source, identity, stamp, edited, first, last):
     return vault.add_once(edited, ingest_key=key, source_span=(identity.hex(), first, last))
 
 
+def _apply_clock_timing(draft, alignment, first, last):
+    estimate = alignment.estimate(first, last)
+    draft["occurred_at"] = estimate.occurred_at.isoformat()
+    draft["features"].update(estimate.features())
+    return f"Calibrated UTC capture end {estimate.ended_at.isoformat()} ±{estimate.uncertainty_us} µs"
+
+
 def review_import(args, vault):
     """Show each complete derived descriptor and require explicit consent to store it."""
     if args.episode_text_model is not None and not args.episodes:
@@ -331,6 +350,12 @@ def review_import(args, vault):
         raise ValueError("Aria replay needs a version 2 vault. Use migrate to make a copy first.")
     source = Path(args.vrs).resolve(strict=True)
     identity, stamp = _source_identity(source)
+    alignment = None
+    if (path := getattr(args, "clock_alignment", None)) is not None:
+        from .aria_clock import load_alignment
+
+        alignment = load_alignment(path)
+        alignment.require_source(identity)
     rgb_offsets, coverage_ends = [], []
     counts = {"added": 0, "already_present": 0, "overlap_skipped": 0}
     drafts = frame_drafts(
@@ -345,6 +370,7 @@ def review_import(args, vault):
         audio_channel=args.audio_channel,
         speech_model=args.speech_model,
         audio_memory=args.audio_memory,
+        _alignment=alignment,
     )
 
     def tracked_drafts():
@@ -369,16 +395,26 @@ def review_import(args, vault):
             coverage_ends.append(end)
             yield draft
 
-    def save(edited, original):
-        # Use the original review metadata even when the owner clears all saved features.
+    def capture_span(original):
         features = original["features"]
-        if episode := features.get("episode"):
+        if (episode := features.get("episode")) is not None:
             start_slot, end_slot = episode["first_slot"], episode["last_slot"]
         else:
             start_slot = end_slot = bisect_left(rgb_offsets, features["rgb_offset_ns"])
         first = rgb_offsets[start_slot]
         last = max(coverage_ends[start_slot : end_slot + 1])
-        if episode or last > first:
+        return start_slot, end_slot, first, last
+
+    def prepare(draft, original):
+        _, _, first, last = capture_span(original)
+        return _apply_clock_timing(draft, alignment, first, last)
+
+    def save(edited, original):
+        # Use the original review metadata even when the owner clears all saved features.
+        start_slot, end_slot, first, last = capture_span(original)
+        if alignment is not None:
+            _apply_clock_timing(edited, alignment, first, last)
+        elif "episode" in original["features"] or last > first:
             edited["features"]["aria_coverage_us"] = coverage_microseconds(first, last)
         try:
             uid, created = _save_capture_span(vault, source, identity, stamp, edited, first, last)
@@ -405,12 +441,13 @@ def review_import(args, vault):
 
     with closing(drafts), closing(tracked_drafts()) as tracked:
         result = review(
-            tracked,
+            list(tracked) if alignment is not None else tracked,
             vault,
             grouped=args.episodes,
             default_uses=args.use,
             max_gap_seconds=max(0.001, 2.0 * args.interval_seconds),
             semantic_model=args.episode_text_model,
             save=save,
+            prepare=prepare if alignment is not None else None,
         )
     return {**result, **counts}

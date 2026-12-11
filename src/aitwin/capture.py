@@ -18,10 +18,10 @@ MAX_SECONDS = 120
 
 
 def capture_timing(features):
-    """Retain the Aria capture end and clock basis when clearing descriptors."""
+    """Retain the Aria capture span and clock uncertainty when clearing descriptors."""
     return {
         name: features[name]
-        for name in ("aria_coverage_us", "aria_wall_time_basis")
+        for name in ("aria_coverage_us", "aria_wall_time_basis", "aria_wall_time_uncertainty_us")
         if name in features
     }
 

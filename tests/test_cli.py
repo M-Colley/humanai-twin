@@ -3,6 +3,7 @@ import json
 
 from PIL import Image
 
+from aitwin.capture import observation
 from aitwin.cli import main
 
 
@@ -53,3 +54,37 @@ def test_capture_review_can_decline(tmp_path, monkeypatch):
     assert main(["--password-stdin", "--vault", str(path), "capture", "--image", str(photo)]) == 0
     with Vault.open(path, "credible synthetic password") as vault:
         assert vault.records() == []
+
+
+def test_recall_and_journey_cli_keep_host_clock_estimates_out_of_historical_fit(
+    tmp_path, monkeypatch, capsys
+):
+    from aitwin.vault import Vault
+
+    path = tmp_path / "clock.vault"
+    with Vault.create(path, "synthetic-test") as vault:
+        uid = vault.add(
+            observation(
+                "forest stream",
+                modality="episode",
+                encoder="aria-rgb-mic+owner",
+                occurred_at="2026-01-01T12:00:00Z",
+                uses=["recall"],
+                features={
+                    "aria_wall_time_basis": "first_rgb_host_receipt",
+                    "aria_coverage_us": 100_000,
+                },
+            )
+        )
+
+    def run(*args):
+        monkeypatch.setattr("sys.stdin", io.StringIO("synthetic-test\n"))
+        assert main(["--password-stdin", "--vault", str(path), *args]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    before = "2026-01-01T12:00:01Z"
+    journey = ["journey", "forest", "--context", "field notes", "--purpose", "recall"]
+    assert [row["id"] for row in run("recall", "forest")] == [uid]
+    assert run(*journey)["assistance"]["evidence_ids"] == [uid]
+    assert run("recall", "forest", "--before", before) == []
+    assert run(*journey, "--before", before)["assistance"]["evidence_ids"] == []

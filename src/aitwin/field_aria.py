@@ -9,12 +9,16 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from importlib import import_module
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from PIL import Image
 
 from . import aria, capture
 from .episodes import ReviewSkipped, ReviewSplit
 from .vault import ReplayOverlapError
+
+if TYPE_CHECKING:
+    from .aria_clock import ClockAlignment
 
 _NS = 1_000_000_000
 
@@ -30,6 +34,8 @@ class AriaSource:
     rate: int = 48_000
     anchor: datetime | None = None
     anchor_ns: int | None = None
+    alignment: ClockAlignment | None = None
+    replay_stamp: tuple[tuple[int, int, int, int, int | None], ...] | None = None
 
 
 def add_arguments(parser):
@@ -45,7 +51,11 @@ def add_arguments(parser):
         "--aria-rate", type=int, help="microphone sample rate in the selected profile"
     )
     parser.add_argument("--aria-replay-speed", type=float, choices=(0, 1))
-    parser.add_argument("--aria-first-frame-at", help="known wall time with UTC offset")
+    clock = parser.add_mutually_exclusive_group()
+    clock.add_argument("--aria-first-frame-at", help="known wall time with UTC offset")
+    clock.add_argument(
+        "--aria-clock-alignment", type=Path, help="measured clock alignment for Aria replay"
+    )
     parser.add_argument(
         "--aria-anchor-device-ns", type=int, help="device time of the live wall anchor"
     )
@@ -62,15 +72,14 @@ def source_from_args(args):
         "aria_replay_speed",
         "aria_first_frame_at",
         "aria_anchor_device_ns",
+        "aria_clock_alignment",
     )
-    replay, serial, profile, cert, channel, rate, speed, origin, device_ns = (
-        getattr(args, name, None) for name in names
-    )
-    if all(
-        value is None
-        for value in (replay, serial, profile, cert, channel, rate, speed, origin, device_ns)
-    ):
+    configured = tuple(getattr(args, name, None) for name in names)
+    if all(value is None for value in configured):
         return None
+    replay, serial, profile, cert, channel, rate, speed, origin, device_ns, clock_path = (
+        configured
+    )
     if (serial is None) == (replay is None):
         raise ValueError("Select --aria-serial or --aria-replay for Aria capture.")
     if args.mode != "paired":
@@ -92,17 +101,24 @@ def source_from_args(args):
         if anchor.utcoffset() is None:
             raise ValueError("Include a UTC offset in the Aria wall-clock anchor.")
         anchor = anchor.astimezone(UTC)
+    alignment = None
     if replay is not None:
         if profile is not None or cert is not None or device_ns is not None:
             raise ValueError(
                 "Set the recording's first RGB time for replay. Live controls use --aria-serial."
             )
-        if anchor is None:
+        if (anchor is None) == (clock_path is None):
             raise ValueError(
-                "Supply the recording's first RGB wall time with --aria-first-frame-at."
+                "Use --aria-first-frame-at or --aria-clock-alignment for the recording."
             )
         replay = replay.resolve(strict=True)
+        if clock_path is not None:
+            from .aria_clock import load_alignment
+
+            alignment = load_alignment(clock_path)
     else:
+        if clock_path is not None:
+            raise ValueError("--aria-clock-alignment requires --aria-replay.")
         if not serial or not profile or not cert or speed is not None:
             raise ValueError(
                 "Live Aria capture requires its serial, profile and existing certificate name."
@@ -121,10 +137,19 @@ def source_from_args(args):
         rate,
         anchor,
         device_ns,
+        alignment,
     )
 
 
-def _encode_pair(plan, pair, origin, clock_ns, first_ns, clock_kind):
+def _clock_basis(source):
+    if source.replay is not None:
+        return "recording_rgb_anchor"
+    if source.anchor is not None:
+        return "explicit_device_anchor"
+    return "first_rgb_host_receipt"
+
+
+def _encode_pair(plan, pair, occurred_at, first_ns):
     with io.BytesIO() as rgb, io.BytesIO() as sound:
         with Image.fromarray(pair.rgb) as image:
             image.save(rgb, format="PPM")
@@ -147,12 +172,9 @@ def _encode_pair(plan, pair, origin, clock_ns, first_ns, clock_kind):
         audio_last_offset_ns=pair.audio_last_ns - first_ns,
         audio_channel=plan.aria.channel,
         audio_status="complete",
-        aria_wall_time_basis=clock_kind,
     )
     draft["encoder"] = "aria-rgb-mic+" + draft["encoder"]
-    draft["occurred_at"] = (
-        origin + timedelta(microseconds=(pair.rgb_ns - clock_ns) // 1000)
-    ).isoformat()
+    draft["occurred_at"] = occurred_at.isoformat()
     draft["uses"] = []
     return draft
 
@@ -172,6 +194,7 @@ def sample_slots(plan, emit, stop):
         import_module("scipy.signal")
     if stop.is_set():
         return "participant stopped"
+    require_replay_source(source)
     buffer = CallbackBuffer(clip_seconds=plan.clip, channel=source.channel, rate=source.rate)
     try:
         with open_source(
@@ -200,11 +223,11 @@ def _consume(plan, emit, stop, stream, buffer):
     first_ns, arrival = initial
     if source.replay is not None:
         first_ns = stream.first_rgb_ns
-        origin, clock_ns, clock_kind = source.anchor, first_ns, "recording_rgb_anchor"
+        origin, clock_ns = source.anchor, first_ns
     elif source.anchor is not None:
-        origin, clock_ns, clock_kind = source.anchor, source.anchor_ns, "explicit_device_anchor"
+        origin, clock_ns = source.anchor, source.anchor_ns
     else:
-        origin, clock_ns, clock_kind = arrival, first_ns, "first_rgb_host_receipt"
+        origin, clock_ns = arrival, first_ns
 
     pending = None
     for index, offset in enumerate(plan.offsets()):
@@ -236,7 +259,21 @@ def _consume(plan, emit, stop, stream, buffer):
                 )
             )
             continue
-        draft = _encode_pair(plan, pair, origin, clock_ns, first_ns, clock_kind)
+        if source.alignment is None:
+            occurred_at = origin + timedelta(microseconds=(pair.rgb_ns - clock_ns) // 1000)
+            timing_features = {"aria_wall_time_basis": _clock_basis(source)}
+        else:
+            try:
+                estimate = source.alignment.estimate(
+                    pair.rgb_ns - first_ns, pair.audio_last_ns - first_ns
+                )
+            except ValueError as exc:
+                reason = f"Aria clock alignment could not cover the selected clip. {exc}"
+                emit(("slot", index, {"status": "missed", "reason": reason}))
+                return reason
+            occurred_at, timing_features = estimate.occurred_at, estimate.features()
+        draft = _encode_pair(plan, pair, occurred_at, first_ns)
+        draft["features"].update(timing_features)
         if stop.is_set():
             break
         clip_start = (pair.rgb_ns - clock_ns) // 1000
@@ -259,17 +296,25 @@ def prepare_replay(source, vault):
         return None
     if vault.format_version < 2:
         raise ValueError("Aria replay needs a version 2 vault. Use migrate to make a copy first.")
-    return aria._source_identity(source.replay)
+    identity, stamp = aria._source_identity(source.replay)
+    if source.alignment is not None:
+        source.alignment.require_source(identity)
+    return identity, stamp
 
 
-def approval(source, vault, report, replay_identity):
-    """Persist exact coverage even when the owner clears descriptive features."""
+def require_replay_source(source):
+    if source.replay_stamp is not None:
+        aria._require_same_source(source.replay, source.replay_stamp)
+
+
+def review_options(source, vault, report, replay_identity):
+    """Prepare and save the selected capture span through Aria review."""
     slots = report["slots"]
     by_offset = {
         slot["rgb_offset_ns"]: i for i, slot in enumerate(slots) if slot["status"] == "completed"
     }
 
-    def save(edited, original):
+    def capture_span(original):
         features = original["features"]
         if episode := features.get("episode"):
             left, right = episode["first_slot"], episode["last_slot"]
@@ -277,14 +322,30 @@ def approval(source, vault, report, replay_identity):
             left = right = by_offset[features["rgb_offset_ns"]]
         first_slot = slots[left]
         last_slot = max(slots[left : right + 1], key=lambda slot: slot["audio_last_offset_ns"])
-        edited["features"]["aria_coverage_us"] = (
-            last_slot["aria_clip_end_us"] - first_slot["aria_clip_start_us"]
+        return left, right, first_slot, last_slot
+
+    def prepare(draft, original):
+        _, _, first_slot, last_slot = capture_span(original)
+        return aria._apply_clock_timing(
+            draft,
+            source.alignment,
+            first_slot["rgb_offset_ns"],
+            last_slot["audio_last_offset_ns"],
         )
-        edited["features"]["aria_wall_time_basis"] = features["aria_wall_time_basis"]
+
+    def save(edited, original):
+        left, right, first_slot, last_slot = capture_span(original)
+        first, last = first_slot["rgb_offset_ns"], last_slot["audio_last_offset_ns"]
+        if source.alignment is None:
+            edited["features"]["aria_coverage_us"] = (
+                last_slot["aria_clip_end_us"] - first_slot["aria_clip_start_us"]
+            )
+            edited["features"]["aria_wall_time_basis"] = _clock_basis(source)
+        else:
+            aria._apply_clock_timing(edited, source.alignment, first, last)
         if replay_identity is None:
             return vault.add(edited)
         identity, stamp = replay_identity
-        first, last = first_slot["rgb_offset_ns"], last_slot["audio_last_offset_ns"]
         try:
             uid, stored = aria._save_capture_span(
                 vault, source.replay, identity, stamp, edited, first, last
@@ -306,4 +367,4 @@ def approval(source, vault, report, replay_identity):
             print(f"Earlier approval for this range is stored at {uid}.")
         return uid
 
-    return save
+    return {"save": save, "prepare": prepare if source.alignment is not None else None}

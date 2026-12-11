@@ -108,11 +108,12 @@ class _OpenSource:
 
 
 class _ReplayLifetime:
-    def __init__(self, native):
+    def __init__(self, native, callbacks):
         self.native = native
+        self.callbacks = callbacks
         self.stop_attempted = False
         self.stopped = False
-        self.drain_until = None
+        self.eof_at = None
 
     def stop(self):
         if not self.stop_attempted:
@@ -122,13 +123,14 @@ class _ReplayLifetime:
         return self.stopped
 
     def finished(self):
-        if self.drain_until is None:
+        if self.eof_at is None:
             if not self.native.is_finished():
                 return False
-            # EOF describes the reader. SDK callback processing can still be pending.
-            self.stop()
-            self.drain_until = monotonic() + _REPLAY_DRAIN_SECONDS
-        return monotonic() >= self.drain_until
+            self.eof_at = monotonic()
+        # EOF describes the reader. The SDK can still have RGB or audio callbacks queued.
+        if self.callbacks.quiesce(self.eof_at):
+            return self.stop()
+        return False
 
 
 class _Callbacks:
@@ -139,6 +141,9 @@ class _Callbacks:
         self.error = Event()
         self.decoder = None
         self.replay_rgb = None
+        self.progress = Lock()
+        self.in_flight = 0
+        self.last_completion = float("-inf")
 
     def active(self, device_id):
         return (
@@ -149,8 +154,31 @@ class _Callbacks:
             and (self.serial is None or self.serial == device_id)
         )
 
+    def begin(self, device_id):
+        if self.replay_rgb is None:
+            return self.active(device_id)
+        with self.progress:
+            if not self.active(device_id):
+                return False
+            self.in_flight += 1
+            return True
+
+    def end(self):
+        if self.replay_rgb is not None:
+            with self.progress:
+                self.in_flight -= 1
+                self.last_completion = monotonic()
+
+    def quiesce(self, eof_at):
+        with self.progress:
+            quiet_since = max(eof_at, self.last_completion)
+            if self.in_flight or monotonic() - quiet_since < _REPLAY_DRAIN_SECONDS:
+                return False
+            self.closed.set()
+            return True
+
     def rgb(self, image, record, device_id=None):
-        if self.active(device_id):
+        if self.begin(device_id):
             try:
                 if self.replay_rgb is not None:
                     image = self.replay_rgb.materialize(image, record, self.decoder)
@@ -160,13 +188,17 @@ class _Callbacks:
                     self.on_rgb(image, record)
             except Exception:
                 self.error.set()
+            finally:
+                self.end()
 
     def audio(self, data, record, num_channels, device_id=None):
-        if self.active(device_id):
+        if self.begin(device_id):
             try:
                 self.on_audio(data, record, num_channels)
             except Exception:
                 self.error.set()
+            finally:
+                self.end()
 
     def register(self, sdk):
         # Match the SDK replay example. Live HTTP uses its Python decoder instead.
@@ -209,7 +241,7 @@ def _replay(sdk, source, callbacks, status):
             native = sdk.create_replay_source(config, handler)
             if native is None:
                 raise ValueError("Project Aria could not open the replay source.")
-            replay = _ReplayLifetime(native)
+            replay = _ReplayLifetime(native, callbacks)
             status("replay_started")
             yield _OpenSource(first, replay.finished, callbacks.error)
         finally:

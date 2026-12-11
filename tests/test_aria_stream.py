@@ -1,6 +1,6 @@
 """Exercise the SDK 2.6.0 transport contract with deterministic driver doubles."""
 
-from threading import Event
+from threading import Event, Thread
 from types import SimpleNamespace
 
 import numpy as np
@@ -241,7 +241,7 @@ def test_native_replay_forwards_same_callbacks_and_real_recording_anchor(transpo
     assert events == ["replay_started", "native replay stop", "replay_stopped", "decoder closed"]
 
 
-def test_native_replay_keeps_callbacks_open_during_natural_eof_drain(transport, monkeypatch):
+def test_native_replay_waits_for_callback_quiet_before_native_stop(transport, monkeypatch):
     sdk, path, source, options, events, payloads = transport
     source.replay = path
     now = [42.0]
@@ -250,13 +250,63 @@ def test_native_replay_keeps_callbacks_open_during_natural_eof_drain(transport, 
     pending_meta = SimpleNamespace(capture_timestamp_ns=100_600_302)
     with aria_stream.open_source(source, **options) as replay:
         sdk.session.done = True
-        sdk.session.deliver_pending = lambda: sdk.session.handler.rgb(pending_rgb, pending_meta)
         assert not replay.finished()
+        now[0] = 42.07
+        sdk.session.handler.rgb(pending_rgb, pending_meta)
         assert payloads[-1] == (pending_rgb, pending_meta)
+        now[0] = 42.12
+        assert not replay.finished()
         sdk.session.handler.audio("queued audio", "dates", 3)
-        now[0] += 1
+        now[0] = 42.2
+        assert not replay.finished()
+        assert "native replay stop" not in events
+        sdk.session.deliver_pending = lambda: sdk.session.handler.audio("too late", "dates", 3)
+        now[0] = 42.24
         assert replay.finished()
         assert payloads[-1] == ("queued audio", "dates", 3)
+    assert events.count("native replay stop") == 1
+
+
+@pytest.mark.parametrize("stream", ["rgb", "audio"])
+def test_native_replay_does_not_stop_while_a_callback_is_in_flight(
+    transport, monkeypatch, stream
+):
+    sdk, path, source, options, events, payloads = transport
+    source.replay = path
+    now = [42.0]
+    monkeypatch.setattr(aria_stream, "monotonic", lambda: now[0])
+    entered, release = Event(), Event()
+    pending = (
+        (ReplayFrame(decoded=True), SimpleNamespace(capture_timestamp_ns=100_600_302))
+        if stream == "rgb"
+        else ("pending pcm", "dates", 3)
+    )
+
+    def collect(*args):
+        if args[0] is pending[0]:
+            entered.set()
+            release.wait(2.0)
+        payloads.append(args)
+
+    options[f"on_{stream}"] = collect
+    with aria_stream.open_source(source, **options) as replay:
+        worker = Thread(target=getattr(sdk.session.handler, stream), args=pending)
+        worker.start()
+        try:
+            assert entered.wait(1.0)
+            sdk.session.done = True
+            assert not replay.finished()
+            now[0] = 43.0
+            assert not replay.finished()
+            assert "native replay stop" not in events
+        finally:
+            release.set()
+            worker.join(2.0)
+        assert not worker.is_alive()
+        assert payloads[-1] == pending
+        assert not replay.finished()
+        now[0] = 43.2
+        assert replay.finished()
     assert events.count("native replay stop") == 1
 
 

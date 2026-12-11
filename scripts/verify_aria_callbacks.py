@@ -465,7 +465,8 @@ def main():
         if not args.probe:
             print(json.dumps({"native_callbacks": native}), file=sys.stderr, flush=True)
             transport = native["field_transport"]
-            assert transport["decoded"] and transport["decoded"][0][0] == FIRST_RGB_NS, transport
+            expected_rgb_times = [frame["device_timestamp_ns"] for frame in native["rgb_shapes"]]
+            assert [frame[0] for frame in transport["decoded"]] == expected_rgb_times, transport
             assert transport["audio_packets"] == 15, transport
         checks = (
             {

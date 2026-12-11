@@ -48,6 +48,15 @@ class ReplayOverlapError(VaultError):
         )
 
 
+class ReplayBlockedError(VaultError):
+    """A replay would include material withdrawn with future replay blocked."""
+
+    def __init__(self, overlaps, cuts=()):
+        self.overlaps = tuple(overlaps)
+        self.cuts = tuple(sorted(cuts))
+        super().__init__("An earlier owner withdrawal blocks this material from replay.")
+
+
 class RecordsPage(NamedTuple):
     """A bounded view of one authenticated vault revision."""
 
@@ -115,6 +124,10 @@ _PAGE_SIZE = 128
 _PAGE_ENTRY = struct.Struct(">16s32sBB")
 _REPLAY_SPAN = struct.Struct(">32sQQ")
 _SEGMENTED = b"HumanAI catalog v2\0"
+_REPLAY_BLOCK_SUFFIX = b"Replay blocks v1\0"
+_REPLAY_BLOCK_ENTRY = struct.Struct(">16s32s32sQQ")
+_REPLAY_BLOCK_SEGMENT = -1
+_REPLAY_BLOCK_LABEL = b"index/replay-blocks"
 _EMPTY_ROOT = hashlib.sha256(b"empty catalog").digest()
 _ENCODER_KEY_BYTES = 32
 _VECTOR_BYTES = 384 * 4
@@ -148,6 +161,30 @@ def _matches_token(token, sealed):
     return isinstance(sealed, bytes) and hashlib.sha256(sealed).digest() == token
 
 
+def _digest_bytes(value):
+    decoded = bytes.fromhex(value)
+    if len(decoded) != 32 or decoded.hex() != value:
+        raise ValueError("Expected a canonical SHA-256 digest.")
+    return decoded
+
+
+def _replay_source_digest(value):
+    try:
+        return _digest_bytes(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            "Supply a lowercase 64-digit hexadecimal recording fingerprint."
+        ) from exc
+
+
+def _overlapping_ranges(rows, first, last):
+    index = max(0, bisect_left(rows, (first,)) - 1)
+    while index < len(rows) and rows[index][0] <= last:
+        if rows[index][1] >= first:
+            yield rows[index]
+        index += 1
+
+
 class _Catalog:
     """In-memory mapping authenticated from ordered inventory pages and sealed row digests."""
 
@@ -162,6 +199,10 @@ class _Catalog:
         self.ingested: dict[bytes, bytes] = {}
         self.source_spans: dict[bytes, tuple[bytes, int, int]] = {}
         self.stream_ranges: dict[bytes, list[tuple[int, int, bytes]]] = {}
+        self.replay_blocks: dict[bytes, tuple[bytes, tuple[bytes, int, int]]] = {}
+        self.blocked_replay_keys: dict[bytes, bytes] = {}
+        self.blocked_stream_ranges: dict[bytes, list[tuple[int, int, bytes]]] = {}
+        self.replay_blocks_digest: bytes | None = None
         self.hash_levels: list[list[bytes]] = []
 
     @property
@@ -204,12 +245,68 @@ class _Catalog:
                 self.children.setdefault(source, set()).add(uid)
 
     def overlaps(self, stream, first, last):
-        rows = self.stream_ranges.get(stream, ())
-        index = max(0, bisect_left(rows, (first,)) - 1)
-        while index < len(rows) and rows[index][0] <= last:
-            if rows[index][1] >= first:
-                yield rows[index]
-            index += 1
+        return _overlapping_ranges(self.stream_ranges.get(stream, ()), first, last)
+
+    def replay_conflict(self, key, span):
+        if span is not None:
+            source, first, last = span
+            rows = self.blocked_stream_ranges.get(source, ())
+            blocked = [(lo, hi) for lo, hi, _ in _overlapping_ranges(rows, first, last)]
+            if blocked:
+                cuts = {i for lo, hi in blocked for i in (lo, hi + 1) if first < i <= last}
+                return ReplayBlockedError(blocked, cuts)
+        uid = self.blocked_replay_keys.get(key)
+        if uid is not None:
+            _, (_, first, last) = self.replay_blocks[uid]
+            return ReplayBlockedError(((first, last),))
+        return None
+
+    def block_replay(self, uid, key, span):
+        source, first, last = span
+        rows = self.blocked_stream_ranges.get(source, ())
+        if (
+            first > last
+            or uid in self.locations
+            or uid in self.replay_blocks
+            or key in self.ingested
+            or key in self.blocked_replay_keys
+            or next(self.overlaps(*span), None) is not None
+            or next(_overlapping_ranges(rows, first, last), None) is not None
+        ):
+            raise VaultError("Duplicate or overlapping replay block in inventory.")
+        rows = self.blocked_stream_ranges.setdefault(source, [])
+        rows.insert(bisect_left(rows, (first,)), (first, last, uid))
+        self.replay_blocks[uid] = key, span
+        self.blocked_replay_keys[key] = uid
+
+    def lift_replay_block(self, uid):
+        blocked = self.replay_blocks.pop(uid, None)
+        if blocked is None:
+            return False
+        key, (source, first, _) = blocked
+        del self.blocked_replay_keys[key]
+        rows = self.blocked_stream_ranges[source]
+        rows.pop(bisect_left(rows, (first,)))
+        if not rows:
+            del self.blocked_stream_ranges[source]
+        return True
+
+    def replay_block_ranges(self, source):
+        return tuple(
+            (first, last) for first, last, _ in self.blocked_stream_ranges.get(source, ())
+        )
+
+    def unpack_replay_blocks(self, entries):
+        if not entries or len(entries) % _REPLAY_BLOCK_ENTRY.size:
+            raise VaultError("Invalid replay block inventory.")
+        for uid, key, source, first, last in _REPLAY_BLOCK_ENTRY.iter_unpack(entries):
+            self.block_replay(uid, key, (source, first, last))
+
+    def pack_replay_blocks(self):
+        return b"".join(
+            _REPLAY_BLOCK_ENTRY.pack(uid, key, *span)
+            for uid, (key, span) in sorted(self.replay_blocks.items())
+        )
 
     def match_span(self, key, span):
         _, first, last = span
@@ -407,16 +504,32 @@ class Vault:
         if header.startswith(_SEGMENTED):
             catalog = _Catalog(2)
             root = self._unseal(header[len(_SEGMENTED) :], b"index/root")
+            blocked = None
             for number, sealed in self._db.execute(
                 "SELECT number, sealed FROM segments ORDER BY number"
             ):
+                if number == _REPLAY_BLOCK_SEGMENT:
+                    if not isinstance(sealed, bytes):
+                        raise VaultError("Invalid encrypted replay block inventory.")
+                    blocked = sealed
+                    continue
                 if number != len(catalog.pages):
                     raise VaultError("Missing inventory page.")
                 page = self._unseal(sealed, b"index/page/" + number.to_bytes(8, "big"))
                 catalog.unpack(number, page)
                 catalog.page_changed(number, sealed)
-            if root != len(catalog.pages).to_bytes(8, "big") + catalog.root:
+            expected_root = len(catalog.pages).to_bytes(8, "big") + catalog.root
+            if root[: len(expected_root)] != expected_root:
                 raise VaultError("Inventory root failed authentication.")
+            block_suffix = root[len(expected_root) :]
+            if block_suffix or blocked is not None:
+                if not isinstance(blocked, bytes):
+                    raise VaultError("Missing or invalid encrypted replay block inventory.")
+                digest = hashlib.sha256(blocked).digest()
+                if block_suffix != _REPLAY_BLOCK_SUFFIX + digest:
+                    raise VaultError("Replay block inventory failed authentication.")
+                catalog.unpack_replay_blocks(self._unseal(blocked, _REPLAY_BLOCK_LABEL))
+                catalog.replay_blocks_digest = digest
         else:
             catalog = _Catalog(1)
             data = self._unseal(header, b"inventory")
@@ -494,9 +607,23 @@ class Vault:
                 )
                 catalog.page_changed(number, sealed)
             root = len(catalog.pages).to_bytes(8, "big") + catalog.root
+            if catalog.replay_blocks_digest is not None:
+                root += _REPLAY_BLOCK_SUFFIX + catalog.replay_blocks_digest
             header = _SEGMENTED + self._seal(root, b"index/root")
         self._db.execute("UPDATE header SET inventory=? WHERE id=1", (header,))
         catalog.revision = hashlib.sha256(header).hexdigest()
+
+    def _write_replay_blocks(self, catalog):
+        if catalog.replay_blocks:
+            sealed = self._seal(catalog.pack_replay_blocks(), _REPLAY_BLOCK_LABEL)
+            self._db.execute(
+                "INSERT INTO segments VALUES (?, ?) ON CONFLICT(number) DO UPDATE SET sealed=excluded.sealed",
+                (_REPLAY_BLOCK_SEGMENT, sealed),
+            )
+            catalog.replay_blocks_digest = hashlib.sha256(sealed).digest()
+        else:
+            self._db.execute("DELETE FROM segments WHERE number = ?", (_REPLAY_BLOCK_SEGMENT,))
+            catalog.replay_blocks_digest = None
 
     def _sealed_row(self, token):
         row = self._db.execute(
@@ -546,7 +673,7 @@ class Vault:
         refs = _references(record)
         self._check_refs(catalog, refs)
         uid = uuid4()
-        if uid.bytes in catalog.locations:
+        if uid.bytes in catalog.locations or uid.bytes in catalog.replay_blocks:
             raise VaultError("Record UUID collision.")
         page = catalog.append_page()
         catalog.put(page, uid.bytes, self._insert(uid.bytes, data), refs, ingest_key, span)
@@ -560,20 +687,16 @@ class Vault:
     def add_once(self, record: dict, *, ingest_key: str, source_span=None) -> tuple[str, bool]:
         """Import once per key or previously approved span of an immutable recording."""
         try:
-            key = bytes.fromhex(ingest_key)
-            if len(key) != 32 or key.hex() != ingest_key:
-                raise ValueError
+            key = _digest_bytes(ingest_key)
         except (TypeError, ValueError) as exc:
             raise ValueError("Supply a lowercase 64-digit hexadecimal ingest key.") from exc
         span = None
         if source_span is not None:
             try:
                 stream_hex, first, last = source_span
-                stream = bytes.fromhex(stream_hex)
+                stream = _digest_bytes(stream_hex)
                 if (
-                    len(stream) != 32
-                    or stream.hex() != stream_hex
-                    or type(first) is not int
+                    type(first) is not int
                     or type(last) is not int
                     or not 0 <= first <= last < 2**64
                 ):
@@ -589,8 +712,9 @@ class Vault:
                 raise VaultError(
                     "Migrate this vault to a new segmented file before replay import."
                 )
-            resolved = catalog.match_span(key, span) if span else None
-            if not isinstance(resolved, ReplayOverlapError):
+            blocked = catalog.replay_conflict(key, span)
+            resolved = blocked or (catalog.match_span(key, span) if span else None)
+            if not isinstance(resolved, (ReplayOverlapError, ReplayBlockedError)):
                 existing = catalog.ingested.get(key)
                 if resolved is not None:
                     return str(UUID(bytes=resolved)), False
@@ -608,8 +732,7 @@ class Vault:
                 identifier = self._append(catalog, record, dirty, key, span)
                 self._write_inventory(dirty)
                 return identifier, True
-        # A crossing range is routine review, so finish its unchanged transaction with the
-        # verified catalog intact. Only actual rollback failures invalidate the cache.
+        # Routine replay conflicts leave the verified catalog intact.
         raise resolved
 
     def add_many(self, records: Iterable[dict]) -> list[str]:
@@ -658,6 +781,47 @@ class Vault:
         with self._transaction():
             catalog = self._inventory()
             return catalog.revision, self._snapshot_records(catalog)
+
+    def replay_block_ranges(self, stream_digest: str) -> tuple[tuple[int, int], ...]:
+        """Read the current inclusive blocked ranges for one recording."""
+        source = _replay_source_digest(stream_digest)
+        with self._transaction():
+            return self._inventory().replay_block_ranges(source)
+
+    @contextmanager
+    def guard_replay_blocks(self, stream_digest: str, expected_ranges) -> Iterator[None]:
+        """Reserve a matching recording policy during a short private disclosure."""
+        source = _replay_source_digest(stream_digest)
+        expected = tuple(expected_ranges)
+        with self._transaction(write=True):
+            if self._inventory().replay_block_ranges(source) != expected:
+                raise VaultError(
+                    "Replay blocks for this recording changed. Start the review again."
+                )
+            yield
+
+    def replay_blocks_with_revision(self) -> tuple[str, list[dict]]:
+        """List replay blocks separately from memory records, at one authenticated revision."""
+        with self._transaction():
+            catalog = self._inventory()
+            rows = [
+                {"id": str(UUID(bytes=uid)), "source": source.hex(), "start": first, "end": last}
+                for uid, (_, (source, first, last)) in sorted(catalog.replay_blocks.items())
+            ]
+            return catalog.revision, rows
+
+    def lift_replay_block(self, identifier: str, *, revision: str) -> bool:
+        """Lift the reviewed block. Future replay still requires a new approval."""
+        uid = self._uid(identifier)
+        with self._transaction(write=True):
+            catalog = self._inventory()
+            if catalog.revision != revision:
+                raise VaultError("The vault changed. Preview the replay block again.")
+            if not catalog.lift_replay_block(uid):
+                return False
+            self._write_replay_blocks(catalog)
+            self._write_inventory(set())
+            return True
 
     def _withdrawal_snapshot(self):
         """Read records and authenticated replay evidence at the same revision."""
@@ -914,6 +1078,10 @@ class Vault:
                                 original.ingest_keys.get(uid),
                                 original.source_spans.get(uid),
                             )
+                    for uid, (key, span) in original.replay_blocks.items():
+                        catalog.block_replay(uid, key, span)
+                    if catalog.replay_blocks:
+                        copy._write_replay_blocks(catalog)
                     copy._write_inventory(range(len(catalog.pages)))
 
     def _remove(self, catalog, uid, dirty):
@@ -972,20 +1140,30 @@ class Vault:
             self._write_inventory(dirty)
 
     def withdraw(
-        self, identifiers: Iterable[str], *, revision: str, use: str | None = None
+        self,
+        identifiers: Iterable[str],
+        *,
+        revision: str,
+        use: str | None = None,
+        block_replay: bool = False,
     ) -> dict[str, list[str]]:
         """Forget observations or revoke one use at the reviewed revision, in one transaction.
 
         Return sorted, distinct changed source IDs and removed dependent comparison IDs.
+        Blocking replay after forgetting retains the source range and key outside observation rows.
         An unchanged grant leaves the source, its comparisons and the revision intact.
         """
         if use not in (None, "recall", "create"):
             raise ValueError("Choose recall, create or complete removal.")
+        if type(block_replay) is not bool or (block_replay and use is not None):
+            raise ValueError("Block future replay only when forgetting observations.")
         if isinstance(identifiers, str):
             identifiers = (identifiers,)
         targets = sorted({self._uid(identifier) for identifier in identifiers})
         changed = []
         removed = set()
+        blocked = []
+        unprotected = []
         with self._transaction(write=True):
             catalog = self._inventory()
             if catalog.revision != revision:
@@ -1004,20 +1182,33 @@ class Vault:
                         continue
                     record["uses"] = [grant for grant in uses if grant != use]
                 removed.update(catalog.children.get(uid, ()))
+                identifier = str(UUID(bytes=uid))
                 if use is None:
+                    span = catalog.source_spans.get(uid) if block_replay else None
+                    key = catalog.ingest_keys[uid] if span is not None else None
                     self._remove(catalog, uid, dirty)
+                    if span is not None:
+                        catalog.block_replay(uid, key, span)
+                        blocked.append(identifier)
+                    elif block_replay:
+                        unprotected.append(identifier)
                 else:
                     del record["id"]
                     self._replace_body(catalog, uid, _encode_record(record), (), dirty)
-                changed.append(str(UUID(bytes=uid)))
+                changed.append(identifier)
             for child in removed:
                 self._remove(catalog, child, dirty)
+            if blocked:
+                self._write_replay_blocks(catalog)
             if dirty:
                 self._write_inventory(dirty)
-        return {
+        receipt = {
             "changed_ids": changed,
             "removed_comparison_ids": [str(UUID(bytes=uid)) for uid in sorted(removed)],
         }
+        if block_replay:
+            receipt.update(blocked_replay_ids=blocked, unprotected_replay_ids=unprotected)
+        return receipt
 
     def forget(self, identifier: str, *, expected_revision: str | None = None) -> bool:
         """Remove a record and its dependents, optionally guarding a reviewed revision."""

@@ -270,6 +270,7 @@ def approval(source, vault, report, replay_identity):
         edited["features"]["aria_coverage_us"] = (
             last_slot["aria_clip_end_us"] - first_slot["aria_clip_start_us"]
         )
+        edited["features"]["aria_wall_time_basis"] = features["aria_wall_time_basis"]
         if replay_identity is None:
             return vault.add(edited)
         identity, stamp = replay_identity

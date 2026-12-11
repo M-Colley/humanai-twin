@@ -1,6 +1,7 @@
 """Exercise device-time field scheduling, durable approval and confirmed shutdown."""
 
 import argparse
+import io
 import threading
 import time
 from datetime import UTC, datetime
@@ -9,7 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from aitwin import aria, field, field_aria, history
+from aitwin import aria, cli, field, field_aria, history
 from aitwin.vault import Vault
 
 _FRAME = 9_000_000_000
@@ -99,7 +100,7 @@ def test_field_replay_schedule_preserves_device_time_and_original_approval(tmp_p
         assert vault.revision() == current
 
 
-def test_grouped_coverage_includes_final_clip_after_features_cleared(tmp_path):
+def test_grouped_coverage_includes_final_clip_after_features_cleared(tmp_path, monkeypatch):
     source = field_aria.AriaSource(serial="device", rate=16000)
     plan = field.SessionPlan("paired", 0.4, 0.2, 0.15, aria=source)
     seen = []
@@ -112,13 +113,28 @@ def test_grouped_coverage_includes_final_clip_after_features_cleared(tmp_path):
     )
     slots = [item[2] for item in seen if item[0] == "draft"]
     first = next(item[3] for item in seen if item[0] == "draft")
-    original = {**first, "features": {"episode": {"first_slot": 0, "last_slot": 1}}}
-    with Vault.create(tmp_path / "owner.vault", "pass") as vault:
+    original = {
+        **first,
+        "features": {**first["features"], "episode": {"first_slot": 0, "last_slot": 1}},
+    }
+    vault_path = tmp_path / "owner.vault"
+    with Vault.create(vault_path, "pass") as vault:
         uid = field_aria.approval(source, vault, {"slots": slots}, None)(
-            {**first, "features": {}, "uses": ["recall"]}, original
+            {**first, "features": {"palette": ["#a3bcde"]}, "uses": ["recall"]}, original
         )
+    monkeypatch.setattr("sys.stdin", io.StringIO("pass\n"))
+    assert (
+        cli.main(
+            ["--vault", str(vault_path), "--password-stdin", "edit", uid, "--clear-features"]
+        )
+        == 0
+    )
+    with Vault.open(vault_path, "pass") as vault:
         durable = vault.get(uid)
-        assert durable["features"] == {"aria_coverage_us": 349_988}
+        assert durable["features"] == {
+            "aria_coverage_us": 349_988,
+            "aria_wall_time_basis": "first_rgb_host_receipt",
+        }
         targets, uncertain = history.withdrawal_scope(
             [durable],
             since="2026-01-02T09:00:00.300Z",
@@ -132,7 +148,9 @@ def _unconfirmed_worker(plan, sender, stop):
     sender.send(("aria_status", "live_starting"))
     sender.send(("aria_status", "live_started"))
     sender.send(("ready", time.perf_counter()))
-    sender.send(("draft", 0, {"status": "completed"}, {"description": "Unsaved data"}))
+    sender.send(
+        ("draft", 0, {"status": "completed", "rgb_offset_ns": 5}, {"description": "Unsaved data"})
+    )
     sender.send(("end", "worker could not verify device state"))
     sender.close()
 
@@ -144,7 +162,27 @@ def test_live_stop_uncertainty_retracts_pending_drafts():
     drafts, report = field.collect(plan, worker=_unconfirmed_worker)
     assert drafts == []
     assert report["slots"][0]["status"] == "retracted"
+    assert "rgb_offset_ns" not in report["slots"][0]
     assert report["aria_source_status"] == "live_stop_unconfirmed"
+
+
+def test_unconfirmed_stop_skips_review(monkeypatch):
+    plan = field.SessionPlan(
+        "paired", 0.2, 0.2, 0.15, aria=field_aria.AriaSource(serial="device")
+    )
+    monkeypatch.setattr("builtins.input", lambda _prompt: "START")
+    monkeypatch.setattr(
+        field,
+        "collect",
+        lambda *_args, **_kw: ([], {"aria_source_status": "live_stop_unconfirmed"}),
+    )
+
+    def do_not_review(*_args, **_kwargs):
+        pytest.fail("The session entered review before confirming hardware stopped.")
+
+    monkeypatch.setattr(field, "review", do_not_review)
+    report = field._run_session(None, None, plan, 1)
+    assert report["quit"] and report["saved_ids"] == []
 
 
 @pytest.mark.parametrize(

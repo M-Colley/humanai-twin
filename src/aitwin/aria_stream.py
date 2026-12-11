@@ -210,13 +210,31 @@ def _require_idle(device):
         raise ValueError("Choose idle glasses. They already have an active recording or stream.")
 
 
-def _stop_live(device, started):
-    if started:
-        with suppress(OSError, RuntimeError):
-            device.stop_streaming()
+def _stream_identity(info):
+    when, profile, interface = info.start_time_ms, info.profile_name, info.streaming_interface
+    if (
+        info.is_streaming is True
+        and type(when) is int
+        and when > 0
+        and isinstance(profile, str)
+        and profile.strip()
+        and isinstance(interface, str)
+        and interface.strip()
+    ):
+        return when, profile, interface
+    return None
+
+
+def _stop_live(device, identity):
     try:
-        if not device.is_streaming():
+        current = device.get_streaming_info()
+        if current.is_streaming is False:
             return "live_stopped"
+        if identity is not None and _stream_identity(current) == identity:
+            with suppress(OSError, RuntimeError):
+                device.stop_streaming()
+            if device.get_streaming_info().is_streaming is False:
+                return "live_stopped"
     except (OSError, RuntimeError):
         pass
     return "live_stop_unconfirmed"
@@ -224,7 +242,8 @@ def _stop_live(device, started):
 
 @contextmanager
 def _live(sdk, source, callbacks, status):
-    attempted = started = False
+    attempted = False
+    identity = None
     handlers = []
     handler_lock = Lock()
 
@@ -286,16 +305,19 @@ def _live(sdk, source, callbacks, status):
                 return
             attempted = True
             device.start_streaming(record=False)
-            started = True
+            current = _stream_identity(device.get_streaming_info())
+            if current is None or current[1] != source.profile:
+                raise RuntimeError("The glasses did not confirm the requested stream identity.")
+            identity = current
             callbacks.enabled.set()
             status("live_started")
             yield _OpenSource(None, callbacks.stop.is_set, callbacks.error)
         finally:
             with handler_lock:
                 callbacks.closed.set()
-            # A throwing start has no ownership token. Do not stop a possibly unrelated stream.
+            # Require the current identity before stopping a stream.
             try:
-                status(_stop_live(device, started) if attempted else "live_not_started")
+                status(_stop_live(device, identity) if attempted else "live_not_started")
             finally:
                 for handler in handlers:
                     handler.clear_callbacks()

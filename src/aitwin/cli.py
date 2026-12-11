@@ -13,6 +13,7 @@ from .capture import (
     REACTIONS,
     USES,
     camera_frame,
+    capture_timing,
     encode_audio,
     encode_episode,
     encode_image,
@@ -177,7 +178,7 @@ def _updated(record, args):
             raise ValueError("Use none on its own to withdraw both permissions.")
         values["uses"] = [] if args.use == ["none"] else args.use
     if getattr(args, "clear_features", False):
-        values["features"] = {}
+        values["features"] = capture_timing(values.get("features", {}))
     elif getattr(args, "clear_audio_memory", False):
         from .episodes import remove_audio_memory
 

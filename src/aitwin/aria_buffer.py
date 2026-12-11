@@ -49,8 +49,9 @@ class CallbackBuffer:
         self._channel = channel
         self._clip_ns = round(clip_seconds * 1_000_000_000)
         self._clip_frames = round(clip_seconds * rate)
-        self._small_gap = floor(0.5 * 1_000_000_000 / rate)
-        self._large_gap = ceil(1.5 * 1_000_000_000 / rate)
+        self._period = 1_000_000_000 / rate
+        self._small_gap = floor(0.5 * self._period)
+        self._large_gap = ceil(1.5 * self._period)
         self._audio_capacity = self._clip_frames + 2 * rate
         self._ready = Condition()
         self._rgb = deque(maxlen=_RGB_CAPACITY)
@@ -161,28 +162,44 @@ class CallbackBuffer:
 
     def _clip(self, frame, end):
         start, rgb = frame
-        first = previous = None
+        before = first = previous = after = None
         pcm = bytearray()
         for packet in self._audio:
             if packet.times[0] >= end:
+                after = int(packet.times[0])
                 break
             left, right = packet.times.searchsorted((start, end))
             if left == right:
+                before = int(packet.times[-1])
                 continue
             if packet.samples is None:
                 return None
             beginning = int(packet.times[left])
             if first is None:
                 first = beginning
-                if first - start > self._large_gap:
+                if left:
+                    before = int(packet.times[left - 1])
+                if first - start > self._large_gap or (
+                    before is not None
+                    and first - before > self._large_gap
+                    and first - start >= self._period
+                ):
                     return None
             elif not self._small_gap <= beginning - previous <= self._large_gap:
                 return None
             previous = int(packet.times[right - 1])
             pcm.extend(packet.samples[left:right].tobytes())
+            if right < len(packet.times):
+                after = int(packet.times[right])
+                break
         if (
             previous is None
             or end - previous > self._large_gap
+            or (
+                after is not None
+                and after - previous > self._large_gap
+                and end - previous > self._period
+            )
             or abs(len(pcm) // 2 - self._clip_frames) > 1
         ):
             return None

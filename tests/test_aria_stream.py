@@ -47,6 +47,9 @@ class Device:
     def __init__(self, events):
         self.events = events
         self.recording = self.streaming = self.fail_start = self.stuck_stop = False
+        self.start_time_ms = 891
+        self.profile_name = "lab-rgb-mic"
+        self.streaming_interface = "usb"
 
     def serial(self):
         return "A9"
@@ -56,6 +59,14 @@ class Device:
 
     def is_recording(self):
         return self.recording
+
+    def get_streaming_info(self):
+        return SimpleNamespace(
+            is_streaming=self.streaming,
+            start_time_ms=self.start_time_ms,
+            profile_name=self.profile_name,
+            streaming_interface=self.streaming_interface,
+        )
 
     def device_profiles(self):
         profile = SimpleNamespace(name="lab-rgb-mic", type="stream")
@@ -274,6 +285,52 @@ def test_unconfirmed_device_stop_is_distinct_from_host_cleanup(transport):
         "decoder closed",
         "disconnect",
     ]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"start_time_ms": 902},
+        {"profile_name": "other-profile"},
+        {"streaming_interface": "wifi"},
+        {"start_time_ms": None},
+        {"streaming": None},
+    ],
+)
+def test_live_leaves_a_replacement_or_uncertain_stream_untouched(transport, changed):
+    sdk, _, source, options, events, _ = transport
+    with aria_stream.open_source(source, **options):
+        for field, value in changed.items():
+            setattr(sdk.device, field, value)
+    assert "native live stop" not in events
+    assert "live_stop_unconfirmed" in events
+    assert "live_stopped" not in events
+
+
+def test_live_accepts_explicit_idle_state_without_sending_stop(transport):
+    sdk, _, source, options, events, _ = transport
+    with aria_stream.open_source(source, **options):
+        sdk.device.streaming = False
+    assert "native live stop" not in events
+    assert "live_stopped" in events
+
+
+@pytest.mark.parametrize("start_time_ms, profile_name", [(None, "lab-rgb-mic"), (89, "other")])
+def test_live_requires_attributable_stream_before_enabling_callbacks(
+    transport, start_time_ms, profile_name
+):
+    sdk, _, source, options, events, payloads = transport
+    sdk.device.start_time_ms = start_time_ms
+    sdk.device.profile_name = profile_name
+    with (
+        pytest.raises(RuntimeError, match="requested stream identity"),
+        aria_stream.open_source(source, **options),
+    ):
+        pytest.fail("A stream with an unverified identity cannot supply images or sound")
+    assert "live_started" not in events
+    assert "native live stop" not in events
+    assert "live_stop_unconfirmed" in events
+    assert payloads == []
 
 
 @pytest.mark.parametrize("misconfigured", ["cert_name", "serial", "profile"])

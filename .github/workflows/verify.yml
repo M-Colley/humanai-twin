@@ -48,14 +48,6 @@ jobs:
           gen2_url='https://raw.githubusercontent.com/facebookresearch/projectaria_tools/e13fb966a443a7465b6fc0f68f7169bc0187a0b8/data/gen2/aria_gen2_unit_test_sequence_with_bluetooth.vrs'
           curl --fail --silent --show-error --location --retry 3 --output "$gen2_fixture" "$gen2_url"
           uv run --no-sync python scripts/verify_aria_gen2.py --fixture "$gen2_fixture"
-      - name: Verify native Aria Gen 2 callback replay with the owner workflow
-        if: runner.os == 'Linux'
-        env:
-          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/aitwin-native-aria-callbacks
-        run: |
-          uv sync --locked
-          uv pip install --python "$UV_PROJECT_ENVIRONMENT/bin/python" --no-deps --only-binary :all: projectaria-client-sdk==2.6.0 projectaria-tools==2.4.1
-          uv run --no-sync python scripts/verify_aria_callbacks.py --fixture "$RUNNER_TEMP/aria_gen2_unit_test_sequence_with_bluetooth.vrs"
       - run: uv run python scripts/evaluate.py
       - run: uv run python scripts/evaluate_workflow.py --check
       - name: Verify sound-based preference transfer and withdrawal
@@ -86,6 +78,22 @@ jobs:
         run: uv run --locked --script scripts/study_mixed.py smoke --participants 36 --draws 1000
       - run: uv run aitwin demo .research-output
       - run: uv build
+
+  aria-callbacks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.11"
+      - name: Verify native Aria Gen 2 callback replay with the owner workflow
+        run: |
+          uv sync --locked
+          uv pip install --no-deps --only-binary :all: projectaria-client-sdk==2.6.0 projectaria-tools==2.4.1
+          gen2_fixture="$RUNNER_TEMP/aria_gen2_unit_test_sequence_with_bluetooth.vrs"
+          gen2_url='https://raw.githubusercontent.com/facebookresearch/projectaria_tools/e13fb966a443a7465b6fc0f68f7169bc0187a0b8/data/gen2/aria_gen2_unit_test_sequence_with_bluetooth.vrs'
+          curl --fail --silent --show-error --location --retry 3 --output "$gen2_fixture" "$gen2_url"
+          uv run --no-sync python scripts/verify_aria_callbacks.py --fixture "$gen2_fixture"
 
   pretrained:
     runs-on: ubuntu-latest

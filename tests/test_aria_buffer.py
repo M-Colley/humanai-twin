@@ -108,6 +108,41 @@ def test_muted_packet_and_timestamp_gap_do_not_bridge_separate_audio_windows():
         assert pair is not None and pair.rgb_ns == times[32]
 
 
+@pytest.mark.parametrize(
+    ("start_offset", "missing_index", "complete"),
+    [(56_250, 1, False), (6_250, 16, False), (56_250, 0, True), (6_250, 17, True)],
+    ids=["inside-start", "inside-end", "before-window", "after-window"],
+)
+def test_known_packet_gap_is_rejected_only_when_it_removes_a_requested_sample(
+    start_offset, missing_index, complete
+):
+    buffer = CallbackBuffer(clip_seconds=0.001, channel=1, rate=16000)
+    start = _NS + start_offset
+    rgb(buffer, start)
+    leading = _NS + np.arange(-1, missing_index) * _PERIOD
+    trailing = _NS + np.arange(missing_index + 1, 20) * _PERIOD
+    audio(buffer, leading)
+    audio(buffer, trailing)
+    pair = sample(buffer)
+    if complete:
+        assert pair is not None and len(pair.pcm16) == 32
+    else:
+        assert pair is None
+
+
+@pytest.mark.parametrize(
+    ("start_offset", "indices"),
+    [(56_250, range(2, 20)), (6_250, range(16))],
+    ids=["recording-start", "recording-end"],
+)
+def test_finite_source_keeps_boundary_tolerance_without_bracketing_samples(start_offset, indices):
+    buffer = CallbackBuffer(clip_seconds=0.001, channel=1, rate=16000)
+    rgb(buffer, _NS + start_offset)
+    audio(buffer, _NS + np.array(indices) * _PERIOD)
+    pair = sample(buffer, finished=lambda: True)
+    assert pair is not None and len(pair.pcm16) == 30
+
+
 def test_audio_eviction_drops_an_old_window_without_losing_a_current_window():
     rate = 8000
     period = _NS // rate

@@ -36,6 +36,65 @@ FIRST_AUDIO_NS = 7385797630395
 LAST_AUDIO_NS = 7385947567935
 
 
+def _selected_audio(packets):
+    times_in_window, values_in_window = [], []
+    for channels, times, values, _scale, muted in packets:
+        if (
+            channels != 8
+            or muted
+            or values.shape != (8 * times.size,)
+            or values.dtype.kind != "i"
+        ):
+            continue
+        inside = (FIRST_RGB_NS <= times) & (times < FIRST_RGB_NS + CLIP_NS)
+        times_in_window.append(times[inside])
+        values_in_window.append(values.reshape(-1, channels)[inside, CHANNEL])
+    if not times_in_window:
+        return np.empty(0, dtype=np.int64), np.empty(0, dtype=np.int64)
+    return np.concatenate(times_in_window), np.concatenate(values_in_window).astype(np.int64)
+
+
+def _offline_audio(fixture):
+    from projectaria_tools.core.data_provider import create_vrs_data_provider
+
+    provider = create_vrs_data_provider(str(fixture))
+    if provider is None:
+        raise ValueError("Aria Tools could not open the pinned callback fixture.")
+    mic = provider.get_stream_id_from_label("mic")
+    config = provider.get_audio_configuration(mic)
+    assert (config.num_channels, config.sample_rate, config.sample_format) == (8, RATE, 5)
+    packets = []
+    for index in range(provider.get_num_data(mic)):
+        audio, record = provider.get_audio_data_by_index(mic, index)
+        assert audio.max_amplitude == 32767
+        packets.append(
+            (
+                int(config.num_channels),
+                np.array(record.capture_timestamps_ns, dtype=np.int64, copy=True),
+                np.array(audio.data, copy=True),
+                int(audio.max_amplitude),
+                record.audio_muted,
+            )
+        )
+    return _selected_audio(packets)
+
+
+def _rms_dbfs_pcm16(samples):
+    rms = float(np.sqrt(np.mean((samples.astype(float) / 32768) ** 2)))
+    return round(20 * math.log10(rms), 1) if rms else None
+
+
+def _sample_comparison(candidate, reference):
+    delta = candidate - reference
+    return {
+        "rms_dbfs": _rms_dbfs_pcm16(candidate),
+        "matches_offline_exactly": bool(np.array_equal(candidate, reference)),
+        "samples_different": int(np.count_nonzero(delta)),
+        "max_delta_lsb": int(np.max(np.abs(delta))),
+        "rms_delta_lsb": round(float(np.sqrt(np.mean(delta.astype(float) ** 2))), 4),
+    }
+
+
 def _probe_sdk(fixture):
     """Observe the exact native callback payloads without using the field adapter."""
     from aria import sdk_gen2
@@ -76,14 +135,7 @@ def _probe_sdk(fixture):
         (channels, times.size, values.size, scale, bool(muted))
         for channels, times, values, scale, muted in packets
     )
-    selected_times, selected_values = [], []
-    for channels, times, values, scale, muted in packets:
-        if channels != 8 or scale != 32767 or muted or values.shape != (8 * times.size,):
-            continue
-        inside = (FIRST_RGB_NS <= times) & (times < FIRST_RGB_NS + CLIP_NS)
-        selected_times.append(times[inside])
-        selected_values.append(values.reshape(-1, channels)[inside, CHANNEL])
-    actual = np.concatenate(selected_times) if selected_times else np.empty(0, dtype=np.int64)
+    actual, samples = _selected_audio(packets)
     if (
         not frames
         or frames[0] != FIRST_RGB_NS
@@ -97,10 +149,13 @@ def _probe_sdk(fixture):
             f"RGB count={len(frames)}, selected audio samples={actual.size}, "
             f"(channels, timestamps, decoded values, amplitude scale, muted) counts={dict(shapes)}."
         )
-    samples = np.concatenate(selected_values).astype(float) / 32768
-    rms = float(np.sqrt(np.mean(samples**2)))
-    if not rms:
-        raise ValueError("The pinned native microphone callback window decoded as silence.")
+    offline_times, offline_samples = _offline_audio(fixture)
+    if not np.array_equal(actual, offline_times):
+        raise ValueError(
+            "Native replay and the offline reader returned different clip timestamps."
+        )
+    if not np.any(samples) or not np.any(offline_samples):
+        raise ValueError("A pinned audio decoder returned silence for the microphone window.")
     return {
         "rgb_callbacks": len(frames),
         "audio_callbacks": len(packets),
@@ -108,7 +163,20 @@ def _probe_sdk(fixture):
         "audio_first_device_ns": int(actual[0]),
         "audio_last_device_ns": int(actual[-1]),
         "audio_samples": int(actual.size),
-        "native_channel_rms_dbfs": round(20 * math.log10(rms), 1),
+        "reported_amplitude_scales": sorted({scale for _, _, _, scale, _ in packets}),
+        "native_channel_rms_dbfs": _rms_dbfs_pcm16(samples),
+        "audio_scale_diagnostic": {
+            "max_abs_callback_all_packets": max(
+                int(np.max(np.abs(values.astype(np.int64))))
+                for _, _, values, _, _ in packets
+                if values.size
+            ),
+            "max_abs_callback_channel_window": int(np.max(np.abs(samples))),
+            "max_abs_offline_channel_window": int(np.max(np.abs(offline_samples))),
+            "offline_rms_dbfs": _rms_dbfs_pcm16(offline_samples),
+            "identity": _sample_comparison(samples, offline_samples),
+            "shift_right_16": _sample_comparison(samples >> 16, offline_samples),
+        },
     }
 
 
@@ -286,6 +354,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture", type=Path, default=os.environ.get("AITWIN_ARIA_GEN2_VRS"))
     parser.add_argument("--output", type=Path, help="write the metadata-only JSON receipt")
+    parser.add_argument(
+        "--probe", action="store_true", help="compare SDK callback and offline PCM without saving"
+    )
     parser.add_argument("--probe-sdk", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.fixture is None:
@@ -303,6 +374,7 @@ def main():
         print(json.dumps(_probe_sdk(fixture)))
         return
 
+    scale_verified = False
     with tempfile.TemporaryDirectory(prefix="aitwin-aria-callbacks-") as temp:
         folder = Path(temp)
         native = _json_result(
@@ -317,7 +389,8 @@ def main():
             "The pinned SDK callback probe",
             cwd=folder,
         )
-        checks = verify(fixture, folder, native)
+        scale_verified = native["reported_amplitude_scales"] == [32767]
+        checks = verify(fixture, folder, native) if scale_verified and not args.probe else {}
     report = {
         "runtime": {
             "os": platform.system(),
@@ -334,6 +407,8 @@ def main():
         with args.output.open("x", encoding="utf-8") as stream:
             stream.write(result + "\n")
     print(result)
+    if not args.probe and not scale_verified:
+        raise ValueError("The callback PCM scale differs from the verifier's current contract.")
 
 
 if __name__ == "__main__":

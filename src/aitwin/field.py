@@ -335,13 +335,16 @@ def _retract(report, saved_slots=()):
     report["completed"] = len(saved_slots)
     for index, slot in enumerate(report.get("slots", ())):
         slot.pop("reason", None)
-        if index not in saved_slots and slot["status"] in {
-            "started",
-            "encoding",
-            "completed",
-            "incomplete",
-        }:
-            slot["status"] = "retracted"
+        if index not in saved_slots:
+            for key in (
+                "rgb_offset_ns",
+                "audio_last_offset_ns",
+                "aria_clip_start_us",
+                "aria_clip_end_us",
+            ):
+                slot.pop(key, None)
+            if slot["status"] in {"started", "encoding", "completed", "incomplete"}:
+                slot["status"] = "retracted"
 
 
 def _capture_report(offsets):
@@ -612,7 +615,10 @@ def review_session(args, vault):
     if getattr(args, "bystander_control", False):
         from .field_control import BystanderControl, FieldVeto
 
-        with BystanderControl(mode=plan.mode) as control:
+        mode = plan.mode
+        if plan.aria is not None:
+            mode = "aria_replay" if plan.aria.replay is not None else "aria"
+        with BystanderControl(mode=mode) as control:
             try:
                 control.set_phase("ready")
                 return _run_session(args, vault, plan, count, control)
@@ -630,7 +636,12 @@ def _run_session(args, vault, plan, count, control=None):
                 "Replay the selected local recording through the Aria RGB and microphone callbacks."
             )
         else:
-            print("The selected Aria glasses will stream RGB and microphone data over USB.")
+            print(
+                f"The selected glasses will activate streaming profile {plan.aria.profile!r} over USB."
+            )
+            print(
+                "HumanAI receives RGB and microphone callbacks. Confirm consent for the sensors in this profile."
+            )
     elif plan.mode != "audio":
         print(f"Camera {plan.camera} will be active during the session.")
     if plan.aria is None and plan.mode != "image":
@@ -658,6 +669,7 @@ def _run_session(args, vault, plan, count, control=None):
     aria_status = report.get("aria_source_status")
     if aria_status in {"live_starting", "live_started", "live_stop_unconfirmed"}:
         print("Host capture ended. Check the glasses and stop any active stream.")
+        return {**report, "saved_ids": [], "slot_ids": {}, "quit": True}
     elif aria_status == "live_stopped":
         print("The glasses confirmed that streaming stopped. Device worker closed.")
     else:

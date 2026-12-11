@@ -11,14 +11,16 @@ import sys
 import tempfile
 import time
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 from hashlib import file_digest
 from importlib.metadata import version
 from pathlib import Path
 from shutil import copyfile
 from threading import Event
+from zipfile import ZipFile
 
 import numpy as np
+from PIL import Image
 from verify_aria_gen2 import FIXTURE_SHA256
 
 from aitwin.audio_memory import descriptor_from
@@ -286,7 +288,7 @@ def _probe_transport(fixture):
     return {"decoded": decoded, "audio_packets": len(audio_packets), "source_status": statuses}
 
 
-def _field(fixture, vault, answers, *, speed, cwd, uses="recall"):
+def _owner_command(vault, args, marker, *, cwd, answers=()):
     return _json_result(
         [
             sys.executable,
@@ -295,6 +297,19 @@ def _field(fixture, vault, answers, *, speed, cwd, uses="recall"):
             "--vault",
             str(vault),
             "--password-stdin",
+            *args,
+        ],
+        marker,
+        f"The owner {args[0]} command",
+        cwd=cwd,
+        input_text="\n".join((PASSWORD, *answers, "")),
+    )
+
+
+def _field(fixture, vault, answers, *, speed, cwd, uses="recall"):
+    return _owner_command(
+        vault,
+        [
             "session",
             "--aria-replay",
             str(fixture),
@@ -320,9 +335,8 @@ def _field(fixture, vault, answers, *, speed, cwd, uses="recall"):
             uses,
         ],
         "saved_ids",
-        "The field replay process",
         cwd=cwd,
-        input_text="\n".join((PASSWORD, *answers, "")),
+        answers=answers,
     )
 
 
@@ -369,6 +383,165 @@ def _record_features(record, native):
     return features
 
 
+def _verify_owner_workflow(vault, saved_id, native, cwd):
+    journey_args = [
+        "journey",
+        DESCRIPTION,
+        "--context",
+        "Compare capture patterns",
+        "--limit",
+        "2",
+    ]
+    recall_args = [*journey_args, "--purpose", "recall"]
+    render_args = ["--size", "64", "--seed", "41"]
+    assert _owner_command(vault, recall_args, "assistance", cwd=cwd)["assistance"][
+        "evidence_ids"
+    ] == [saved_id]
+    denied_png = cwd / "recall-only.png"
+    try:
+        _owner_command(
+            vault,
+            [*journey_args, *render_args, "--output", str(denied_png)],
+            "generation",
+            cwd=cwd,
+        )
+    except ValueError as error:
+        assert "No eligible, weighted visual experience" in str(error), error
+    else:
+        raise AssertionError("A recall-only observation authorized image creation.")
+    assert not denied_png.exists()
+
+    _owner_command(
+        vault, ["edit", saved_id, "--use", "recall", "--use", "create"], "updated", cwd=cwd
+    )
+    comparator = cwd / "synthetic-comparator.png"
+    with Image.new("RGB", (64, 64), (255, 0, 255)) as image:
+        image.save(comparator)
+    anchor = datetime.fromisoformat(ANCHOR)
+    comparator_id = _owner_command(
+        vault,
+        [
+            "capture",
+            "--image",
+            str(comparator),
+            "--description",
+            DESCRIPTION,
+            "--at",
+            (anchor + timedelta(minutes=1)).isoformat(),
+            "--visual-memory",
+            "--use",
+            "recall",
+            "--use",
+            "create",
+            "--accept",
+        ],
+        "id",
+        cwd=cwd,
+    )["id"]
+    comparator_record = _owner_command(vault, ["show", comparator_id], "id", cwd=cwd)
+    both_ids = {saved_id, comparator_id}
+    offer = _owner_command(vault, journey_args, "assistance", cwd=cwd)["assistance"]
+    pair_ids = [item["source"]["id"] for item in offer["alternatives"]]
+    assert set(pair_ids) == both_ids
+    taught = _owner_command(
+        vault,
+        [*journey_args, "--teach"],
+        "comparison",
+        cwd=cwd,
+        answers=(str(pair_ids.index(saved_id) + 1),),
+    )
+    comparison_id = taught["comparison"]
+
+    packet_path = cwd / "matched-pair.zip"
+    pair = _owner_command(
+        vault,
+        ["contrast", *journey_args[1:], *render_args, "--output", str(packet_path)],
+        "images",
+        cwd=cwd,
+    )["images"]
+    variants = {row["condition"]: row for row in pair.values()}
+    assert set(variants) == {"baseline", "personal"}
+    baseline, personal = variants["baseline"], variants["personal"]
+    assert set(baseline["generation"]["evidence_ids"]) == both_ids
+    assert set(personal["generation"]["evidence_ids"]) == both_ids
+    assert (
+        personal["generation"]["weights"][saved_id] > baseline["generation"]["weights"][saved_id]
+    )
+    assert comparison_id in {
+        item["comparison_id"] for row in personal["ranking"] for item in row["feedback"]
+    }
+    patterns = {}
+    with ZipFile(packet_path) as packet:
+        assert set(packet.namelist()) == set(pair)
+        for name, variant in pair.items():
+            with packet.open(name) as image_file:
+                assert file_digest(image_file, "sha256").hexdigest() == variant["sha256"]
+            with packet.open(name) as image_file, Image.open(image_file) as image:
+                assert image.format == "PNG" and image.size == (64, 64)
+                patterns[variant["condition"]] = np.array(image)
+    assert personal["sha256"] != baseline["sha256"]
+    assert not np.array_equal(patterns["personal"], patterns["baseline"])
+
+    end_ns = native["audio_last_device_ns"] - native["rgb_first_device_ns"]
+    last = anchor + timedelta(microseconds=(end_ns + 999) // 1000)
+    tail_start = anchor + timedelta(microseconds=end_ns // 1000)
+    assert tail_start > anchor
+    withdraw_args = [
+        "withdraw",
+        "--since",
+        tail_start.isoformat(),
+        "--before",
+        (last + timedelta(microseconds=1)).isoformat(),
+        "--revoke",
+        "create",
+    ]
+    before_preview = _snapshot(vault)
+    preview = _owner_command(vault, withdraw_args, "confirmation", cwd=cwd)
+    (target,) = preview["targets"]
+    assert target["id"] == saved_id and target["last_sample_at"] == last.isoformat()
+    assert preview["status"] == "preview" and preview["uncertain"] == []
+    assert preview["dependent_comparison_ids"] == [comparison_id]
+    assert _snapshot(vault) == before_preview
+    receipt = _owner_command(
+        vault, [*withdraw_args, "--confirm", preview["confirmation"]], "changed_ids", cwd=cwd
+    )
+    assert receipt["status"] == "applied" and receipt["changed_ids"] == [saved_id]
+    assert (
+        receipt["removed_comparison_ids"] == [comparison_id] and receipt["unresolved_ids"] == []
+    )
+    assert (
+        set(
+            _owner_command(vault, recall_args, "assistance", cwd=cwd)["assistance"][
+                "evidence_ids"
+            ]
+        )
+        == both_ids
+    )
+    remaining = {row["id"]: row for row in _snapshot(vault)[1]}
+    assert set(remaining) == both_ids and remaining[saved_id]["uses"] == ["recall"]
+    assert remaining[comparator_id] == comparator_record
+
+    after_png = cwd / "after-withdrawal.png"
+    after = _owner_command(
+        vault,
+        [*journey_args, *render_args, "--output", str(after_png)],
+        "generation",
+        cwd=cwd,
+    )
+    assert after["generation"]["evidence_ids"] == [comparator_id]
+    assert after["assistance"]["evidence_ids"] == [comparator_id]
+    assert not any(row["feedback"] for row in after["assistance"]["ranking"])
+    with Image.open(after_png) as image:
+        assert image.format == "PNG" and image.size == (64, 64)
+        assert image.getextrema() == ((255, 255), (0, 0), (255, 255))
+    return {
+        "recall_only_capture_denied_creation": True,
+        "owner_choice_increased_capture_weight_and_changed_matched_png": True,
+        "audio_tail_withdrawal_removed_capture_grant_and_dependent_choice": True,
+        "withdrawn_capture_remained_recallable_and_unrelated_creation_survived": True,
+    }
+
+
 def verify(fixture, folder, native):
     path = folder / "replay.vault"
     with Vault.create(path, PASSWORD):
@@ -412,6 +585,11 @@ def verify(fixture, folder, native):
     assert set(folder.iterdir()) == {path, paced_path, renamed}, (
         "Unexpected output file in replay workspace."
     )
+    with tempfile.TemporaryDirectory(dir=folder, prefix="assistance-") as temp:
+        assistance = _verify_owner_workflow(path, id_saved, native, Path(temp))
+    withdrawn_state = _snapshot(path)
+    replayed = _field(renamed, path, ("START", "s"), speed=0, cwd=folder, uses="create")
+    assert replayed["saved_ids"] == [id_saved] and _snapshot(path) == withdrawn_state
     return {
         "start_declined_without_save": True,
         "review_declined_without_save": True,
@@ -419,7 +597,9 @@ def verify(fixture, folder, native):
         "device_time_fields_match_sdk_callbacks": True,
         "paced_and_unpaced_descriptors_match": True,
         "renamed_source_preserved_owner_approval": True,
+        "renamed_source_could_not_restore_withdrawn_grant": True,
         "no_raw_media_retained": True,
+        **assistance,
     }
 
 

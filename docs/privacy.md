@@ -11,8 +11,24 @@
 | Output | An owner can inspect cited text and produce a PNG. The displayed brief and CLI JSON can disclose personal text. A generated image may reveal recognizable details. A recipient can keep an exported copy. |
 | Correction and withdrawal | Edits preserve the record ID. Future CLI and desktop queries rebuild from the current vault. Revoking creation permission removes the record from creation training, eligibility and prompts. Forgetting removes it from the active records. Existing backups, external source files, exported outputs and caller-held snapshots have independent lifetimes. |
 | Backup | The backup command uses SQLite's consistent snapshot API and creates a new encrypted file. Record IDs, passphrase and previously granted permissions travel with that snapshot. Restore by opening the backup as a vault. |
+| Transfer | Rekeying authenticates the source and creates a vault encrypted with a fresh salt and the chosen passphrase. Observation IDs, consent grants, activity comparisons and replay provenance travel with the copy. |
 
 A personal model here consists of the owner's encrypted observations, purpose grants and reactions plus the public learning rule. The owner can reproduce the fitted model by opening the vault on another machine with the same software and optional encoder revision. A backup of the vault transfers the personal training state. The optional pretrained models can be provisioned separately.
+
+## Copy a vault under a new passphrase
+
+Use the desktop action **Copy with a new passphrase** or run the following command. Open your current vault, then enter and repeat the passphrase for the new file. Choose a different passphrase when replacing an exposed one.
+
+```sh
+uv run aitwin --vault owner.vault rekey portable.vault
+uv run aitwin --vault portable.vault list
+```
+
+The command verifies the contents from one source snapshot and re-encrypts the records and inventory into a new file. The original and older backups keep their original credentials and copies of the observations. A later withdrawal applies to the vault where you confirm it. The owner who receives the new copy can recall, create, replay and withdraw using the same record IDs. Install any selected local encoder or generator on the destination device as needed.
+
+For scripted rehearsal, `--password-stdin` reads the current passphrase, new passphrase and repeated new passphrase as three separate lines. Pass those values through a private input stream. The receipt contains the destination path.
+
+Run `uv run --locked python scripts/verify_rekey.py` to reproduce a synthetic transfer. The new copy recognized replays of both audiovisual observations and generated the same PNG with the recorded choice, cue and seed. A creation withdrawal in the new vault removed its dependent choice and preserved both recall grants. The original and backup still generated the same image. [Verification results](../research/rekey-results.json)
 
 ## Withdraw an interval after review
 

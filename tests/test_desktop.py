@@ -64,6 +64,66 @@ def test_concurrent_edit_requires_review_before_saving_scene(participant, tmp_pa
     assert out.is_file()
 
 
+def test_copy_under_new_passphrase_preserves_active_vault_and_unsaved_draft(
+    participant, tmp_path, monkeypatch
+):
+    ui = participant.session
+    source = tmp_path / "participant.db"
+    destination = tmp_path / "portable.db"
+    saved = desktop.capture.observation("Saved memory", uses=["recall"])
+    uid = ui.vault.add(saved)
+    ui.load_draft(desktop.capture.observation("Draft being edited"))
+    ui.description.insert("end", " here")
+    draft = ui._form()
+    dialogs = []
+    errors = []
+    monkeypatch.setattr(
+        desktop.messagebox, "showerror", lambda title, message, **kw: errors.append(message)
+    )
+
+    def invoke(path, answers):
+        def choose_path(**options):
+            assert options["confirmoverwrite"] is False and options["parent"] is ui
+            return path
+
+        def ask(_title, label, **options):
+            assert options["show"] == "*" and options["parent"] is ui
+            dialogs.append(label)
+            return answers.pop(0)
+
+        monkeypatch.setattr(desktop.filedialog, "asksaveasfilename", choose_path)
+        monkeypatch.setattr(desktop.simpledialog, "askstring", ask)
+        ui.copy_button.invoke()
+        assert not answers
+        assert ui is participant.session and ui._form() == draft
+        assert not participant.password.get() and ui.vault.get(uid) == {**saved, "id": uid}
+
+    invoke("", [])
+    assert not dialogs
+    for answers in ([None], ["new secret", None], [""], ["left", "right"]):
+        invoke(str(destination), answers)
+        assert not destination.exists()
+    assert errors == [
+        "Enter a nonempty passphrase for the vault copy.",
+        "The passphrases must match.",
+    ]
+    errors.clear()
+    invoke(str(source), [])
+    assert errors == ["Choose an unused filename for the vault copy."]
+    errors.clear()
+    invoke(str(destination), ["new secret", "new secret"])
+    assert not errors and str(destination) in ui.status.get()
+    assert "new secret" not in ui.status.get()
+    with (
+        desktop.Vault.open(destination, "new secret") as copy,
+        desktop.Vault.open(source, "owner") as original,
+    ):
+        assert copy.records() == original.records() == [{**saved, "id": uid}]
+    for path, wrong in [(source, "new secret"), (destination, "owner")]:
+        with pytest.raises(ValueError, match="authentication"):
+            desktop.Vault.open(path, wrong)
+
+
 def _poll_now(ui):
     ui.after_cancel(ui.poll)
     ui.poll = ui.after(0, ui._check_library)

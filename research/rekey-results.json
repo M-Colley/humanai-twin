@@ -1,0 +1,17 @@
+{
+  "protocol": "synthetic-cli-rekey-v1",
+  "observations": 2,
+  "retained_comparisons_before_withdrawal": 1,
+  "replayed_slots_after_rekey": 2,
+  "generated_png": {
+    "size": 128,
+    "seed": 773,
+    "sha256": "6b235c6095bfc3de865e6e35364939854c0da9f6ab02a506139a58c351b85475"
+  },
+  "mismatched_confirmation_left_no_file": true,
+  "existing_destination_preserved": true,
+  "cross_passphrase_attempts_rejected": 3,
+  "record_contents_and_generation_matched": true,
+  "new_vault_withdrawal_preserved_recall": true,
+  "original_and_archive_retained_generation": true
+}

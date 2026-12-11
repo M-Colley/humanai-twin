@@ -1,6 +1,7 @@
 """Event-time slices for retrieval and prospective research comparisons."""
 
 from datetime import UTC, datetime, timedelta
+from typing import NamedTuple
 
 
 def is_preference_event(row):
@@ -18,11 +19,6 @@ def _instant(value):
     if stamp.utcoffset() is None:
         raise ValueError("Include a UTC offset for timeline boundaries and event timestamps.")
     return stamp.astimezone(UTC)
-
-
-def _end(row, start):
-    last, _ = _withdrawal_end(row, start)
-    return last or start
 
 
 def select_history(records, *, since=None, before=None, modality=None):
@@ -212,42 +208,109 @@ def timeline(records):
     )
 
 
+class _CaptureWindow(NamedTuple):
+    earliest_start: datetime
+    latest_start: datetime
+    earliest_end: datetime
+    latest_end: datetime
+
+
+def _capture_window(row):
+    """Return finite wall-time bounds for both endpoints, if supported by the record."""
+    start = _stored_instant(row.get("occurred_at"))
+    error, _ = _wall_time_error(row)
+    if start is None or error is None:
+        return None
+    end, _ = _withdrawal_end(row, start)
+    bounds = (*_time_bounds(start, error), *_time_bounds(end, error))
+    return _CaptureWindow(*bounds) if None not in bounds else None
+
+
+def _closest(candidates, anchor, *, before):
+    if not candidates:
+        return []
+    # All candidates on one side use the same anchor endpoint. Rank their endpoints
+    # directly so uncertainty in that shared anchor cannot introduce spurious ties.
+    if before:
+        cutoff = max(bounds.earliest_end for bounds, _ in candidates)
+        gaps = (
+            (
+                anchor.earliest_start - bounds.latest_end,
+                anchor.latest_start - bounds.earliest_end,
+                row,
+            )
+            for bounds, row in candidates
+            if bounds.latest_end >= cutoff
+        )
+    else:
+        cutoff = min(bounds.latest_start for bounds, _ in candidates)
+        gaps = (
+            (
+                bounds.earliest_start - anchor.latest_end,
+                bounds.latest_start - anchor.earliest_end,
+                row,
+            )
+            for bounds, row in candidates
+            if bounds.earliest_start <= cutoff
+        )
+    closest = []
+    for lower, upper, row in gaps:
+        entry = {
+            "id": row["id"],
+            "occurred_at": row["occurred_at"],
+            "description": row["description"],
+        }
+        if lower == upper:
+            entry["gap_seconds"] = lower.total_seconds()
+        else:
+            entry["minimum_gap_seconds"] = lower.total_seconds()
+            entry["maximum_gap_seconds"] = upper.total_seconds()
+        closest.append(entry)
+    return closest
+
+
 def neighbors(records, anchor_ids, seconds):
-    """Find the nearest recall-permitted observations on each side of an event interval."""
+    """Find plausibly nearest permitted observations with a guaranteed direction and gap."""
     if type(seconds) is not int or not 1 <= seconds <= 86400:
         raise ValueError("Choose a temporal window of 1 to 86400 seconds.")
+    window = timedelta(seconds=seconds)
     intervals = {}
     for row in records:
         if is_preference_event(row) or "recall" not in row.get("uses", ()):
             continue
-        start = _instant(row["occurred_at"])
-        end = _end(row, start)
-        intervals[row["id"]] = (start, end, row)
+        bounds = _capture_window(row)
+        if bounds is not None:
+            intervals[row["id"]] = bounds, row
     results = []
-    for anchor in anchor_ids:
-        start, end, _ = intervals[anchor]
-        closest = {"before": [], "after": []}
-        for uid, (left, right, row) in intervals.items():
-            if uid == anchor:
-                continue
-            if right < start:
-                direction, gap = "before", (start - right).total_seconds()
-            elif left > end:
-                direction, gap = "after", (left - end).total_seconds()
-            else:
-                continue
-            group = closest[direction]
-            if gap > seconds or (group and gap > group[0]["gap_seconds"]):
-                continue
-            if group and gap < group[0]["gap_seconds"]:
-                group.clear()
-            group.append(
+    for anchor_id in anchor_ids:
+        if anchor_id not in intervals:
+            results.append(
                 {
-                    "id": uid,
-                    "occurred_at": row["occurred_at"],
-                    "gap_seconds": gap,
-                    "description": row["description"],
+                    "anchor_id": anchor_id,
+                    "before": [],
+                    "after": [],
+                    "timing_unavailable": True,
                 }
             )
-        results.append({"anchor_id": anchor, **closest})
+            continue
+        anchor, _ = intervals[anchor_id]
+        before, after = [], []
+        for uid, (candidate, row) in intervals.items():
+            if uid == anchor_id:
+                continue
+            if candidate.latest_end < anchor.earliest_start:
+                gap = anchor.latest_start - candidate.earliest_end
+                if gap <= window:
+                    before.append((candidate, row))
+            elif candidate.earliest_start > anchor.latest_end:
+                gap = candidate.latest_start - anchor.earliest_end
+                if gap <= window:
+                    after.append((candidate, row))
+        results.append(
+            {
+                "anchor_id": anchor_id,
+                "before": _closest(before, anchor, before=True),
+                "after": _closest(after, anchor, before=False),
+            }
+        )
     return results

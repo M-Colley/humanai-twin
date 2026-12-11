@@ -127,6 +127,84 @@ def test_recall_reports_neighbor_ties_gaps_and_omits_overlapping_future_detail()
     ] == [{"anchor_id": "anchor", "before": [], "after": []}]
 
 
+def _timed_episode(text, second, *, error=0, basis="calibrated_device_anchor", uses=("recall",)):
+    return observation(
+        text,
+        occurred_at=f"2026-01-01T12:00:{second}Z",
+        modality="episode",
+        encoder="aria-rgb-mic+owner",
+        uses=uses,
+        features={
+            "aria_wall_time_basis": basis,
+            "aria_wall_time_uncertainty_us": error,
+            "aria_coverage_us": 0,
+        },
+    )
+
+
+def test_recall_neighbors_require_proven_order_and_the_entire_gap_in_window(tmp_path):
+    with Vault.create(tmp_path / "owner", "test") as vault:
+        anchor, _, host, after, private = vault.add_many(
+            [
+                _timed_episode("Oak at the path", "10", error=1_000_000),
+                _timed_episode("Raven above the bench", "10.500000", error=1_000_000),
+                _timed_episode("Kite in the sky", "11", basis="first_rgb_host_receipt"),
+                _timed_episode("Entering the meadow", "13", error=200_000),
+                _timed_episode("Private path marker", "12.500000", uses=("create",)),
+            ]
+        )
+        live = LiveTwin(vault)
+
+        def recall(query, seconds):
+            return live.current().assist(
+                query, "the walk", purpose="recall", around_seconds=seconds
+            )
+
+        narrow = recall("oak", 4)
+        assert narrow["evidence_ids"] == [anchor]
+        assert narrow["temporal_context"] == [{"anchor_id": anchor, "before": [], "after": []}]
+        wider = recall("oak", 5)
+        assert wider["temporal_context"][0]["after"] == [
+            {
+                "id": after,
+                "occurred_at": "2026-01-01T12:00:13+00:00",
+                "minimum_gap_seconds": 1.8,
+                "maximum_gap_seconds": 4.2,
+                "description": "Entering the meadow",
+            }
+        ]
+        assert private not in str(wider)
+        untimed = recall("kite", 5)
+        assert untimed["evidence_ids"] == [host]
+        assert untimed["temporal_context"] == [
+            {
+                "anchor_id": host,
+                "before": [],
+                "after": [],
+                "timing_unavailable": True,
+            }
+        ]
+
+
+def test_recall_neighbors_keep_every_plausibly_closest_bounded_candidate():
+    rows = [
+        {"id": "anchor", **_timed_episode("Oak at the path", "10", error=250_000)},
+        {"id": "one", **_timed_episode("Raven above the bench", "09", error=200_000)},
+        {"id": "two", **_timed_episode("Kite in the sky", "08.750000", error=200_000)},
+        {
+            "id": "anchor-only-overlap",
+            **_timed_episode("A quiet pond", "08.500000", error=200_000),
+        },
+        {"id": "farther", **_timed_episode("Entering the meadow", "08.200000", error=100_000)},
+    ]
+    result = Twin(rows).assist("oak", "the walk", purpose="recall", around_seconds=5)
+    before = result["temporal_context"][0]["before"]
+    assert [(r["id"], r["minimum_gap_seconds"], r["maximum_gap_seconds"]) for r in before] == [
+        ("one", 0.55, 1.45),
+        ("two", 0.8, 1.7),
+    ]
+
+
 def test_owner_comparison_expires_retracts_and_stale_offer_is_refused(tmp_path, monkeypatch):
     with Vault.create(tmp_path / "db", "test") as vault:
         left = vault.add(event("forest pine"))

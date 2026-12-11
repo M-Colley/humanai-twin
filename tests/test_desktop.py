@@ -419,3 +419,38 @@ def test_activity_recovers_a_distinct_encounter_from_nearby_repeats(participant)
     panel.group_repeats.set(False)
     panel.run()
     assert later not in panel.brief["evidence_ids"]
+
+
+def test_activity_shows_a_gap_range_or_unavailable_time_for_nearby_recall(participant):
+    ui = participant.session
+    cases = [
+        ("Oak observed", "10", "calibrated_device_anchor", 1_000_000),
+        ("Raven observed", "10.500000", "calibrated_device_anchor", 1_000_000),
+        ("Meadow observed", "13", "calibrated_device_anchor", 200_000),
+        ("Kite observed", "11", "first_rgb_host_receipt", None),
+    ]
+    for description, seconds, basis, error in cases:
+        ui.vault.add(
+            desktop.capture.observation(
+                description,
+                occurred_at=f"2026-01-01T12:00:{seconds}Z",
+                uses=["recall"],
+                features={
+                    "aria_wall_time_basis": basis,
+                    "aria_wall_time_uncertainty_us": error,
+                    "aria_coverage_us": 0,
+                },
+            )
+        )
+    panel = ui.activity
+    panel.context.set("remembering walks")
+    panel.neighbors.set(True)
+    panel.query.set("oak")
+    panel.run()
+    output = panel.output.get("1.0", "end")
+    assert "1.8 to 4.2 s after" in output and "Meadow observed" in output
+    assert "Raven observed" not in output
+    panel.query.set("kite")
+    panel.run()
+    output = panel.output.get("1.0", "end")
+    assert "Kite observed" in output and "No verified time span" in output

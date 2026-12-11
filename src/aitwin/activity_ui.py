@@ -280,10 +280,16 @@ class ActivityPanel(ttk.Frame):
             count = repeats["suppressed_before_cutoff"]
             lines.append(f"Grouped {count} nearby repeat matches while ranking.")
         for event in result.get("temporal_context", []):
+            if event.get("timing_unavailable"):
+                lines.append(f"No verified time span for nearby recall [{event['anchor_id']}].")
             for direction in ("before", "after"):
                 for neighbor in event[direction]:
+                    if "gap_seconds" in neighbor:
+                        gap = f"{neighbor['gap_seconds']:g}"
+                    else:
+                        gap = f"{neighbor['minimum_gap_seconds']:g} to {neighbor['maximum_gap_seconds']:g}"
                     lines.append(
-                        f"{neighbor['gap_seconds']:g} s {direction} {event['anchor_id']}: "
+                        f"{gap} s {direction} {event['anchor_id']}: "
                         f"{neighbor['description']} [{neighbor['id']}]"
                     )
         for hit in result["ranking"]:

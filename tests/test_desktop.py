@@ -149,6 +149,25 @@ def test_activity_rebuilds_on_query_after_external_withdrawal(participant, tmp_p
     assert activity.brief["evidence_ids"] == []
 
 
+def test_forget_confirms_one_displayed_revision(participant, tmp_path, monkeypatch):
+    ui = participant.session
+    uid = ui.vault.add(desktop.capture.observation("Old description"))
+    ui.refresh()
+    ui.tree.selection_set(uid)
+
+    def confirm_after_external_edit(*args, **kwargs):
+        with desktop.Vault.open(tmp_path / "participant.db", "owner") as other:
+            other.replace(uid, desktop.capture.observation("Corrected description"))
+        return True
+
+    monkeypatch.setattr(desktop.messagebox, "askyesno", confirm_after_external_edit)
+    with pytest.raises(ValueError, match="Review the current record"):
+        ui.forget()
+    assert ui.vault.get(uid)["description"] == "Corrected description"
+    assert ui.tree.selection() == (uid,)
+    assert ui.tree.set(uid, "description") == "Corrected description"
+
+
 @pytest.mark.parametrize("entry", ["just_saved", "review_legacy"])
 def test_poll_clears_open_editor_after_remote_forget(participant, tmp_path, entry):
     ui = participant.session

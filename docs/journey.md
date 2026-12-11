@@ -46,6 +46,14 @@ The selector considers matching observations in their final feedback-adjusted or
 
 Run `uv run --locked python scripts/verify_recall_groups.py` to test three cues in a synthetic owner history with repeated captures, distinct same-day and next-day encounters and changes to recall permission. In the 65,929-observation run, the ordinary command filled its first three slots with repeats for each cue. Grouping exposed all three encounters. After withdrawing recall permission from one encounter, both remaining encounters were available in the reopened vault. Pass `--background 65536` to reproduce this catalog size. [Synthetic results](../research/recall-groups-results.json)
 
+## Review an older record
+
+Open the desktop **Library** to see the most recently saved records. Each page shows up to 100 records in save order. **Newer**, **Older** and **Go to page** move through the history. A backdated note appears at the top when first saved. Its displayed time still describes the recorded event.
+
+Select a row and choose **Review selected**, or paste a cited record ID into **Review by ID**. Paging preserves your open draft. If another connection forgets the record you are editing, the desktop clears that draft when it refreshes. **Forget selected** applies to the revision displayed when you open the confirmation. After another connection changes the vault, review the refreshed record before confirming again.
+
+Researchers can run `uv run --locked python scripts/verify_library_pages.py` in a graphical session to reproduce these actions with synthetic data.
+
 ## What the personal model learns
 
 The retrieval model screens sources for the requested purpose and cue. A paired logistic model learns from comparisons in the named activity. Its inputs combine word and phrase features with an optional 122-dimensional appearance vector. The model can score an unseen episode that resembles earlier alternatives. It scores candidates in batches of 64 and stops when the largest possible remaining score cannot improve the result. This preserves the preferred source among arbitrarily many equally relevant text matches. Older decisions receive less weight with a half-life of 30 days. This decay constant is an experimental choice. The ranking trace identifies the strongest contributing decisions for each selected source. [Controlled transfer and reversal tests](workflow-evaluation.md)

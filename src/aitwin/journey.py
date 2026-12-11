@@ -8,6 +8,7 @@ from . import capture
 from .episodes import ReviewSplit, review
 from .images import save_generated_png
 from .preferences import comparison, instant
+from .replay_policy import overlaps_block
 from .vault import ReplayOverlapError
 from .workflow import LiveTwin
 
@@ -16,11 +17,29 @@ def replay(
     manifest, *, visual_memory=False, audio_memory=False, vision_model=None, speech_model=None
 ):
     """Stream a study's chronological JSON Lines manifest into unapproved memory drafts."""
+    for _, draft in _indexed_replay(
+        manifest,
+        visual_memory=visual_memory,
+        audio_memory=audio_memory,
+        vision_model=vision_model,
+        speech_model=speech_model,
+    ):
+        yield draft
+
+
+def _indexed_replay(
+    manifest, *, visual_memory, audio_memory, vision_model, speech_model, blocked=(), skipped=None
+):
     manifest = Path(manifest).resolve()
     previous = None
+    slot = -1
     with manifest.open(encoding="utf-8-sig") as f:
         for n, line in enumerate(f, 1):
             if not line.strip():
+                continue
+            slot += 1
+            if overlaps_block(blocked, slot, slot):
+                skipped()
                 continue
             try:
                 item = json.loads(line)
@@ -78,7 +97,7 @@ def replay(
                     tags=item.get("tags", []),
                     reaction=item.get("reaction", "unspecified"),
                 )
-                yield capture.observation(**draft)
+                yield slot, capture.observation(**draft)
             except (KeyError, TypeError, ValueError, OSError) as exc:
                 raise ValueError(f"Manifest line {n}: {exc}") from exc
 
@@ -100,9 +119,17 @@ def review_manifest(
         raise ValueError("Give this recording a stable stream name of 1 to 200 characters.")
     if vault.format_version < 2:
         raise ValueError("Replay needs a version 2 vault. Use migrate to make a copy first.")
-    counts = {"added": 0, "already_present": 0}
+    counts = {"added": 0, "already_present": 0, "replay_blocked": 0}
 
     stream_digest = hashlib.sha256(stream.encode("utf-8")).hexdigest()
+    blocked = vault.replay_block_ranges(stream_digest)
+
+    def disclose(action):
+        with vault.guard_replay_blocks(stream_digest, blocked):
+            return action()
+
+    def skipped():
+        counts["replay_blocked"] += 1
 
     def save(edited, original):
         episode = original["features"]["episode"]
@@ -134,12 +161,14 @@ def review_manifest(
         counts["added" if created else "already_present"] += 1
         return uid
 
-    drafts = replay(
+    drafts = _indexed_replay(
         manifest,
         visual_memory=visual_memory,
         audio_memory=audio_memory,
         vision_model=vision_model,
         speech_model=speech_model,
+        blocked=blocked,
+        skipped=skipped,
     )
     result = review(
         drafts,
@@ -148,6 +177,8 @@ def review_manifest(
         max_gap_seconds=max_gap_seconds,
         semantic_model=semantic_model,
         save=save,
+        disclose=disclose,
+        indexed=True,
     )
     return {**result, **counts}
 

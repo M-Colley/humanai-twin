@@ -15,6 +15,7 @@ from PIL import Image
 
 from . import aria, capture
 from .episodes import ReviewSkipped, ReviewSplit
+from .replay_policy import overlaps_block
 from .vault import ReplayOverlapError
 
 if TYPE_CHECKING:
@@ -36,6 +37,7 @@ class AriaSource:
     anchor_ns: int | None = None
     alignment: ClockAlignment | None = None
     replay_stamp: tuple[tuple[int, int, int, int, int | None], ...] | None = None
+    replay_blocks: tuple[tuple[int, int], ...] = ()
 
 
 def add_arguments(parser):
@@ -259,14 +261,18 @@ def _consume(plan, emit, stop, stream, buffer):
                 )
             )
             continue
+        rgb_offset = pair.rgb_ns - first_ns
+        audio_last_offset = pair.audio_last_ns - first_ns
+        if overlaps_block(source.replay_blocks, rgb_offset, audio_last_offset):
+            emit(("slot", index, {"status": "replay_blocked"}))
+            del pair
+            continue
         if source.alignment is None:
             occurred_at = origin + timedelta(microseconds=(pair.rgb_ns - clock_ns) // 1000)
             timing_features = {"aria_wall_time_basis": _clock_basis(source)}
         else:
             try:
-                estimate = source.alignment.estimate(
-                    pair.rgb_ns - first_ns, pair.audio_last_ns - first_ns
-                )
+                estimate = source.alignment.estimate(rgb_offset, audio_last_offset)
             except ValueError as exc:
                 reason = f"Aria clock alignment could not cover the selected clip. {exc}"
                 emit(("slot", index, {"status": "missed", "reason": reason}))
@@ -280,8 +286,8 @@ def _consume(plan, emit, stop, stream, buffer):
         clip_end = (pair.audio_last_ns - clock_ns + 999) // 1000
         timing = {
             "status": "completed",
-            "rgb_offset_ns": pair.rgb_ns - first_ns,
-            "audio_last_offset_ns": pair.audio_last_ns - first_ns,
+            "rgb_offset_ns": rgb_offset,
+            "audio_last_offset_ns": audio_last_offset,
             "aria_clip_start_us": clip_start,
             "aria_clip_end_us": clip_end,
             "encoded_s": time.perf_counter() - start,
@@ -307,7 +313,7 @@ def require_replay_source(source):
         aria._require_same_source(source.replay, source.replay_stamp)
 
 
-def review_options(source, vault, report, replay_identity):
+def review_options(source, vault, report, replay_identity, *, grouped=False):
     """Prepare and save the selected capture span through Aria review."""
     slots = report["slots"]
     by_offset = {
@@ -367,4 +373,15 @@ def review_options(source, vault, report, replay_identity):
             print(f"Earlier approval for this range is stored at {uid}.")
         return uid
 
-    return {"save": save, "prepare": prepare if source.alignment is not None else None}
+    options = {"save": save, "prepare": prepare if source.alignment is not None else None}
+    if replay_identity is not None:
+        identity, _ = replay_identity
+        options["disclose"] = aria._replay_disclosure(vault, identity, source.replay_blocks)
+        if grouped and source.replay_blocks:
+            windows = (
+                (index, slot["rgb_offset_ns"], slot["audio_last_offset_ns"])
+                for index, slot in enumerate(slots)
+                if slot["status"] == "completed"
+            )
+            options["cuts"] = aria._replay_cuts(source.replay_blocks, windows)
+    return options

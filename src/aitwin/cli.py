@@ -50,7 +50,7 @@ def _metadata(p):
 
 
 def parser():
-    from . import aria_clock, contrast, field, journey, preference_reset, withdraw
+    from . import aria_clock, contrast, field, journey, preference_reset, replay_blocks, withdraw
     from .aria import add_arguments
 
     p = argparse.ArgumentParser(prog="aitwin", description=__doc__)
@@ -92,6 +92,9 @@ def parser():
         sub.add_parser(
             "withdraw", help="preview or apply withdrawal over an observation interval"
         )
+    )
+    replay_blocks.add_arguments(
+        sub.add_parser("replay-blocks", help="review or lift protections on recording ranges")
     )
     for cmd in ["show", "forget", "edit"]:
         u = sub.add_parser(cmd)
@@ -265,6 +268,10 @@ def _new_passphrase(from_stdin):
 
 def _unlocked(args, vault):
     cmd = args.command
+    if cmd == "replay-blocks":
+        from .replay_blocks import run
+
+        return run(args, vault)
     if cmd == "aria-clock":
         from .aria_clock import apply_alignment
 
@@ -360,7 +367,7 @@ def _unlocked(args, vault):
 def main(argv=None):
     args = parser().parse_args(argv)
     path = args.vault or default_vault()
-    if args.command in {"withdraw", "reset-preferences"}:
+    if args.command in {"withdraw", "reset-preferences", "replay-blocks"}:
         args.vault = path
     try:
         if args.command == "desktop":
@@ -403,7 +410,8 @@ def main(argv=None):
                         return 0
                     revision = result["revision"]
                 if (
-                    args.command in {"withdraw", "reset-preferences", "aria-clock"}
+                    args.command
+                    in {"withdraw", "reset-preferences", "aria-clock", "replay-blocks"}
                     and result["status"] == "preview"
                 ):
                     revision = result["revision"]

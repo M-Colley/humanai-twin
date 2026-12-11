@@ -652,6 +652,73 @@ def _verify_clock_alignment(fixture, folder, native):
     }
 
 
+def _verify_replay_block(recording, vault, uid, folder, native):
+    anchor = datetime.fromisoformat(ANCHOR)
+    end = (native["audio_last_device_ns"] - native["rgb_first_device_ns"] + 999) // 1000
+    withdraw = [
+        "withdraw",
+        "--since",
+        (anchor + timedelta(microseconds=end - 1)).isoformat(),
+        "--before",
+        (anchor + timedelta(microseconds=end + 1)).isoformat(),
+        "--forget",
+        "--block-replay",
+    ]
+    preview = _owner_command(vault, withdraw, "confirmation", cwd=folder)
+    assert [target["id"] for target in preview["targets"]] == [uid]
+    assert preview["planned_replay_blocks"][0]["id"] == uid
+    assert preview["unprotected_replay_ids"] == []
+    applied = _owner_command(
+        vault,
+        [*withdraw, "--confirm", preview["confirmation"]],
+        "blocked_replay_ids",
+        cwd=folder,
+    )
+    assert applied["changed_ids"] == applied["blocked_replay_ids"] == [uid]
+    protected = _snapshot(vault)
+    assert all(row["id"] != uid for row in protected[1])
+    replayed = _field(recording, vault, ("START",), speed=0, cwd=folder, uses="create")
+    assert not replayed["saved_ids"] and replayed["reviewed"] == 0
+    assert replayed["replay_blocked"] == 1
+    assert _snapshot(vault) == protected
+
+    copied = folder / "protected-copy.vault"
+    _owner_command(
+        vault, ["rekey", str(copied)], "rekeyed_vault", cwd=folder, answers=(PASSWORD, PASSWORD)
+    )
+    (block,) = _owner_command(copied, ["replay-blocks", "list"], "blocks", cwd=folder)["blocks"]
+    assert block["id"] == uid
+    direct = _owner_command(
+        copied,
+        [
+            "aria",
+            str(recording),
+            "--first-frame-at",
+            ANCHOR,
+            "--interval-seconds",
+            "0.2",
+            "--max-frames",
+            "1",
+            "--audio-seconds",
+            "0.17",
+            "--audio-channel",
+            str(CHANNEL),
+            "--use",
+            "create",
+        ],
+        "saved_ids",
+        cwd=folder,
+    )
+    assert not direct["saved_ids"] and direct["reviewed"] == 0
+    assert direct["replay_blocked"] == 1
+    assert _snapshot(copied)[1] == protected[1]
+    return {
+        "audio_tail_withdrawal_retained_replay_protection": True,
+        "renamed_callback_replay_skipped_forgotten_material_before_review": True,
+        "rekeyed_vault_protected_the_same_range_during_direct_import": True,
+    }
+
+
 def verify(fixture, folder, native):
     path = folder / "replay.vault"
     with Vault.create(path, PASSWORD):
@@ -702,6 +769,8 @@ def verify(fixture, folder, native):
     assert replayed["saved_ids"] == [id_saved] and _snapshot(path) == withdrawn_state
     with tempfile.TemporaryDirectory(dir=folder, prefix="clock-") as temp:
         calibrated = _verify_clock_alignment(fixture, Path(temp), native)
+    with tempfile.TemporaryDirectory(dir=folder, prefix="protection-") as temp:
+        protection = _verify_replay_block(renamed, path, id_saved, Path(temp), native)
     return {
         "start_declined_without_save": True,
         "review_declined_without_save": True,
@@ -713,6 +782,7 @@ def verify(fixture, folder, native):
         "no_raw_media_retained": True,
         **assistance,
         **calibrated,
+        **protection,
     }
 
 

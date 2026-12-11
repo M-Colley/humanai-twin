@@ -150,6 +150,27 @@ def test_missing_modality_or_event_time_cannot_establish_a_repeat():
     assert NearbyRepeats({r["id"]: r for r in rows}, 5).select(hits(rows), 6) == (hits(rows), 0)
 
 
+def test_repeat_requires_guaranteed_proximity_and_preserves_unmeasured_captures():
+    def timed(uid, seconds, error, basis="calibrated_device_anchor"):
+        row = observation(uid, seconds)
+        row["features"] = {
+            "aria_wall_time_basis": basis,
+            "aria_wall_time_uncertainty_us": error,
+            "aria_coverage_us": 0,
+        }
+        return row
+
+    rows = [
+        timed("first", 0, 1_000_000),
+        timed("possible", 4, 1_000_000),
+        timed("guaranteed", 3, 1_000_000),
+        timed("unmeasured", 1, 0, basis="first_rgb_host_receipt"),
+    ]
+    ranked = hits(rows)
+    chosen, suppressed = NearbyRepeats({r["id"]: r for r in rows}, 5).select(ranked, 6)
+    assert chosen == [ranked[0], ranked[1], ranked[3]] and suppressed == 1
+
+
 def test_long_run_of_same_frames_can_surface_a_lower_ranked_source():
     rows = [observation(str(i), i / 500) for i in range(5000)]
     rows.append(observation("different", 10, "The rain stopped."))

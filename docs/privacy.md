@@ -45,6 +45,23 @@ If a group or Aria microphone observation starts before the interval and its end
 
 Revoking a grant keeps the observation and its other permission. Forgetting deletes the observation from the active vault. Both operations remove comparisons that depended on a changed observation, including comparisons made for another purpose. One transaction commits the whole selection. Future queries use the revised evidence. Original recordings, earlier exports and independent backups each have their own retention controls.
 
+Use `--block-replay` with `--forget` when the selected source material should stay out of future replays in this vault. The preview lists the ranges it can protect and the selected observations without a saved source range. For each supported observation, confirmation deletes the contents and keeps the old identifier, source fingerprints and inclusive range as encrypted protection metadata. The range includes the microphone tail when the approved Aria observation used it. Each protection applies to that full saved range. The operation still deletes any selected observation listed without protection.
+
+```sh
+uv run --locked aitwin --vault owner.vault withdraw --since 2026-01-07T12:00:00Z --before 2026-01-07T13:00:00Z --forget --block-replay
+uv run --locked aitwin --vault owner.vault withdraw --since 2026-01-07T12:00:00Z --before 2026-01-07T13:00:00Z --forget --block-replay --confirm TOKEN_FROM_PREVIEW
+```
+
+An Aria block applies to a byte-identical recording, including a renamed copy or a recording read by the other Aria importer. Journey uses the original `--stream` and manifest slot numbers. Keep that name and the original slot order on retry. The importers skip protected samples before encoding new descriptors, keep original positions for grouping, and check the current protection again before displaying or saving pending material. A re-encoded recording or a new live capture uses a different identity. Existing backups retain the decisions made when they were copied. Backup, migration and rekeying of a protected vault carry its protections forward.
+
+Use `replay-blocks list` to inspect the protected ranges and their IDs. To change one decision, preview `replay-blocks lift ID` and then confirm that preview. Lifting removes the protection metadata. It takes a new review to approve any later replay. Use a current HumanAI Twin version to open a vault that contains protections. [Storage and compatibility](storage.md)
+
+```sh
+uv run --locked aitwin --vault owner.vault replay-blocks list
+uv run --locked aitwin --vault owner.vault replay-blocks lift BLOCK_ID
+uv run --locked aitwin --vault owner.vault replay-blocks lift BLOCK_ID --confirm TOKEN_FROM_PREVIEW
+```
+
 An activity preference reset is a separate encrypted feedback record. Capture interval withdrawal targets observations. Use the Library or `aitwin forget RESET_ID` to remove an individual reset. For source privacy, withdraw the observation or its purpose grant. [Reset and undo controls](preference-reset.md)
 
 Run `uv run --locked python scripts/verify_withdrawal.py` to reproduce a synthetic session with groups spanning both interval boundaries. The script opens fresh vault connections to test stale confirmation, each withdrawal action, recall and generated PNGs. Each action removed the two dependent comparisons and retained two unrelated comparisons. [Verification results](../research/withdrawal-results.json)

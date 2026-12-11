@@ -384,9 +384,9 @@ def remove_audio_memory(features):
     return cleaned
 
 
-def _review_choice(draft, sources, guard, notice):
+def _review_choice(draft, sources, guard, notice, disclose):
     def display(text):
-        guard(lambda: print(text))
+        guard(lambda: disclose(lambda: print(text, flush=True)))
 
     def ask(prompt):
         # A human can leave the terminal waiting indefinitely. Never hold a gate during input.
@@ -498,8 +498,10 @@ def review(
     save=None,
     guard=None,
     prepare=None,
+    disclose=None,
+    indexed=False,
 ):
-    """Review samples. Optional prepare(draft, source) enriches each private preview."""
+    """Review samples with an optional preview preparation hook and disclosure guard."""
     if isinstance(default_uses, str):
         raise ValueError("Choose only recall or create permissions.")
     default_uses = frozenset(default_uses)
@@ -513,24 +515,38 @@ def review(
         "max_samples": max_samples,
         "semantic_model": semantic_model,
     }
-    indexed = enumerate(drafts) if slots is None else zip(slots, drafts, strict=True)
+    if indexed:
+        if slots is not None:
+            raise ValueError("Indexed drafts already specify their source slots.")
+        samples = drafts
+    else:
+        samples = enumerate(drafts) if slots is None else zip(slots, drafts, strict=True)
     result = {"reviewed": 0, "episode_count": 0, "saved_ids": [], "slot_ids": {}, "quit": False}
 
     def checked_samples():
-        for sample in indexed:
+        for sample in samples:
             guard(lambda: None)
             yield sample
 
-    groups = _groups(checked_samples() if guard is not None else indexed, grouped, cuts, options)
+    groups = _groups(checked_samples() if guard is not None else samples, grouped, cuts, options)
     persist = save if save is not None else lambda draft, _original: vault.add(draft)
     try:
-        _review_groups(groups, result, default_uses, options, persist, guard or _allow, prepare)
+        _review_groups(
+            groups,
+            result,
+            default_uses,
+            options,
+            persist,
+            guard or _allow,
+            prepare,
+            disclose or _allow,
+        )
     except ReviewStopped:
         result["quit"] = True
     return result
 
 
-def _review_groups(groups, result, default_uses, options, save, guard, prepare):
+def _review_groups(groups, result, default_uses, options, save, guard, prepare, disclose):
     for original, samples in groups:
         queue = deque([(original, samples, default_uses, False, False)])
         result["episode_count"] += 1
@@ -545,7 +561,7 @@ def _review_groups(groups, result, default_uses, options, save, guard, prepare):
                 draft["features"] = remove_audio_memory(draft["features"])
             result["reviewed"] += 1
             try:
-                choice, cleared_here = _review_choice(draft, samples, guard, notice)
+                choice, cleared_here = _review_choice(draft, samples, guard, notice, disclose)
             except (EOFError, KeyboardInterrupt):
                 choice = "q"
             if choice == "q":

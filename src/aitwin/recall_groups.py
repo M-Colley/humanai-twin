@@ -8,7 +8,7 @@ from datetime import timedelta
 from functools import cached_property, lru_cache
 
 from .audio_memory import DISTINCT_DISTANCE, audio_vector, descriptor_from
-from .history import _end, _instant
+from .history import _capture_window
 
 _WORDS = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
 _QUANTITIES = re.compile(r"(?:[<>=≤≥≈~+±−-]+\s*)?\d+(?:[.,:/–−-]\d+)*(?:\s*[%‰°])?")
@@ -101,27 +101,23 @@ class NearbyRepeats:
             if row is None:
                 continue
             modality = row.get("modality")
-            try:
-                start = _instant(row.get("occurred_at"))
-            except (TypeError, ValueError):
-                start = None
-            if modality and start is not None and isinstance(row.get("description"), str):
-                end = _end(row, start)
+            bounds = _capture_window(row)
+            if modality and bounds is not None and isinstance(row.get("description"), str):
                 caption = captions(row["description"])
                 if caption is not None:
                     descriptor = descriptor_from(row)
                     sound = audio_vector(descriptor) if descriptor is not None else None
                     previous = retained.setdefault(modality, [])
                     if any(
-                        start - right <= self.window
-                        and left - end <= self.window
+                        bounds.latest_start - other_bounds.earliest_end <= self.window
+                        and other_bounds.latest_start - bounds.earliest_end <= self.window
                         and caption.matches(other)
                         and _compatible_sound(sound, other_sound)
-                        for left, right, other, other_sound in previous
+                        for other_bounds, other, other_sound in previous
                     ):
                         self.suppressed_count += 1
                         continue
-                    previous.append((start, end, caption, sound))
+                    previous.append((bounds, caption, sound))
             selected.append(hit)
             if len(selected) == capacity:
                 break

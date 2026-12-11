@@ -444,3 +444,154 @@ def test_context_revision_rejects_withdraw_then_restore(tmp_path):
         assert vault.get(observed["id"]) == observed
         with pytest.raises(VaultError, match="Reload"):
             vault.add_checked(comparison(observed), expected=[observed], expected_revision=token)
+
+
+@pytest.mark.parametrize("use", [None, "create", "recall"])
+def test_withdraw_cascades_once_and_preserves_unaffected_records_and_replay(tmp_path, use):
+    path = tmp_path / "withdraw.db"
+    body = {"description": "Bridge", "uses": ["recall", "create"], "features": {"slot": 1}}
+    key, stream = "ab" * 32, "cd" * 32
+    other_use = "recall" if use == "create" else "create"
+    with Vault.create(path, "owner") as vault:
+        first, created = vault.add_once(body, ingest_key=key, source_span=(stream, 1, 6))
+        assert created
+        second, third, fourth = vault.add_many([body, {"uses": [other_use]}, body])
+        a, b, c, d = vault.records()
+        shared = vault.add({**comparison(a, b), "purpose": "recall"})
+        dependent = vault.add({**comparison(b, c), "purpose": "create"})
+        keep = vault.add({**comparison(c, d), "purpose": other_use})
+        unrelated = [c, d, vault.get(keep)]
+        previous = vault.revision()
+        targets = [second, first.upper(), second, first]
+        if use:
+            targets.append(third)  # Already lacks the selected grant.
+        assert vault.withdraw(targets, revision=previous, use=use) == {
+            "changed_ids": sorted([first, second]),
+            "removed_comparison_ids": sorted([dependent, shared]),
+        }
+        after = vault.revision()
+        assert after != previous
+        expected = []
+        if use:
+            expected = [{**record, "uses": [other_use]} for record in (a, b)]
+            assert vault.withdraw(targets, revision=after, use=use) == {
+                "changed_ids": [],
+                "removed_comparison_ids": [],
+            }
+        assert vault.withdraw([], revision=after) == {
+            "changed_ids": [],
+            "removed_comparison_ids": [],
+        }
+        assert vault.records_with_revision() == (after, expected + unrelated)
+    with Vault.open(path, "owner") as reopened:
+        assert reopened.records_with_revision() == (after, expected + unrelated)
+        source, created = reopened.add_once(body, ingest_key=key, source_span=(stream, 1, 6))
+        assert created == (use is None)
+        if use:
+            assert source == first and reopened.get(first)["uses"] == [other_use]
+            assert reopened.add_once(body, ingest_key="12" * 32, source_span=(stream, 2, 4)) == (
+                first,
+                False,
+            )
+            assert reopened.revision() == after
+        else:
+            assert source != first
+
+
+@pytest.mark.parametrize("use", [None, "create"])
+def test_withdraw_rejects_invalid_batch_and_rolls_back_inventory_failure(
+    tmp_path, monkeypatch, use
+):
+    path = tmp_path / "rollback.db"
+    with Vault.create(path, "owner") as vault:
+        ids = vault.add_many([{"uses": ["create"]}, {"uses": ["create"]}])
+        decision = vault.add(comparison(*vault.records()))
+        unlinked_decision = vault.add({"kind": "comparison", "uses": []})
+        before, rows = vault.records_with_revision()
+        for bad in (decision, unlinked_decision):
+            with pytest.raises(VaultError, match="comparison"):
+                vault.withdraw([*ids, bad], use=use, revision=before)
+            assert vault.records_with_revision() == (before, rows)
+        with pytest.raises(KeyError):
+            vault.withdraw(
+                [*ids, "ffffffff-ffff-ffff-ffff-ffffffffffff"], use=use, revision=before
+            )
+        with pytest.raises(ValueError):
+            vault.withdraw(ids, use="unknown", revision=before)
+        with pytest.raises(KeyError):
+            vault.withdraw([*ids, "invalid"], use=use, revision=before)
+        assert vault.records_with_revision() == (before, rows)
+        write = vault._write_inventory
+
+        def fail_after_reseal(dirty):
+            write(dirty)
+            raise RuntimeError("simulated failure after header update")
+
+        monkeypatch.setattr(vault, "_write_inventory", fail_after_reseal)
+        with pytest.raises(RuntimeError, match="simulated"):
+            vault.withdraw(ids, use=use, revision=before)
+        assert vault.records_with_revision() == (before, rows)
+    with Vault.open(path, "owner") as reopened:
+        assert reopened.records_with_revision() == (before, rows)
+
+
+def test_concurrent_withdraw_requires_the_reviewed_revision(tmp_path):
+    path = tmp_path / "concurrent.db"
+    with Vault.create(path, "owner") as vault:
+        ids = vault.add_many([{"uses": ["create", "recall"]} for _ in range(3)])
+        a, b, c = vault.records()
+        decisions = [vault.add(comparison(source, c)) for source in (a, b)]
+        revision = vault.revision()
+    ready = Barrier(2)
+
+    def apply(index):
+        with Vault.open(path, "owner") as vault:
+            assert vault.revision() == revision
+            ready.wait(timeout=10)
+            try:
+                return vault.withdraw([ids[index]], revision=revision, use="create")
+            except VaultError as exc:
+                assert "changed" in str(exc)
+                return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(apply, [0, 1]))
+    assert results.count(None) == 1
+    loser = results.index(None)
+    winner = 1 - loser
+    assert results[winner] == {
+        "changed_ids": [ids[winner]],
+        "removed_comparison_ids": [decisions[winner]],
+    }
+    with Vault.open(path, "owner") as vault:
+        assert vault.get(ids[winner])["uses"] == ["recall"]
+        assert vault.get(ids[loser])["uses"] == ["create", "recall"]
+        assert vault.get(decisions[loser])["kind"] == "comparison"
+        assert vault.get(ids[2]) == c
+        with pytest.raises(KeyError):
+            vault.get(decisions[winner])
+        with pytest.raises(VaultError, match="changed"):
+            vault.withdraw([], revision=revision)
+
+
+def test_withdraw_on_released_flat_vault(tmp_path):
+    import gzip
+    from pathlib import Path
+
+    path = tmp_path / "legacy.db"
+    path.write_bytes(
+        gzip.decompress((Path(__file__).parent / "fixtures/vault-v1.gz").read_bytes())
+    )
+    with Vault.open(path, "v1 sample password") as legacy:
+        baseline = legacy.records()
+        ids = legacy.add_many([{"uses": ["recall", "create"]} for _ in range(2)])
+        decision = legacy.add(comparison(*(legacy.get(uid) for uid in ids)))
+        assert legacy.withdraw(ids, revision=legacy.revision(), use="recall") == {
+            "changed_ids": sorted(ids),
+            "removed_comparison_ids": [decision],
+        }
+    with Vault.open(path, "v1 sample password") as legacy:
+        assert legacy.format_version == 1
+        assert [legacy.get(uid)["uses"] for uid in ids] == [["create"], ["create"]]
+        assert legacy.withdraw(ids, revision=legacy.revision())["changed_ids"] == sorted(ids)
+        assert legacy.records() == baseline

@@ -14,6 +14,23 @@
 
 A personal model here consists of the owner's encrypted observations, purpose grants and reactions plus the public learning rule. The owner can reproduce the fitted model by opening the vault on another machine with the same software and optional encoder revision. A backup of the vault transfers the personal training state. The optional pretrained models can be provisioned separately.
 
+## Withdraw an interval after review
+
+Use `withdraw` when a participant wants to remove multiple observations from a defined time interval. Choose `--revoke create`, `--revoke recall` or `--forget`. The first command returns a preview with observation IDs, recorded times, current permissions and the IDs of dependent activity comparisons. It makes no changes. Use `aitwin --vault owner.vault show ID` to inspect a specific observation before deciding.
+
+```sh
+uv run aitwin --vault owner.vault withdraw --since 2026-01-07T12:00:00Z --before 2026-01-07T13:00:00Z --revoke create
+uv run aitwin --vault owner.vault withdraw --since 2026-01-07T12:00:00Z --before 2026-01-07T13:00:00Z --revoke create --confirm TOKEN_FROM_PREVIEW
+```
+
+Both clock boundaries require a UTC offset. The interval includes its start and excludes its end. A saved group with a known end is selected if any of its recorded span overlaps the interval. A group's final sample counts. The operation applies to the entire observation because the vault stores an approved group as one record. Individual captures use their stored event time.
+
+If an older group starts before the interval and its end was cleared during review, the preview lists it under `uncertain`. Missing or invalid start times also appear there. Inspect these entries individually. To include one, repeat the preview with `--include ID` and retain the same argument when confirming. The receipt lists any unresolved IDs. If the vault changes, generate a fresh preview. Confirmation binds to the vault file, revision, interval, action and selected IDs.
+
+Revoking a grant keeps the observation and its other permission. Forgetting deletes the observation from the active vault. Both operations remove comparisons that depended on a changed observation, including comparisons made for another purpose. One transaction commits the whole selection. Future queries use the revised evidence. Original recordings, earlier exports and independent backups each have their own retention controls.
+
+Run `uv run --locked python scripts/verify_withdrawal.py` to reproduce a synthetic session with groups spanning both interval boundaries. The script opens fresh vault connections to test stale confirmation, each withdrawal action, recall and generated PNGs. Each action removed the two dependent comparisons and retained two unrelated comparisons. [Verification results](../research/withdrawal-results.json)
+
 ## Threat model
 
 The field-session command acquires bounded samples in a separate local process. The participant selects devices and starts the session. The collector reports timing gaps and releases devices before the owner chooses which descriptors to keep. The application never writes field-session media to the vault. An edited record also carries an expected prior value into the write transaction. Another editor's changed permission causes a conflict and requires a fresh review.

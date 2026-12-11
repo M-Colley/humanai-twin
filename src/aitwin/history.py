@@ -39,6 +39,82 @@ def select_history(records, *, since=None, before=None, modality=None):
     return selected
 
 
+def _stored_instant(value):
+    try:
+        return _instant(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _withdrawal_end(row, start):
+    features = row.get("features", {})
+    if not isinstance(features, dict):
+        return None, "Saved timing features are invalid."
+    encoder = row.get("encoder")
+    grouped = isinstance(encoder, str) and encoder.startswith("episode-segment-")
+    if not grouped and "episode" not in features:
+        # Paired one-shot captures also use modality="episode". Their event clock is a point.
+        return start, None
+    episode = features.get("episode")
+    if not isinstance(episode, dict) or not episode.get("last_sample_at"):
+        return None, "The grouped observation has no saved last-sample time."
+    last = _stored_instant(episode["last_sample_at"])
+    if last is None:
+        return None, "The saved last-sample time is invalid or lacks a UTC offset."
+    if start is not None and last < start:
+        return None, "The saved last-sample time precedes the observation start."
+    return last, None
+
+
+def withdrawal_scope(records, *, since, before, use=None):
+    """Preview definite and uncertain observations overlapping [since, before) in UTC."""
+    left, right = _stored_instant(since), _stored_instant(before)
+    if left is None or right is None:
+        raise ValueError("Supply both withdrawal interval boundaries with a UTC offset.")
+    if left >= right:
+        raise ValueError("The start of the withdrawal interval must precede the end.")
+    if use not in (None, "recall", "create"):
+        raise ValueError("Choose recall or create to withdraw one permission.")
+
+    targets, uncertain = [], []
+    for row in records:
+        if row.get("kind") == "comparison":
+            continue
+        grants = row.get("uses", [])
+        known_grants = isinstance(grants, list)
+        if use is not None and known_grants and use not in grants:
+            continue
+        start = _stored_instant(row.get("occurred_at"))
+        if start is not None and start >= right:
+            continue
+        last, reason = _withdrawal_end(row, start)
+        if start is not None and last is not None and last < left:
+            continue
+        if use is not None and not known_grants:
+            raise ValueError(f"Invalid saved permissions for observation {row['id']}.")
+        modality = row.get("modality")
+        entry = {
+            "id": row["id"],
+            "modality": modality if modality in ("audio", "image", "note", "episode") else None,
+            "occurred_at": start.isoformat() if start is not None else None,
+            "last_sample_at": last.isoformat() if last is not None else None,
+            "uses": [grant for grant in ("recall", "create") if known_grants and grant in grants],
+        }
+        if start is None:
+            entry["reason"] = "The observation start is missing, invalid or lacks a UTC offset."
+            uncertain.append(entry)
+        elif start < left and last is None:
+            entry["reason"] = reason
+            uncertain.append(entry)
+        else:
+            targets.append(entry)
+
+    def order(entry):
+        return entry["occurred_at"] is None, entry["occurred_at"], entry["id"]
+
+    return sorted(targets, key=order), sorted(uncertain, key=order)
+
+
 def timeline(records):
     """Return recall-permitted observations ordered by event time."""
     return sorted(

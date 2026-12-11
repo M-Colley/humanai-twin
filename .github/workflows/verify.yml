@@ -29,7 +29,7 @@ jobs:
       - name: Run tests
         if: runner.os != 'Linux'
         run: uv run pytest -q
-      - name: Decode the pinned synthetic Aria recording
+      - name: Verify native Aria decoding and replay
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -39,6 +39,7 @@ jobs:
           Invoke-WebRequest 'https://raw.githubusercontent.com/facebookresearch/projectaria_tools/e13fb966a443a7465b6fc0f68f7169bc0187a0b8/data/gen1/aria_digital_twin_test_data/synthetic_video.vrs' -OutFile $env:AITWIN_ARIA_TEST_VRS
           Invoke-WebRequest 'https://raw.githubusercontent.com/facebookresearch/projectaria_tools/e13fb966a443a7465b6fc0f68f7169bc0187a0b8/data/gen1/aria_unit_test_sequence_calib.vrs' -OutFile $env:AITWIN_ARIA_CALIBRATION_VRS
           uv run --no-sync pytest -q tests/test_aria.py
+          uv run --no-sync python scripts/verify_aria_replay.py
       - run: uv run python scripts/evaluate.py
       - run: uv run python scripts/evaluate_workflow.py --check
       - name: Verify recall coverage across repeated captures

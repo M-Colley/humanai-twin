@@ -3,16 +3,70 @@
 from __future__ import annotations
 
 import io
+import os
 import wave
+from bisect import bisect_left
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from hashlib import file_digest, sha256
+from itertools import count
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
 from .capture import MAX_PIXELS, USES, encode_episode, encode_image
-from .episodes import review
+from .episodes import ReviewSkipped, ReviewSplit, review
+from .vault import ReplayOverlapError
+
+_SOURCE_DOMAIN = b"aitwin/aria-vrs/device-clock/v1\x00"
+_SPAN_DOMAIN = b"aitwin/aria-vrs/replay-span/v1\x00"
+_SOURCE_CHANGED = (
+    "The Aria recording changed during review. Reopen the completed recording to continue."
+)
+
+
+def _source_stamp(info):
+    # Windows path and handle stats can report different ctime values for the same file.
+    change_time = None if os.name == "nt" else info.st_ctime_ns
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, change_time
+
+
+def _source_chunks(path):
+    """Follow the VRS reader's contiguous local part naming convention."""
+    yield path
+    prefix = path.name[:-1] if path.name.endswith("_0") else path.name + "_"
+    for number in count(1):
+        chunk = path.with_name(f"{prefix}{number}")
+        if not chunk.is_file():
+            return
+        yield chunk
+
+
+def _require_same_source(path, stamp):
+    try:
+        current = tuple(_source_stamp(chunk.stat()) for chunk in _source_chunks(path))
+    except FileNotFoundError as exc:
+        raise ValueError(_SOURCE_CHANGED) from exc
+    if current != stamp:
+        raise ValueError(_SOURCE_CHANGED)
+
+
+def _source_identity(path):
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    identity = sha256(_SOURCE_DOMAIN)
+    stamps = []
+    for chunk in _source_chunks(path):
+        with chunk.open("rb") as source:
+            before = _source_stamp(os.fstat(source.fileno()))
+            file_digest(source, lambda: identity)
+            if _source_stamp(os.fstat(source.fileno())) != before:
+                raise ValueError(_SOURCE_CHANGED)
+            stamps.append(before)
+    stamp = tuple(stamps)
+    _require_same_source(path, stamp)
+    return identity.digest(), stamp
 
 
 def _sdk():
@@ -240,8 +294,15 @@ def review_import(args, vault):
     """Show each complete derived descriptor and require explicit consent to store it."""
     if args.episode_text_model is not None and not args.episodes:
         raise ValueError("--episode-text-model requires --episodes.")
+    if vault.format_version < 2:
+        raise ValueError("Aria replay needs a version 2 vault. Use migrate to make a copy first.")
+    source = Path(args.vrs).resolve(strict=True)
+    identity, stamp = _source_identity(source)
+    stream_digest = identity.hex()
+    rgb_offsets, coverage_ends = [], []
+    counts = {"added": 0, "already_present": 0, "overlap_skipped": 0}
     drafts = frame_drafts(
-        args.vrs,
+        source,
         first_frame_at=args.first_frame_at,
         interval_seconds=args.interval_seconds,
         max_frames=args.max_frames,
@@ -252,12 +313,76 @@ def review_import(args, vault):
         audio_channel=args.audio_channel,
         speech_model=args.speech_model,
     )
-    with closing(drafts):
-        return review(
-            drafts,
+
+    def tracked_drafts():
+        _require_same_source(source, stamp)
+        for draft in drafts:
+            _require_same_source(source, stamp)
+            features = draft["features"]
+            rgb = features["rgb_offset_ns"]
+            end = (
+                features["audio_last_offset_ns"]
+                if features.get("audio_status") == "complete"
+                else rgb
+            )
+            if (
+                type(rgb) is not int
+                or type(end) is not int
+                or not 0 <= rgb <= end < 2**64
+                or (rgb_offsets and rgb <= rgb_offsets[-1])
+            ):
+                raise ValueError("The recording returned inconsistent Aria capture offsets.")
+            rgb_offsets.append(rgb)
+            coverage_ends.append(end)
+            yield draft
+
+    def save(edited, original):
+        # Use the original review metadata even when the owner clears all saved features.
+        features = original["features"]
+        if episode := features.get("episode"):
+            start_slot, end_slot = episode["first_slot"], episode["last_slot"]
+        else:
+            start_slot = end_slot = bisect_left(rgb_offsets, features["rgb_offset_ns"])
+        first = rgb_offsets[start_slot]
+        last = max(coverage_ends[start_slot : end_slot + 1])
+        span = first.to_bytes(8, "big") + last.to_bytes(8, "big")
+        key = sha256(_SPAN_DOMAIN + identity + span).hexdigest()
+        _require_same_source(source, stamp)
+        if edited["features"] and last > first:
+            edited["features"]["aria_coverage_us"] = (last + 999) // 1000 - first // 1000
+        try:
+            uid, created = vault.add_once(
+                edited, ingest_key=key, source_span=(stream_digest, first, last)
+            )
+        except ReplayOverlapError as exc:
+            # A boundary between RGB samples maps to the next sample in this review.
+            boundaries = {
+                bisect_left(rgb_offsets, cut, start_slot + 1, end_slot + 1) for cut in exc.cuts
+            }
+            cuts = tuple(sorted(boundaries - {end_slot + 1}))
+            if cuts:
+                return ReviewSplit(cuts, "This episode crosses previously approved Aria ranges.")
+            counts["overlap_skipped"] += 1
+            return ReviewSkipped(
+                "This sample crosses a previously approved Aria range. Use a shorter or disabled "
+                "audio window, or a later offset, to review unused material."
+            )
+        if not created:
+            print(
+                f"This range is already covered by {uid}. Its saved description and permissions "
+                "were preserved."
+            )
+        counts["added" if created else "already_present"] += 1
+        return uid
+
+    with closing(drafts), closing(tracked_drafts()) as tracked:
+        result = review(
+            tracked,
             vault,
             grouped=args.episodes,
             default_uses=args.use,
             max_gap_seconds=max(0.001, 2.0 * args.interval_seconds),
             semantic_model=args.episode_text_model,
+            save=save,
         )
+    return {**result, **counts}

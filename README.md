@@ -79,7 +79,7 @@ uv run aitwin forget ID
 
 ## Verification
 
-Field researchers can start a time-limited laptop or rucksack session, review the timing report and save drafts after the sensors stop. With `--recover-devices`, the owner can type `RECONNECT` after a device failure to continue the original schedule. Completed drafts remain in memory for review. Add `--bystander-control` to give people nearby a separate window where they can stop acquisition, prevent reconnection and discard all pending drafts. For an existing Aria recording, the importer uses each sampled frame's device timestamp and a supplied wall-clock anchor. [Field collection](docs/field.md) · [Glasses recording import](docs/aria.md)
+Field researchers can start a time-limited laptop or rucksack session, review the timing report and save drafts after the sensors stop. With `--recover-devices`, the owner can type `RECONNECT` after a device failure to continue the original schedule. Completed drafts remain in memory for review. Add `--bystander-control` to give people nearby a separate window where they can stop acquisition, prevent reconnection and discard all pending drafts. For an existing Aria recording, the importer uses each sampled frame's device timestamp and a supplied wall-clock anchor. Reimporting the same covered segment preserves its saved IDs and permissions. [Field collection](docs/field.md) · [Glasses recording import](docs/aria.md)
 
 The study instrument prepares counterbalanced assignments and scoring materials for testing delayed recall. The analysis reports participant-level differences and the number of usable paired observations. [Study instrument](docs/study.md)
 

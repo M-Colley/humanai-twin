@@ -434,6 +434,13 @@ class ReviewSplit:
     message: str
 
 
+@dataclass(frozen=True)
+class ReviewSkipped:
+    """Explain why the source could not be saved and continue review."""
+
+    message: str
+
+
 def review(
     drafts,
     vault,
@@ -500,6 +507,9 @@ def _review_groups(groups, result, default_uses, options, save, guard):
             cuts = (choice,) if type(choice) is int else ()
             if choice == "s":
                 saved = guard(lambda: save(draft, source))
+                if isinstance(saved, ReviewSkipped):
+                    print(saved.message)
+                    continue
                 if isinstance(saved, ReviewSplit):
                     cuts = saved.cuts
                     if not cuts or any(

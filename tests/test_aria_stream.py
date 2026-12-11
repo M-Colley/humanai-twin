@@ -157,9 +157,26 @@ def transport(tmp_path, monkeypatch):
     events, payloads = [], []
     sdk = Sdk(events)
     monkeypatch.setattr(aria_stream, "_sdk", lambda: sdk)
-    monkeypatch.setattr(aria_stream, "_replay_origin", lambda path: 100_500_302)
     monkeypatch.setattr(aria_stream, "_usb_address", lambda target: "169.254.25.41")
     sdk.decoded = []
+    sdk.provider_calls = []
+    sdk.opened = []
+    sdk.provider_frames = {}
+
+    def lookup(stream, timestamp, domain, query):
+        sdk.provider_calls.append((stream, timestamp, domain, query))
+        return sdk.provider_frames.get(timestamp, (None, None))
+
+    def provide(source):
+        sdk.opened.append(source)
+        return SimpleNamespace(
+            get_stream_id_from_label=lambda label: label,
+            get_num_data=lambda stream: 3,
+            get_first_time_ns=lambda stream, domain: 100_500_302,
+            get_image_data_by_time_ns=lookup,
+        )
+
+    monkeypatch.setattr(aria_stream.aria, "_sdk", lambda: (provide, "device", "after"))
 
     def decode(image, record):
         sdk.decoded.append((image, record))
@@ -213,6 +230,7 @@ def test_native_replay_forwards_same_callbacks_and_real_recording_anchor(transpo
     assert sdk.session.handler.cleared
     assert payloads == [(sdk.image, sdk.session.record), ("pcm", "pcm dates", 3)]
     assert sdk.decoded == [(sdk.image, sdk.session.record)]
+    assert sdk.opened == [str(path.resolve())] and sdk.provider_calls == []
     assert sdk.image.to_numpy_array().shape == (4, 8, 3)
     assert events == ["replay_started", "native replay stop", "replay_stopped", "decoder closed"]
 
@@ -226,6 +244,64 @@ def test_native_replay_reuses_decoded_frames_and_discards_unreadable_frames(tran
         sdk.session.handler.rgb(missing, sdk.session.record)
     assert payloads == [(sdk.image, sdk.session.record), ("pcm", "pcm dates", 3)]
     assert sdk.decoded == [(missing, sdk.session.record)]
+
+
+def test_native_replay_materializes_unreadable_frame_at_exact_callback_time(transport):
+    sdk, path, source, options, _, payloads = transport
+    source.replay = path
+    sdk.image = ReplayFrame(keyframe=False)
+    from_vrs = ReplayFrame(decoded=True)
+    first_ns = 100_500_302
+    provider_record = SimpleNamespace(capture_timestamp_ns=first_ns)
+    sdk.provider_frames[first_ns] = from_vrs, provider_record
+    with aria_stream.open_source(source, **options) as replay:
+        assert replay.first_rgb_ns == first_ns
+    assert sdk.opened == [str(path.resolve())]
+    assert sdk.provider_calls == [("camera-rgb", first_ns, "device", "after")]
+    assert payloads[0] == (from_vrs, sdk.session.record)
+    assert payloads[0][1] is not provider_record
+
+
+def test_native_replay_never_uses_neighbor_or_unverified_rgb_time(transport):
+    sdk, path, source, options, _, payloads = transport
+    source.replay = path
+    sdk.image = ReplayFrame(keyframe=False)
+    first_ns = 100_500_302
+    sdk.provider_frames[first_ns] = (
+        ReplayFrame(decoded=True),
+        SimpleNamespace(capture_timestamp_ns=first_ns + 1),
+    )
+    sdk.provider_frames[first_ns + 1] = (
+        ReplayFrame(keyframe=False),
+        SimpleNamespace(capture_timestamp_ns=first_ns + 1),
+    )
+    with aria_stream.open_source(source, **options):
+        sdk.session.handler.rgb(
+            ReplayFrame(decoded=True), SimpleNamespace(capture_timestamp_ns=str(first_ns))
+        )
+        sdk.session.handler.rgb(
+            ReplayFrame(decoded=True), SimpleNamespace(capture_timestamp_ns=first_ns - 1)
+        )
+        sdk.session.handler.rgb(
+            ReplayFrame(keyframe=False), SimpleNamespace(capture_timestamp_ns=first_ns + 1)
+        )
+    assert sdk.provider_calls == [
+        ("camera-rgb", first_ns, "device", "after"),
+        ("camera-rgb", first_ns + 1, "device", "after"),
+    ]
+    assert payloads == [("pcm", "pcm dates", 3)]
+
+
+def test_native_replay_stops_before_reading_a_changed_file(transport):
+    sdk, path, source, options, _, payloads = transport
+    source.replay = path
+    with aria_stream.open_source(source, **options) as replay:
+        path.write_bytes(b"Changed since replay opened")
+        sdk.session.handler.rgb(ReplayFrame(keyframe=False), sdk.session.record)
+        with pytest.raises(RuntimeError, match="Aria capture callback failed"):
+            replay.finished()
+    assert sdk.provider_calls == []
+    assert len(payloads) == 2
 
 
 def test_usb_tls_selected_profile_forwarding_and_confirmed_stop(transport):

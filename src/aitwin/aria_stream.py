@@ -9,6 +9,11 @@ from importlib.metadata import version
 from pathlib import Path
 from threading import Event, Lock
 
+import numpy as np
+
+from . import aria
+from .capture import MAX_PIXELS
+
 _PORT = 6768
 _HOST = "oatmeal_server"
 _RGB_QUEUE = 4
@@ -26,34 +31,66 @@ def _sdk():
     return sdk_gen2
 
 
-def _replay_origin(path):
-    from .aria import _sdk as recording_sdk
-
-    create_provider, device_time, _after = recording_sdk()
-    provider = create_provider(str(path))
-    stream = provider.get_stream_id_from_label("camera-rgb") if provider is not None else None
-    if stream is None or provider.get_num_data(stream) < 1:
-        raise ValueError("The replay needs a nonempty camera-rgb stream.")
-    first = provider.get_first_time_ns(stream, device_time)
-    if type(first) is not int or first < 0:
-        raise ValueError("The replay needs a valid first RGB device timestamp.")
-    return first
-
-
 def _image_decoder():
     from aria.image_decoder import ImageDecoder
 
     return ImageDecoder(hw_accel=platform.system() == "Darwin")
 
 
-def _decode_replay_rgb(image, record, decoder):
-    if not image.is_valid():
-        return False
+def _readable_rgb(image):
     try:
-        image.to_numpy_array()
-    except RuntimeError:
-        return decoder.decode_image(image, record)
-    return True
+        if not image.is_valid():
+            return False
+        rgb = image.to_numpy_array()
+        return (
+            rgb.ndim == 3
+            and rgb.shape[2] == 3
+            and rgb.dtype == np.uint8
+            and 0 < rgb.shape[0] * rgb.shape[1] <= MAX_PIXELS
+        )
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        return False
+
+
+class _ReplayRgb:
+    """Read callback-authorized RGB frames from one unchanged recording."""
+
+    def __init__(self, path):
+        self.path = path
+        self.stamp = tuple(
+            aria._source_stamp(chunk.stat()) for chunk in aria._source_chunks(path)
+        )
+        create_provider, self.device_time, self.after = aria._sdk()
+        self.provider = create_provider(str(path))
+        provider = self.provider
+        self.stream = (
+            provider.get_stream_id_from_label("camera-rgb") if provider is not None else None
+        )
+        if self.stream is None or provider.get_num_data(self.stream) < 1:
+            raise ValueError("The replay needs a nonempty camera-rgb stream.")
+        self.first_ns = provider.get_first_time_ns(self.stream, self.device_time)
+        if type(self.first_ns) is not int or self.first_ns < 0:
+            raise ValueError("The replay needs a valid first RGB device timestamp.")
+        aria._require_same_source(path, self.stamp)
+
+    def materialize(self, image, record, decoder):
+        timestamp = getattr(record, "capture_timestamp_ns", None)
+        if type(timestamp) is not int or timestamp < self.first_ns:
+            return None
+        if _readable_rgb(image):
+            return image
+        with suppress(AttributeError, RuntimeError, TypeError, ValueError):
+            if image.is_valid() and decoder.decode_image(image, record) and _readable_rgb(image):
+                return image
+        aria._require_same_source(self.path, self.stamp)
+        decoded, metadata = self.provider.get_image_data_by_time_ns(
+            self.stream, timestamp, self.device_time, self.after
+        )
+        aria._require_same_source(self.path, self.stamp)
+        actual = getattr(metadata, "capture_timestamp_ns", None)
+        if type(actual) is int and actual == timestamp and _readable_rgb(decoded):
+            return decoded
+        return None
 
 
 @dataclass(frozen=True)
@@ -75,6 +112,7 @@ class _Callbacks:
         self.closed = Event()
         self.error = Event()
         self.decoder = None
+        self.replay_rgb = None
 
     def active(self, device_id):
         return (
@@ -88,12 +126,11 @@ class _Callbacks:
     def rgb(self, image, record, device_id=None):
         if self.active(device_id):
             try:
-                decoded = (
-                    _decode_replay_rgb(image, record, self.decoder)
-                    if self.serial is None
-                    else self.decoder.decode_image(image, record)
-                )
-                if decoded and self.active(device_id):
+                if self.replay_rgb is not None:
+                    image = self.replay_rgb.materialize(image, record, self.decoder)
+                elif not self.decoder.decode_image(image, record):
+                    return
+                if image is not None and self.active(device_id):
                     self.on_rgb(image, record)
             except Exception:
                 self.error.set()
@@ -127,7 +164,8 @@ def _replay(sdk, source, callbacks, status):
     path = Path(source.replay).resolve(strict=True)
     if not path.is_file() or path.suffix.casefold() != ".vrs":
         raise ValueError("Choose a local Aria VRS recording for replay.")
-    first = _replay_origin(path)
+    callbacks.replay_rgb = _ReplayRgb(path)
+    first = callbacks.replay_rgb.first_ns
     config = sdk.ReplaySourceConfig()
     config.filename = str(path)
     config.speed_multiplier = source.speed

@@ -4,7 +4,7 @@ The `aria` command turns selected RGB frames and optional microphone clips from 
 
 ## Install the recording reader
 
-Use a Python environment that includes HumanAI Twin and a compatible Project Aria Tools wheel. The 2.4.1 release provides Linux and Apple Silicon macOS wheels. For Windows x64 with CPython 3.11 or 3.12, install 1.7.1. The integration test below used Windows and CPython 3.12. [2.4.1 distribution files](https://pypi.org/project/projectaria-tools/2.4.1/#files) · [1.7.1 distribution files](https://pypi.org/project/projectaria-tools/1.7.1/#files)
+Use a Python environment that includes HumanAI Twin and a compatible Project Aria Tools wheel. For Gen 2 recordings, use 2.4.1 on Linux or Apple Silicon macOS. For Gen 1 on Windows x64 with CPython 3.11 or 3.12, install 1.7.1. [2.4.1 distribution files](https://pypi.org/project/projectaria-tools/2.4.1/#files) · [1.7.1 distribution files](https://pypi.org/project/projectaria-tools/1.7.1/#files)
 
 ```sh
 # Linux or Apple Silicon macOS, with a matching wheel
@@ -35,9 +35,9 @@ The reader accepts decoded 8-bit RGB arrays and extracts colors. A local `--visi
 aitwin --vault owner.vault aria recording.vrs --first-frame-at 2026-01-02T09:00:00+01:00 --interval-seconds 5 --max-frames 30 --audio-seconds 2 --audio-channel 0 --episodes --visual-memory
 ```
 
-The microphone option supports the Gen 1 signed 32-bit little-endian PCM format at 8 to 48 kHz. Select one microphone channel by its zero-based index. Each requested clip starts at the actual selected RGB capture time and spans at most the requested sampling interval or 30 seconds. The importer locates the overlapping device-clock audio blocks, selects samples by their timestamps and converts the selected channel to mono PCM16 in memory. A complete clip supplies RMS level and optional local Vosk transcription with `--speech-model PATH`. The descriptors preserve the actual first and last microphone sample offsets relative to the first RGB frame. Original multichannel audio, compressed Gen 2 streams and a live glasses connection require separate handling. [Aria microphone data and channel layout](https://facebookresearch.github.io/projectaria_tools/docs/data_utilities/advanced_code_snippets/plotting_sensor_data) · [VRS sample formats](https://github.com/facebookresearch/vrs/blob/main/vrs/RecordFormat.h)
+The microphone option handles signed 32-bit little-endian PCM from Gen 1 and signed 16-bit samples decoded by Project Aria Tools 2.4.1 from Gen 2 VRS. The SDK decodes Opus audio before it reaches the importer. Select one microphone channel by its zero-based index. The importer accepts sample rates from 8 to 48 kHz. Each requested clip starts at the actual selected RGB capture time and spans at most the requested sampling interval or 30 seconds. The importer locates overlapping device-clock blocks and uses the recorded timestamp for each sample. It converts only the selected channel to mono PCM16 in memory. A complete clip supplies RMS level and optional local Vosk transcription with `--speech-model PATH`. The descriptors preserve the first and last microphone sample offsets relative to the first RGB frame. [SDK audio decoder at 2.4.1](https://github.com/facebookresearch/projectaria_tools/blob/e13fb966a443a7465b6fc0f68f7169bc0187a0b8/core/data_provider/players/AudioPlayer.cpp) · [Aria microphone data and channel layout](https://facebookresearch.github.io/projectaria_tools/docs/data_utilities/advanced_code_snippets/plotting_sensor_data)
 
-The review labels a muted, discontinuous or uncovered window and retains the RGB draft. It omits the corresponding audio descriptor. The episode detector treats a change in available channels as a boundary. Each group retains one frame descriptor, its timing, the range of RGB offsets and the maximum measured within-group deviations. Participants may inspect the original encoded samples and split the group. Add `--episode-text-model PATH` to compare captions and transcripts with a local MiniLM model. [Episode review controls and evaluation](episodes.md)
+The review labels a muted, discontinuous or uncovered window and retains the RGB draft. Missing sample timestamps also make audio coverage uncertain. Those windows contribute the RGB draft. The episode detector treats a change in available channels as a boundary. Each group retains one frame descriptor, its timing, the range of RGB offsets and the maximum measured within-group deviations. Participants may inspect the original encoded samples and split the group. Add `--episode-text-model PATH` to compare captions and transcripts with a local MiniLM model. [Episode review controls and evaluation](episodes.md)
 
 Add `--audio-memory` with `--audio-seconds` to propose a coarse sound-band summary from complete microphone clips of at least 100 ms. Replay preserves the original descriptor and grants. [Sound memory](audio-memory.md)
 
@@ -63,4 +63,10 @@ Run the replay verifier with both fixture variables set. With the pinned Windows
 
 ```sh
 uv run --no-sync python scripts/verify_aria_replay.py
+```
+
+The Gen 2 verifier reads the pinned RGB and eight-channel Opus fixture with Project Aria Tools 2.4.1. It checks the full 2,400-sample channel window at 16 kHz. Its first and last sample timestamps are 16,332 ns and 149,953,872 ns after the selected RGB frame. The verifier also checks owner approval, a renamed replay and inclusion of the microphone tail in the source coverage. [Pinned Gen 2 fixture](https://github.com/facebookresearch/projectaria_tools/blob/e13fb966a443a7465b6fc0f68f7169bc0187a0b8/data/gen2/aria_gen2_unit_test_sequence_with_bluetooth.vrs)
+
+```sh
+uv run --no-sync python scripts/verify_aria_gen2.py --fixture /path/to/aria_gen2_unit_test_sequence_with_bluetooth.vrs
 ```

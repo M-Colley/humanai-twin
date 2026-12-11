@@ -40,6 +40,14 @@ jobs:
           Invoke-WebRequest 'https://raw.githubusercontent.com/facebookresearch/projectaria_tools/e13fb966a443a7465b6fc0f68f7169bc0187a0b8/data/gen1/aria_unit_test_sequence_calib.vrs' -OutFile $env:AITWIN_ARIA_CALIBRATION_VRS
           uv run --no-sync pytest -q tests/test_aria.py
           uv run --no-sync python scripts/verify_aria_replay.py
+      - name: Verify native Aria Gen 2 Opus decoding and replay
+        if: runner.os == 'Linux'
+        run: |
+          uv pip install --no-deps --only-binary :all: projectaria-tools==2.4.1
+          gen2_fixture="$RUNNER_TEMP/aria_gen2_unit_test_sequence_with_bluetooth.vrs"
+          gen2_url='https://raw.githubusercontent.com/facebookresearch/projectaria_tools/e13fb966a443a7465b6fc0f68f7169bc0187a0b8/data/gen2/aria_gen2_unit_test_sequence_with_bluetooth.vrs'
+          curl --fail --silent --show-error --location --retry 3 --output "$gen2_fixture" "$gen2_url"
+          uv run --no-sync python scripts/verify_aria_gen2.py --fixture "$gen2_fixture"
       - run: uv run python scripts/evaluate.py
       - run: uv run python scripts/evaluate_workflow.py --check
       - name: Verify sound-based preference transfer and withdrawal

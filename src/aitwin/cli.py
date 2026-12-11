@@ -20,7 +20,7 @@ from .capture import (
     microphone_clip,
     observation,
 )
-from .history import _instant, is_preference_event, select_history, timeline
+from .history import _instant, _stored_instant, is_preference_event, select_history, timeline
 from .images import save_generated_png
 from .model import PersonalModel, generate_scene
 from .semantic import DocumentEmbeddings
@@ -176,6 +176,18 @@ def _print(value):
 
 def _updated(record, args):
     values = {key: value for key, value in record.items() if key not in {"id", "schema_version"}}
+    original_features = record.get("features")
+    if not isinstance(original_features, dict):
+        original_features = {}
+    original_episode = original_features.get("episode")
+    encoder = record.get("encoder", "")
+    if isinstance(original_episode, dict):
+        encoder = original_episode.get("representative_encoder", encoder)
+    has_aria_clock = (
+        "aria_wall_time_basis" in original_features
+        or "aria_coverage_us" in original_features
+        or (isinstance(encoder, str) and encoder.startswith(("aria-rgb+", "aria-rgb-mic+")))
+    )
     if args.at is not None:
         values["occurred_at"] = args.at
     if args.reaction is not None:
@@ -194,13 +206,13 @@ def _updated(record, args):
         values["features"] = remove_audio_memory(values.get("features", {}))
     if getattr(args, "description", None) is not None:
         values["description"] = args.description
-    features = values.get("features", {})
+    features = values.get("features") or {}
     if (
         args.at is not None
-        and ("aria_wall_time_basis" in features or "aria_coverage_us" in features)
-        and _instant(args.at) != _instant(record["occurred_at"])
+        and has_aria_clock
+        and _instant(args.at) != _stored_instant(record.get("occurred_at"))
     ):
-        features = {**features, "aria_wall_time_basis": "owner_edited_wall_time"}
+        features = dict(features, aria_wall_time_basis="owner_edited_wall_time")
         features.pop("aria_wall_time_uncertainty_us", None)
         if isinstance(features.get("episode"), dict):
             features["episode"] = {

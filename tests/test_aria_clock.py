@@ -195,3 +195,30 @@ def test_clock_cli_binds_source_previews_and_retimes_without_resetting_owner_per
             "aria_wall_time_basis": "owner_edited_wall_time",
             "aria_coverage_us": 150000,
         }
+
+
+def test_editing_an_older_single_aria_frame_invalidates_its_historical_clock(
+    tmp_path, monkeypatch, capsys
+):
+    path = tmp_path / "owner.vault"
+    with Vault.create(path, PASSWORD) as vault:
+        uid = vault.add(
+            observation(
+                "Greenhouse single frame",
+                modality="image",
+                encoder="aria-rgb+test",
+                uses=["recall"],
+                occurred_at="2026-01-01T12:00:00Z",
+            )
+        )
+    monkeypatch.setattr(cli.getpass, "getpass", lambda _: PASSWORD)
+    options = ["--vault", str(path)]
+    recall = [*options, "recall", "greenhouse", "--before", "2026-01-01T12:00:05Z"]
+    assert cli.main(recall) == 0
+    assert json.loads(capsys.readouterr().out)[0]["id"] == uid
+    assert cli.main([*options, "edit", uid, "--at", "2026-01-01T12:00:01Z"]) == 0
+    capsys.readouterr()
+    assert cli.main(recall) == 0
+    assert json.loads(capsys.readouterr().out) == []
+    with Vault.open(path, PASSWORD) as vault:
+        assert vault.get(uid)["features"] == {"aria_wall_time_basis": "owner_edited_wall_time"}

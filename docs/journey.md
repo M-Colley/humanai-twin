@@ -34,6 +34,18 @@ uv run aitwin journey "bridge" --purpose recall --context "remembering my route"
 
 Import a later walk before the third command to test transfer to new sources. Choose a new output filename for every export. The recall command quotes matching memories and the nearest recall-permitted observations before and after each match within ten minutes. It reports capture times, gaps and tied neighbors. Unsampled intervals leave gaps in the account. The optional `--before` cutoff omits events ending at or after the cutoff and decisions made at or after it. The current vault supplies the corrected descriptions and permissions.
 
+## Recall distinct encounters from densely sampled periods
+
+When recording frequently, several top matches can describe the same scene. Add `--group-repeats-within 300` to choose one representative among similar observations of the same modality within five minutes. The desktop **Personal activity** tab offers the same setting under **Options**.
+
+```sh
+uv run aitwin journey "bridge" --purpose recall --context "remembering my route" --group-repeats-within 300
+```
+
+The selector considers matching observations in their final feedback-adjusted order. It keeps the first observation in each group and can reach distinct encounters beyond the initial result page. Each later match is compared with the retained representatives. The time window measures the gap between episode intervals. Two periods far enough apart can both appear even when their descriptions match. The result reports how many nearby repeats the selector encountered before filling the recall and comparison slots. Turn the option off to inspect individual matches. These groups are estimates from recorded time and wording. The owner can edit the source or recall it individually.
+
+Run `uv run --locked python scripts/verify_recall_groups.py` to test three cues in a synthetic owner history with repeated captures, distinct same-day and next-day encounters and changes to recall permission. In the 65,929-observation run, the ordinary command filled its first three slots with repeats for each cue. Grouping exposed all three encounters. After withdrawing recall permission from one encounter, both remaining encounters were available in the reopened vault. Pass `--background 65536` to reproduce this catalog size. [Synthetic results](../research/recall-groups-results.json)
+
 ## What the personal model learns
 
 The retrieval model screens sources for the requested purpose and cue. A paired logistic model learns from comparisons in the named activity. Its inputs combine word and phrase features with an optional 122-dimensional appearance vector. The model can score an unseen episode that resembles earlier alternatives. It scores candidates in batches of 64 and stops when the largest possible remaining score cannot improve the result. This preserves the preferred source among arbitrarily many equally relevant text matches. Older decisions receive less weight with a half-life of 30 days. This decay constant is an experimental choice. The ranking trace identifies the strongest contributing decisions for each selected source. [Controlled transfer and reversal tests](workflow-evaluation.md)

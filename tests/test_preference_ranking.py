@@ -116,3 +116,104 @@ def test_repeated_and_opposing_choices_keep_individual_attribution():
     effects = fit.effects(x)
     assert effects[0] > effects[2] > 0 > effects[1]
     assert effects.sum() == pytest.approx(x @ fit.coefficients, abs=1e-7)
+
+
+def test_selector_sees_final_learned_order_and_distinct_alternatives(monkeypatch):
+    a = source("a", "birch bark", {}, uses=["recall"])
+    b = source("b", "pine needles", {}, uses=["recall"])
+    choice = {
+        "id": "owner-choice",
+        "purpose": "recall",
+        "context": "walk",
+        "references": [source_ref(a), source_ref(b)],
+        "winner": "a",
+        "occurred_at": "2026-01-02T10:00:00Z",
+    }
+    rows = [source(f"burst-{i:02}", "pine needles", {}, uses=["recall"]) for i in range(72)]
+    rows += [source("next-visit", "pine needles", {}, uses=["recall"])]
+    rows += [source("preferred", "birch bark", {}, uses=["recall"])]
+    sources = {r["id"]: r for r in [*rows, a, b]}
+    # Relevance scores tie at the input. The learned winner starts after nine batches.
+    candidates = [{**row, "score": 0.5, "palette": ["#aabbcc"]} for row in rows]
+    options = dict(
+        context="walk", purpose="recall", at=preferences.instant("2026-01-03T00:00:00Z")
+    )
+    monkeypatch.setattr(preferences, "_BATCH_SIZE", 8)
+    full, _ = preferences.rank(candidates, sources, [choice], limit=len(rows), **options)
+    offered = []
+
+    def select(ordered, capacity):
+        assert capacity == 8
+        offered.extend(ordered)
+        representatives = {}
+        for hit in offered:
+            representatives.setdefault(hit["id"].split("-")[0], hit)
+        return list(representatives.values())
+
+    selected, alternatives = preferences.rank(
+        candidates, sources, [choice], limit=3, select_representatives=select, **options
+    )
+    assert [r["id"] for r in offered] == [r["id"] for r in full]
+    assert [r["score"] for r in offered] == pytest.approx([r["score"] for r in full])
+    assert [r["id"] for r in selected] == ["preferred", "burst-00", "next-visit"]
+    assert selected[0]["feedback"] == full[0]["feedback"]
+    assert selected[0]["feedback"][0]["comparison_id"] == "owner-choice"
+    assert all(r["palette"] == ["#aabbcc"] for r in selected)
+    assert len(alternatives) == 2
+    assert set(r["id"] for r in alternatives) <= {"preferred", "burst-00", "next-visit"}
+
+
+def test_selector_without_teaching_reads_until_distinct_capacity(monkeypatch):
+    rows = [source(f"burst-{i:02}", "same capture", {}, uses=["recall"]) for i in range(72)]
+    rows += [
+        source(f"visit-{i:02}", f"station visit {i}", {}, uses=["recall"]) for i in range(32)
+    ]
+    sources = {r["id"]: r for r in rows}
+    examined = []
+
+    def candidates():
+        for row in rows:
+            examined.append(row["id"])
+            yield {**row, "score": 0.5}
+
+    def select(ordered, capacity):
+        chosen = {}
+        for row in ordered:
+            key = "burst" if row["id"].startswith("burst") else row["id"]
+            chosen.setdefault(key, row)
+            if len(chosen) == capacity:
+                break
+        return list(chosen.values())
+
+    monkeypatch.setattr(preferences, "_BATCH_SIZE", 8)
+    selected, alternatives = preferences.rank(
+        candidates(),
+        sources,
+        [],
+        context="walk",
+        purpose="recall",
+        at=preferences.instant(),
+        limit=2,
+        select_representatives=select,
+    )
+    assert [row["id"] for row in selected] == ["burst-00", "visit-00"]
+    assert 79 <= len(examined) <= 80
+    assert len(alternatives) == 2
+    assert all(r["id"] == "burst-00" or r["id"].startswith("visit") for r in alternatives)
+
+
+def test_selector_empty_input_and_incompatible_generation_guide():
+    calls = []
+
+    def select(ordered, capacity):
+        calls.append((list(ordered), capacity))
+        return []
+
+    options = dict(
+        at=preferences.instant(), limit=1, context="walk", select_representatives=select
+    )
+    assert preferences.rank([], {}, [], purpose="recall", **options) == ([], [])
+    assert calls == [([], 8)]
+    for purpose, guide_ids in [("create", None), ("recall", {"guide"})]:
+        with pytest.raises(ValueError, match="Representative selection requires recall"):
+            preferences.rank([], {}, [], purpose=purpose, guide_ids=guide_ids, **options)

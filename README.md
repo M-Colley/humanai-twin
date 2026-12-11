@@ -12,6 +12,8 @@ Run the controlled two-day experiment from a checkout with `uv run --locked pyth
 
 For a within-owner comparison, run `aitwin contrast` on an owner's vault. It renders the same cue twice and holds the approved memories, generator and seed fixed. A private key identifies which of the two randomly labelled images used learned feedback. [Blinded comparison walkthrough](docs/journey.md#compare-what-feedback-changed-for-one-owner)
 
+When a recording has many similar samples, the owner can group nearby repeats in recall. The highest-ranked sample represents each group, leaving space to surface distinct encounters. [Recall command and reproduction](docs/journey.md#recall-distinct-encounters-from-densely-sampled-periods)
+
 ## One cue, two owners
 
 Both synthetic owners received the cue “Generate a photograph of a stream in a forest.” Both saw the same two training images with the same caption. Rowan chose the autumn scene for the activity “illustrating my walks.” Linden chose the winter scene. The next day, each model ranked two new variants with equal base relevance. The learned choice selected a different source for each owner. The same local FLUX.2 Klein checkpoint and seed 23 produced the two images below. [Inputs, decisions and generation traces](examples/personal-forest/report.json) · [Reproduce the example](docs/neural.md)

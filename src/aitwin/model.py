@@ -6,6 +6,7 @@ import math
 import random
 import re
 from copy import deepcopy
+from heapq import nsmallest
 from itertools import islice
 
 import numpy as np
@@ -69,6 +70,8 @@ class _Index:
         self.preference_weight = preference_weight
         self.dense = None
         self.preference = np.zeros(len(records))
+        ratings = np.array([r["reaction"] for r in records], dtype=object)
+        self.negative = ratings == "negative"
         documents = [" ".join([r["description"], *r["tags"]]) for r in records]
         if semantic is not None and documents:
             self.dense = (
@@ -83,15 +86,13 @@ class _Index:
         self.terms = self.encoder.get_feature_names_out()
         # The smoothed mean similarity to positively and negatively rated records
         # equals a projection onto the difference of their two mean vectors.
-        ratings = np.array([r["reaction"] for r in records])
         weights = np.zeros(len(records))
-        for rating, sign in (("positive", 1), ("negative", -1)):
-            mask = ratings == rating
+        for mask, sign in ((ratings == "positive", 1), (self.negative, -1)):
             weights[mask] = sign / (1 + mask.sum())
         profile = self.matrix.T @ weights
         self.preference = self.matrix @ profile
 
-    def ranked(self, query, *, allowed_ids=None, use_reactions=True):
+    def _score(self, query, *, use_reactions=True):
         if not self.records or not _tokens(query):
             return
         lexical = np.zeros(len(self.records))
@@ -111,6 +112,13 @@ class _Index:
             if use_reactions
             else relevance
         )
+        return scores, supported, lexical, semantic_similarity, query_terms
+
+    def ranked(self, query, *, allowed_ids=None, use_reactions=True):
+        result = self._score(query, use_reactions=use_reactions)
+        if result is None:
+            return
+        scores, supported, lexical, semantic_similarity, query_terms = result
         eligible = np.flatnonzero(supported)
         if allowed_ids is not None:
             eligible = (i for i in eligible if self.records[i]["id"] in allowed_ids)
@@ -130,6 +138,24 @@ class _Index:
                 if query_terms
                 else [],
             }
+
+    def brief_sources(self, query, limit):
+        """Select evidence and exclusion IDs from the same scores before copying any rows."""
+        result = self._score(query)
+        if result is None:
+            return [], []
+        scores, supported, *_ = result
+
+        def best(mask):
+            return nsmallest(
+                limit,
+                np.flatnonzero(supported & mask),
+                key=lambda i: (-scores[i], self.records[i]["id"]),
+            )
+
+        selected = [deepcopy(self.records[i]) for i in best(~self.negative)]
+        excluded = [self.records[i]["id"] for i in best(self.negative)]
+        return selected, excluded
 
 
 class PersonalModel:
@@ -241,15 +267,7 @@ class PersonalModel:
     def brief(self, query, limit=5):
         """Quote relevant observations and identify the basis of visual choices."""
         _limit(query, limit)
-        selected, excluded = [], []
-        for hit in self._create.ranked(query):
-            if hit["reaction"] == "negative":
-                if len(excluded) < limit:
-                    excluded.append(hit["id"])
-            elif len(selected) < limit:
-                selected.append(hit)
-            if len(selected) == len(excluded) == limit:
-                break
+        selected, excluded = self._create.brief_sources(query, limit)
         return grounded_brief(query, selected, excluded)
 
 

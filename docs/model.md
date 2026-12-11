@@ -51,6 +51,10 @@ render_scene(brief, "personal-stream.png")
 
 The model excludes records with missing or empty purpose metadata before fitting. Set `uses` explicitly when importing participant data. Scene exports create a new file and preserve existing destinations.
 
+### Image brief latency
+
+The image brief scores the creation index once. It selects positive, neutral and unspecified observations for evidence and selects negative matches for the exclusion list before materializing record dictionaries. The returned text, evidence IDs, exclusions and visual controls matched v0.5.0 in four lexical benchmark cases. For 32,768 matching observations with no negative reactions, the median of three warm queries fell from 878.0 ms to 7.4 ms on one Windows host. This measurement excludes vault opening and fitting. Run `uv run --locked python scripts/benchmark_brief.py` from a clone with the v0.5.0 tag. [Replicate timings and runtime versions](../research/brief-latency-results.json)
+
 ## Fit an activity from owner feedback
 
 Use `LiveTwin` with an unlocked vault to capture a consistent revision, present a comparison and refresh after consent changes. The first call below proposes two alternatives. In an application, display their descriptions, timestamps and available appearance summaries. Store a choice only when the participant selects a winner.

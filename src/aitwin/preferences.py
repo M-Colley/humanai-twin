@@ -4,7 +4,8 @@ import hashlib
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from itertools import combinations, islice
+from heapq import heappop, heappush
+from itertools import chain, combinations, islice
 
 import numpy as np
 from scipy import sparse
@@ -206,48 +207,109 @@ def _order(hit):
     return -hit["score"], hit["id"]
 
 
-def rank(candidates, sources, choices, *, context, purpose, at, limit, guide_ids=None):
-    """Return the exact top sources from a descending nonnegative base-score stream."""
-    candidates = iter(candidates)
-    capacity = max(limit, 8)
-    batch = list(islice(candidates, _BATCH_SIZE))
-    if not batch:
-        return [], []
-    valid = _valid_choices(choices, sources, context_name(context), purpose, at)
-    fitted = _fit(valid, sources) if valid else None
-    top, guide = [], None
+def _scored_batches(batch, candidates, sources, fitted):
     while batch:
         if fitted is None:
             utilities = np.zeros(len(batch))
         else:
             x = _vectors([sources[hit["id"]] for hit in batch])
             utilities = x @ fitted.coefficients
-        scored = []
-        for hit, utility in zip(batch, utilities, strict=True):
-            row = {
+        yield [
+            {
                 **hit,
                 "base_score": hit["score"],
                 "score": float(hit["score"] * (1 + 0.75 * np.tanh(utility))),
                 "choice_utility": float(utility),
                 "feedback": [],
             }
-            scored.append(row)
-            if guide_ids is not None and row["id"] in guide_ids:
-                if guide is None or _order(row) < _order(guide):
-                    guide = row
-        top = sorted([*top, *scored], key=_order)[:capacity]
-        if len(top) == capacity and (guide_ids is None or guide is not None):
-            if fitted is None:
-                # The stream already follows the exact score and ID order.
-                break
-            cutoff = (
-                min(top[-1]["score"], guide["score"]) if guide is not None else top[-1]["score"]
-            )
-            # Remaining base scores cannot rise. A learned multiplier never exceeds 1.75.
-            # Strict inequality preserves deterministic ID order for score ties.
-            if 1.75 * batch[-1]["score"] < cutoff:
-                break
+            for hit, utility in zip(batch, utilities, strict=True)
+        ]
         batch = list(islice(candidates, _BATCH_SIZE))
+
+
+def _learned_order(batches, sources):
+    pending = []
+    for batch in chain(batches, ([],)):
+        for row in batch:
+            # Tied base scores can require the whole corpus. Keep the scores and normalized
+            # palette, then recover authored fields from the current permitted sources.
+            heappush(
+                pending,
+                (
+                    -row["score"],
+                    row["id"],
+                    row["base_score"],
+                    row["choice_utility"],
+                    row.get("palette") or (),
+                ),
+            )
+        # A later result can reach at most 1.75 times the last base score.
+        # Hold ties until their ID order is known; the final empty batch drains the heap.
+        bound = 1.75 * batch[-1]["base_score"] if batch else -np.inf
+        while pending and -pending[0][0] > bound:
+            neg_score, uid, base_score, utility, palette = heappop(pending)
+            source = sources[uid]
+            yield {
+                "id": uid,
+                "score": -neg_score,
+                "base_score": base_score,
+                "choice_utility": utility,
+                "feedback": [],
+                "description": source["description"],
+                "reaction": source.get("reaction", "unspecified"),
+                "tags": list(source.get("tags", [])),
+                "modality": source.get("modality"),
+                "occurred_at": source.get("occurred_at"),
+                "palette": list(palette),
+            }
+
+
+def rank(
+    candidates,
+    sources,
+    choices,
+    *,
+    context,
+    purpose,
+    at,
+    limit,
+    guide_ids=None,
+    select_representatives=None,
+):
+    """Rank eligible hits. An optional recall selector receives final score order and capacity."""
+    if select_representatives is not None and (purpose != "recall" or guide_ids is not None):
+        raise ValueError("Representative selection requires recall without a generation guide.")
+    candidates = iter(candidates)
+    capacity = max(limit, 8)
+    batch = list(islice(candidates, _BATCH_SIZE))
+    if not batch:
+        if select_representatives is not None:
+            select_representatives((), capacity)
+        return [], []
+    valid = _valid_choices(choices, sources, context_name(context), purpose, at)
+    fitted = _fit(valid, sources) if valid else None
+    batches = _scored_batches(batch, candidates, sources, fitted)
+    top, guide = [], None
+    if select_representatives is not None:
+        ordered = (
+            chain.from_iterable(batches) if fitted is None else _learned_order(batches, sources)
+        )
+        top = select_representatives(ordered, capacity)
+        if not top:
+            return [], []
+    else:
+        for scored in batches:
+            if guide_ids is not None:
+                for row in scored:
+                    if row["id"] in guide_ids and (guide is None or _order(row) < _order(guide)):
+                        guide = row
+            top = sorted([*top, *scored], key=_order)[:capacity]
+            if len(top) == capacity and (guide_ids is None or guide is not None):
+                if fitted is None:
+                    break
+                cutoff = min(top[-1]["score"], guide["score"]) if guide else top[-1]["score"]
+                if 1.75 * scored[-1]["base_score"] < cutoff:
+                    break
 
     selected = top[:limit]
     if guide_ids is not None and not any(r["id"] in guide_ids for r in selected):

@@ -141,6 +141,7 @@ class ActivityPanel(ttk.Frame):
         self.context = tk.StringVar(self)
         self.purpose = tk.StringVar(self, value="recall")
         self.neighbors = tk.BooleanVar(self)
+        self.group_repeats = tk.BooleanVar(self)
         self.neural_model = None
         self.device = tk.StringVar(self, value="cpu")
         self.brief = None
@@ -168,6 +169,9 @@ class ActivityPanel(ttk.Frame):
         options = ttk.Menubutton(controls, text="Options ▾")
         menu = tk.Menu(options, tearoff=False)
         menu.add_checkbutton(label="Nearby recalls within 10 minutes", variable=self.neighbors)
+        menu.add_checkbutton(
+            label="Group nearby repeats within 5 minutes", variable=self.group_repeats
+        )
         menu.add_command(
             label="Select MiniLM retrieval model…",
             command=_action(self, lambda: self.select_model("semantic")),
@@ -210,7 +214,7 @@ class ActivityPanel(ttk.Frame):
         self.cancel.grid(row=7, sticky="e", pady=4)
         self.traces = [
             (v, v.trace_add("write", lambda *_: self.reset()))
-            for v in (self.query, self.context, self.purpose, self.neighbors)
+            for v in (self.query, self.context, self.purpose, self.neighbors, self.group_repeats)
         ]
         self.reset()
 
@@ -256,8 +260,13 @@ class ActivityPanel(ttk.Frame):
             visual=create and not self.neural_model,
             require_guide=create and bool(self.neural_model),
             around_seconds=600 if not create and self.neighbors.get() else None,
+            repeat_within_seconds=300 if not create and self.group_repeats.get() else None,
         )
         lines = [result["text"]]
+        repeats = result.get("nearby_repeats")
+        if repeats and repeats["suppressed_before_cutoff"]:
+            count = repeats["suppressed_before_cutoff"]
+            lines.append(f"Grouped {count} nearby repeat matches while ranking.")
         for event in result.get("temporal_context", []):
             for direction in ("before", "after"):
                 for neighbor in event[direction]:

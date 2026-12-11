@@ -258,3 +258,35 @@ def test_activity_choice_and_lock_clear_personal_controls(participant):
     assert all(not r["feedback"] for r in panel.brief["ranking"])
     participant.lock()
     assert not panel.query.get() and not panel.context.get() and panel.live.snapshot is None
+
+
+def test_activity_recovers_a_distinct_encounter_from_nearby_repeats(participant):
+    ui = participant.session
+    for second in range(10):
+        ui.vault.add(
+            desktop.capture.observation(
+                "Bridge",
+                occurred_at=f"2026-01-01T10:00:{second:02}+00:00",
+                uses=["recall"],
+            )
+        )
+    later = ui.vault.add(
+        desktop.capture.observation(
+            "Bridge with a brass mile marker",
+            occurred_at="2026-01-02T10:00:00+00:00",
+            uses=["recall"],
+        )
+    )
+    panel = ui.activity
+    panel.query.set("bridge")
+    panel.context.set("remembering walks")
+    panel.run()
+    assert later not in panel.brief["evidence_ids"]
+    panel.group_repeats.set(True)
+    assert panel.brief is None
+    panel.run()
+    assert later in panel.brief["evidence_ids"]
+    assert "Grouped 9 nearby repeat matches" in panel.output.get("1.0", "end")
+    panel.group_repeats.set(False)
+    panel.run()
+    assert later not in panel.brief["evidence_ids"]

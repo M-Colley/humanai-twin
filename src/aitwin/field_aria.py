@@ -7,6 +7,7 @@ import time
 import wave
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from importlib import import_module
 from pathlib import Path
 
 from PIL import Image
@@ -162,6 +163,15 @@ def sample_slots(plan, emit, stop):
     from .aria_stream import open_source
 
     source = plan.aria
+    # Load local encoders before starting either replay or the physical stream.
+    if plan.vision_model:
+        capture._classifier(Path(plan.vision_model).resolve())
+    if plan.speech_model:
+        capture._speech(Path(plan.speech_model).resolve())
+    if plan.audio_memory or (plan.speech_model and source.rate != 16000):
+        import_module("scipy.signal")
+    if stop.is_set():
+        return "participant stopped"
     buffer = CallbackBuffer(clip_seconds=plan.clip, channel=source.channel, rate=source.rate)
     try:
         with open_source(

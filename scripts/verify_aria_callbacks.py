@@ -124,8 +124,21 @@ def _probe_sdk(fixture):
     frames, packets = [], []
 
     def rgb_callback(image, record):
-        if image.is_valid():
-            frames.append(int(record.capture_timestamp_ns))
+        stamp = record.capture_timestamp_ns
+        metadata = {
+            "device_timestamp_ns": int(stamp),
+            "timestamp_type": f"{type(stamp).__module__}.{type(stamp).__qualname__}",
+            "is_valid": bool(image.is_valid()),
+            "shape": None,
+            "dtype": None,
+        }
+        if metadata["is_valid"]:
+            try:
+                pixels = image.to_numpy_array()
+                metadata.update(shape=list(pixels.shape), dtype=str(pixels.dtype))
+            except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+                metadata["array_error_type"] = type(exc).__name__
+        frames.append(metadata)
 
     def audio_callback(audio, record, channels):
         values = np.array(audio.data, copy=True)
@@ -148,6 +161,7 @@ def _probe_sdk(fixture):
             if time.monotonic() >= deadline:
                 raise ValueError("Client SDK replay did not finish within 15 seconds.")
             time.sleep(0.01)
+        rgb_at_finished = len(frames)
     finally:
         session.stop()
 
@@ -156,9 +170,10 @@ def _probe_sdk(fixture):
         for channels, times, values, scale, muted in packets
     )
     actual, samples = _selected_audio(packets)
+    valid_frames = [frame["device_timestamp_ns"] for frame in frames if frame["is_valid"]]
     if (
-        not frames
-        or frames[0] != FIRST_RGB_NS
+        not valid_frames
+        or valid_frames[0] != FIRST_RGB_NS
         or actual.size != 2400
         or actual[0] != FIRST_AUDIO_NS
         or actual[-1] != LAST_AUDIO_NS
@@ -166,7 +181,7 @@ def _probe_sdk(fixture):
     ):
         raise ValueError(
             "Unexpected pinned native callbacks. "
-            f"RGB count={len(frames)}, selected audio samples={actual.size}, "
+            f"RGB={frames}, selected audio samples={actual.size}, "
             f"(channels, timestamps, decoded values, amplitude scale, muted) counts={dict(shapes)}."
         )
     offline_times, offline_samples = _offline_audio(fixture)
@@ -184,8 +199,10 @@ def _probe_sdk(fixture):
     }
     return {
         "rgb_callbacks": len(frames),
+        "rgb_callbacks_at_finished": rgb_at_finished,
+        "rgb_shapes": frames,
         "audio_callbacks": len(packets),
-        "rgb_first_device_ns": frames[0],
+        "rgb_first_device_ns": valid_frames[0],
         "audio_first_device_ns": int(actual[0]),
         "audio_last_device_ns": int(actual[-1]),
         "audio_samples": int(actual.size),
@@ -415,6 +432,8 @@ def main():
             cwd=folder,
         )
         scale_verified = _matches_declared_scale(native)
+        if not args.probe:
+            print(json.dumps({"native_callbacks": native}), file=sys.stderr, flush=True)
         checks = (
             {
                 "declared_pcm_scale_matches_offline_within_one_lsb": True,

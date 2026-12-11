@@ -1,0 +1,95 @@
+{
+  "os": "Windows",
+  "python": "3.12.13",
+  "numpy": "2.5.5",
+  "scikit_learn": "1.9.1",
+  "v0.5.0_commit": "3f3d710a3cde9c03726a439984acf292acd54217",
+  "mode": "lexical",
+  "scope": "Three warmed calls per case. Vault opening and fitting are excluded.",
+  "cases": [
+    {
+      "matching_observations": 8192,
+      "negative_reactions": 0,
+      "raw_ms": {
+        "v0.5.0": [
+          199.6153,
+          221.4319,
+          221.6622
+        ],
+        "current": [
+          1.5936,
+          1.3742,
+          2.5544
+        ]
+      },
+      "median_ms": {
+        "v0.5.0": 221.4319,
+        "current": 1.5936
+      },
+      "returned_briefs_equal": true
+    },
+    {
+      "matching_observations": 32768,
+      "negative_reactions": 0,
+      "raw_ms": {
+        "v0.5.0": [
+          877.9994,
+          852.4847,
+          900.0568
+        ],
+        "current": [
+          7.4425,
+          7.3624,
+          7.3929
+        ]
+      },
+      "median_ms": {
+        "v0.5.0": 877.9994,
+        "current": 7.3929
+      },
+      "returned_briefs_equal": true
+    },
+    {
+      "matching_observations": 32768,
+      "negative_reactions": 1,
+      "raw_ms": {
+        "v0.5.0": [
+          790.4061,
+          829.231,
+          828.5693
+        ],
+        "current": [
+          7.6536,
+          7.4752,
+          8.0103
+        ]
+      },
+      "median_ms": {
+        "v0.5.0": 828.5693,
+        "current": 7.6536
+      },
+      "returned_briefs_equal": true
+    },
+    {
+      "matching_observations": 32768,
+      "negative_reactions": 1024,
+      "raw_ms": {
+        "v0.5.0": [
+          497.7846,
+          512.4088,
+          506.6697
+        ],
+        "current": [
+          7.7077,
+          7.7225,
+          7.8089
+        ]
+      },
+      "median_ms": {
+        "v0.5.0": 506.6697,
+        "current": 7.7225
+      },
+      "returned_briefs_equal": true
+    }
+  ]
+}

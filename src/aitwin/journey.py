@@ -207,6 +207,12 @@ def add_arguments(parser):
         type=int,
         help="show the nearest permitted observations before and after each recalled event",
     )
+    parser.add_argument(
+        "--group-repeats-within",
+        type=int,
+        metavar="SECONDS",
+        help="show one representative for similar nearby recall observations",
+    )
     parser.add_argument("--output", type=Path, help="export an evidence-conditioned PNG")
     parser.add_argument(
         "--klein-model", type=Path, help="render a semantic image with local Klein weights"
@@ -221,6 +227,13 @@ def run(args, vault):
         raise ValueError("Image export needs creation permission.")
     if args.before and args.teach:
         raise ValueError("Use a current activity when recording feedback.")
+    repeat_within = getattr(args, "group_repeats_within", None)
+    if repeat_within is not None:
+        from .recall_groups import check_repeat_window
+
+        if args.purpose != "recall":
+            raise ValueError("Grouping nearby repeats requires recall permission.")
+        check_repeat_window(repeat_within)
     if args.klein_model and not args.output:
         raise ValueError("Choose an output path for local neural generation.")
     if args.output and args.output.exists():
@@ -252,6 +265,7 @@ def run(args, vault):
             visual=bool(args.output) and not args.klein_model,
             require_guide=bool(args.klein_model),
             around_seconds=args.around_seconds,
+            repeat_within_seconds=repeat_within,
         )
 
     brief = suggest()

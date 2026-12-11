@@ -2,7 +2,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from aitwin.model import PersonalModel, render_scene
+from aitwin import model as model_module
+from aitwin.model import PersonalModel, grounded_brief, render_scene
 from aitwin.semantic import MiniLMEncoder
 
 
@@ -73,6 +74,65 @@ def test_brief_quotes_citations_and_suppresses_negative_or_unrelated_details():
     assert "Bristol" not in str(b)
     assert b["scene"]["controls"] == {"rocks": True}
     assert b["scene"]["sources"] == {"rocks": "keep"}
+
+
+@pytest.mark.parametrize("negative_count", [0, 1, 11])
+@pytest.mark.parametrize("semantic", [False, True])
+def test_brief_matches_full_ranking_while_copying_only_chosen_evidence(
+    monkeypatch, negative_count, semantic
+):
+    class Encoder(MiniLMEncoder):
+        def __init__(self):
+            self.calls = []
+
+        def encode(self, texts):
+            self.calls.append(list(texts))
+            return np.array([[0.0, 1.0] if "indoor" in t else [1.0, 0.0] for t in texts])
+
+    encoder = Encoder() if semantic else None
+    records = [
+        episode(
+            f"bridge-{i:03}",
+            "bridge under trees" if i % 3 else "bridge",
+            reaction="positive" if i % 7 == 0 else "unspecified",
+            tags=["rocks"],
+        )
+        for i in reversed(range(160))
+    ]
+    records.extend(
+        episode(f"disliked-{i:02}", "bridge" if i % 2 else "railway bridge", reaction="negative")
+        for i in reversed(range(negative_count))
+    )
+    records.extend(
+        [
+            episode("unrelated", "indoor kitchen", reaction="negative"),
+            episode("semantically-blocked", "indoor bridge"),
+            episode("semantic-only", "outdoor crossing"),
+            episode("withheld", "bridge", reaction="negative", uses=["recall"]),
+        ]
+    )
+    model = PersonalModel(records, semantic_model=encoder)
+    query, limit = "bridge", 3
+    # Reconstruct the original brief from the complete score/ID order in each category.
+    hits = model.candidates(query, "create", limit=len(records))
+    selected = [row for row in hits if row["reaction"] != "negative"][:limit]
+    excluded = [row["id"] for row in hits if row["reaction"] == "negative"][:limit]
+    expected = grounded_brief(query, selected, excluded)
+
+    copies = []
+    copy_record = model_module.deepcopy
+
+    def counted(row):
+        copies.append(row["id"])
+        return copy_record(row)
+
+    monkeypatch.setattr(model_module, "deepcopy", counted)
+    if encoder:
+        encoder.calls.clear()
+    assert model.brief(query, limit) == expected
+    assert copies == expected["evidence_ids"]
+    if encoder:
+        assert encoder.calls == [[query]]
 
 
 def test_empty_unknown_negative_only_and_unsupported(tmp_path):

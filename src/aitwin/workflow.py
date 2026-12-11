@@ -5,6 +5,7 @@ from math import exp
 from .history import neighbors, select_history
 from .model import PersonalModel, grounded_brief
 from .preferences import context_name, instant, rank, source_ref
+from .recall_groups import NearbyRepeats
 from .semantic import DocumentEmbeddings, MiniLMEncoder
 from .visual_memory import describe_visual, descriptor_from
 
@@ -56,6 +57,7 @@ class Twin:
         visual=False,
         require_guide=False,
         around_seconds=None,
+        repeat_within_seconds=None,
         owner_feedback=True,
         _evaluated_at=None,
     ):
@@ -64,6 +66,8 @@ class Twin:
         context = context_name(context)
         if around_seconds is not None and purpose != "recall":
             raise ValueError("Temporal context requires recall permission.")
+        if repeat_within_seconds is not None and purpose != "recall":
+            raise ValueError("Grouping nearby repeats requires recall permission.")
         sources = {
             uid: r
             for uid, r in self.records.items()
@@ -71,6 +75,11 @@ class Twin:
             and not (purpose == "create" and r.get("reaction") == "negative")
         }
         ids = {uid for uid, r in sources.items() if not visual or uid in self.visual_ids}
+        grouping = (
+            NearbyRepeats(sources, repeat_within_seconds)
+            if repeat_within_seconds is not None
+            else None
+        )
         eligible = self.model.iter_candidates(
             query, purpose, allowed_ids=ids, use_reactions=owner_feedback
         )
@@ -101,6 +110,7 @@ class Twin:
             at=self.before or _evaluated_at or instant(),
             limit=limit,
             guide_ids=self.visual_ids if require_guide else None,
+            select_representatives=grouping,
         )
         result = grounded_brief(query, selected, excluded[:limit])
         result["purpose"] = purpose
@@ -135,6 +145,11 @@ class Twin:
             result["temporal_context"] = neighbors(
                 self.records.values(), result["evidence_ids"], around_seconds
             )
+        if grouping is not None:
+            result["nearby_repeats"] = {
+                "within_seconds": repeat_within_seconds,
+                "suppressed_before_cutoff": grouping.suppressed_count,
+            }
         return result
 
 

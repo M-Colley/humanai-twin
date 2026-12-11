@@ -316,6 +316,14 @@ def add_arguments(parser):
     )
 
 
+def _save_capture_span(vault, source, identity, stamp, edited, first, last):
+    """Revalidate an approved VRS range and reuse its durable identity across readers."""
+    span = first.to_bytes(8, "big") + last.to_bytes(8, "big")
+    key = sha256(_SPAN_DOMAIN + identity + span).hexdigest()
+    _require_same_source(source, stamp)
+    return vault.add_once(edited, ingest_key=key, source_span=(identity.hex(), first, last))
+
+
 def review_import(args, vault):
     """Show each complete derived descriptor and require explicit consent to store it."""
     if args.episode_text_model is not None and not args.episodes:
@@ -324,7 +332,6 @@ def review_import(args, vault):
         raise ValueError("Aria replay needs a version 2 vault. Use migrate to make a copy first.")
     source = Path(args.vrs).resolve(strict=True)
     identity, stamp = _source_identity(source)
-    stream_digest = identity.hex()
     rgb_offsets, coverage_ends = [], []
     counts = {"added": 0, "already_present": 0, "overlap_skipped": 0}
     drafts = frame_drafts(
@@ -372,15 +379,10 @@ def review_import(args, vault):
             start_slot = end_slot = bisect_left(rgb_offsets, features["rgb_offset_ns"])
         first = rgb_offsets[start_slot]
         last = max(coverage_ends[start_slot : end_slot + 1])
-        span = first.to_bytes(8, "big") + last.to_bytes(8, "big")
-        key = sha256(_SPAN_DOMAIN + identity + span).hexdigest()
-        _require_same_source(source, stamp)
-        if edited["features"] and last > first:
+        if last > first:
             edited["features"]["aria_coverage_us"] = (last + 999) // 1000 - first // 1000
         try:
-            uid, created = vault.add_once(
-                edited, ingest_key=key, source_span=(stream_digest, first, last)
-            )
+            uid, created = _save_capture_span(vault, source, identity, stamp, edited, first, last)
         except ReplayOverlapError as exc:
             # A boundary between RGB samples maps to the next sample in this review.
             boundaries = {

@@ -452,9 +452,9 @@ class Workspace(ttk.Frame):
             self.audio_details.grid()
 
     def clear_features(self):
-        self.base["features"] = {}
+        self.base["features"] = capture.capture_timing(self.base.get("features", {}))
         self._show_features()
-        self.status.set("Features cleared from draft. Save to apply.")
+        self.status.set("Descriptive features cleared from draft. Save to apply.")
 
     def remove_audio_memory(self):
         from .episodes import remove_audio_memory

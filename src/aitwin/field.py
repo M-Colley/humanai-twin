@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from . import capture
+from . import capture, field_aria
 from .episodes import ReviewStopped, review
 
 
@@ -36,10 +36,13 @@ class SessionPlan:
     visual_memory: bool = False
     recover: bool = False
     audio_memory: bool = False
+    aria: field_aria.AriaSource | None = None
 
     def offsets(self):
         if self.mode not in {"image", "audio", "paired"}:
             raise ValueError("Choose image, audio or paired sampling.")
+        if self.aria is not None and (self.mode != "paired" or self.recover):
+            raise ValueError("Use paired sampling and start a fresh session to reconnect Aria.")
         if self.visual_memory and self.mode == "audio":
             raise ValueError("Visual memory requires image or paired sampling.")
         if self.audio_memory and self.mode == "image":
@@ -272,12 +275,16 @@ def _sample_slots(plan, devices, emit, stop, clock=None, window=None):
     return "participant stopped" if stop.is_set() else "finished schedule"
 
 
-def _exit_on_parent_loss(parent):
+def _exit_on_parent_loss(parent, stop=None):
     # When this watcher can run during a blocked driver call, parent loss terminates
     # the worker without waiting for the call to return or Python cleanup to run.
     try:
         parent.join()
     finally:
+        if stop is not None:
+            # A connected Aria device needs a stop request beyond closing the host process.
+            stop.set()
+            threading.Event().wait(2.0)
         os._exit(1)
 
 
@@ -288,7 +295,10 @@ def _worker(plan, sender, stop, window=None):
     if parent is not None:
         if not parent.is_alive():
             os._exit(1)
-        threading.Thread(target=_exit_on_parent_loss, args=(parent,), daemon=True).start()
+        callback_stop = stop if plan.aria is not None else None
+        threading.Thread(
+            target=_exit_on_parent_loss, args=(parent, callback_stop), daemon=True
+        ).start()
     try:
         with ExitStack() as resources:
             reason = "participant stopped"
@@ -301,9 +311,14 @@ def _worker(plan, sender, stop, window=None):
                         window.first_slot >= len(offsets)
                         or time.perf_counter() >= window.start + last_deadline
                     )
-                devices = None if expired else _Devices(plan, resources)
-                reason = _sample_slots(plan, devices, sender.send, stop, window=window)
+                if plan.aria is None:
+                    devices = None if expired else _Devices(plan, resources)
+                    reason = _sample_slots(plan, devices, sender.send, stop, window=window)
+                else:
+                    reason = field_aria.sample_slots(plan, sender.send, stop)
         sender.send(("end", reason))
+    except InterruptedError:
+        sender.send(("end", "participant stopped"))
     except _DeviceUnavailable as exc:
         if plan.recover and not stop.is_set():
             sender.send(("end", str(exc), "device unavailable"))
@@ -320,13 +335,16 @@ def _retract(report, saved_slots=()):
     report["completed"] = len(saved_slots)
     for index, slot in enumerate(report.get("slots", ())):
         slot.pop("reason", None)
-        if index not in saved_slots and slot["status"] in {
-            "started",
-            "encoding",
-            "completed",
-            "incomplete",
-        }:
-            slot["status"] = "retracted"
+        if index not in saved_slots:
+            for key in (
+                "rgb_offset_ns",
+                "audio_last_offset_ns",
+                "aria_clip_start_us",
+                "aria_clip_end_us",
+            ):
+                slot.pop(key, None)
+            if slot["status"] in {"started", "encoding", "completed", "incomplete"}:
+                slot["status"] = "retracted"
 
 
 def _capture_report(offsets):
@@ -335,6 +353,22 @@ def _capture_report(offsets):
         "clock_resolution_s": time.get_clock_info("perf_counter").resolution,
         "slots": [{"offset_s": offset, "status": "unattempted"} for offset in offsets],
     }
+
+
+def _join_aria(process, receiver, report, timeout):
+    """Keep observing shutdown status while rejecting all late drafts."""
+    deadline = time.perf_counter() + timeout
+    try:
+        while time.perf_counter() < deadline:
+            if receiver.poll(min(0.05, max(0.0, deadline - time.perf_counter()))):
+                event = receiver.recv()
+                if event[0] == "aria_status":
+                    report["aria_source_status"] = event[1]
+            elif not process.is_alive():
+                break
+    except (EOFError, OSError):
+        pass
+    process.join(max(0.0, deadline - time.perf_counter()))
 
 
 def _collect_attempt(plan, worker, progress, vetoed, window=None):
@@ -381,6 +415,8 @@ def _collect_attempt(plan, worker, progress, vetoed, window=None):
                     report["reason"] = event[1]
                     failure = event[2] if len(event) > 2 else None
                     break
+                elif kind == "aria_status":
+                    report["aria_source_status"] = event[1]
                 else:
                     _, index, timing, *payload = event
                     report["slots"][index].update(timing)
@@ -412,7 +448,10 @@ def _collect_attempt(plan, worker, progress, vetoed, window=None):
         report["reason"] = "participant stopped"
     finally:
         stop.set()
-        process.join(0.25)
+        if plan.aria is None:
+            process.join(0.25)
+        else:
+            _join_aria(process, receiver, report, 2.0 if plan.aria.serial else 0.5)
         if process.is_alive():
             process.terminate()
             process.join(1.0)
@@ -422,11 +461,22 @@ def _collect_attempt(plan, worker, progress, vetoed, window=None):
         report["worker_exit_code"] = process.exitcode
         process.close()
         receiver.close()
+    unconfirmed = report.get("aria_source_status") in {
+        "live_starting",
+        "live_started",
+        "live_stop_unconfirmed",
+    }
+    if unconfirmed:
+        report["aria_source_status"] = "live_stop_unconfirmed"
     # Include vetoes during driver teardown or while its final message was in flight.
     if vetoed is not None and vetoed():
         drafts.clear()
         _retract(report)
         return drafts, report, None
+    if unconfirmed:
+        drafts.clear()
+        _retract(report)
+        report["reason"] = "Aria device stop could not be confirmed"
     for slot in report["slots"]:
         if slot["status"] in {"started", "encoding"}:
             slot["status"] = "incomplete"
@@ -541,6 +591,7 @@ def add_arguments(parser):
         help="local MiniLM directory for text change detection with --episodes",
     )
     parser.add_argument("--use", action="append", choices=capture.USES, default=[])
+    field_aria.add_arguments(parser)
 
 
 def review_session(args, vault):
@@ -558,12 +609,16 @@ def review_session(args, vault):
         args.visual_memory,
         recover=getattr(args, "recover_devices", False),
         audio_memory=args.audio_memory,
+        aria=field_aria.source_from_args(args),
     )
     count = len(plan.offsets())
     if getattr(args, "bystander_control", False):
         from .field_control import BystanderControl, FieldVeto
 
-        with BystanderControl(mode=plan.mode) as control:
+        mode = plan.mode
+        if plan.aria is not None:
+            mode = "aria_replay" if plan.aria.replay is not None else "aria"
+        with BystanderControl(mode=mode) as control:
             try:
                 control.set_phase("ready")
                 return _run_session(args, vault, plan, count, control)
@@ -575,9 +630,21 @@ def review_session(args, vault):
 
 def _run_session(args, vault, plan, count, control=None):
     print(f"{plan.mode} session: up to {count} drafts over {plan.duration:g} seconds.")
-    if plan.mode != "audio":
+    if plan.aria is not None:
+        if plan.aria.replay is not None:
+            print(
+                "Replay the selected local recording through the Aria RGB and microphone callbacks."
+            )
+        else:
+            print(
+                f"The selected glasses will activate streaming profile {plan.aria.profile!r} over USB."
+            )
+            print(
+                "HumanAI receives RGB and microphone callbacks. Confirm consent for the sensors in this profile."
+            )
+    elif plan.mode != "audio":
         print(f"Camera {plan.camera} will be active during the session.")
-    if plan.mode != "image":
+    if plan.aria is None and plan.mode != "image":
         device = "system default" if plan.microphone is None else str(plan.microphone)
         print(f"Microphone ({device}) will acquire {plan.clip:g}-second clips.")
     print("Ctrl+C stops capture. You can review or discard completed drafts after capture ends.")
@@ -591,6 +658,7 @@ def _run_session(args, vault, plan, count, control=None):
         control.check()
     if start != "START":
         return {"reason": "start declined", "saved_ids": []}
+    replay_identity = field_aria.prepare_replay(plan.aria, vault) if plan.aria else None
     options = {}
     if plan.recover:
         options["reconnect"] = lambda failure: _confirm_reconnection(plan, failure, control)
@@ -598,7 +666,17 @@ def _run_session(args, vault, plan, count, control=None):
         control.set_phase("capturing")
         options["vetoed"] = control.vetoed
     drafts, report = collect(plan, progress=print, **options)
-    print("Capture stopped. Device worker closed.")
+    aria_status = report.get("aria_source_status")
+    if aria_status in {"live_starting", "live_started", "live_stop_unconfirmed"}:
+        print("Host capture ended. Check the glasses and stop any active stream.")
+        return {**report, "saved_ids": [], "slot_ids": {}, "quit": True}
+    elif aria_status == "live_stopped":
+        print("The glasses confirmed that streaming stopped. Device worker closed.")
+    else:
+        print("Capture stopped. Device worker closed.")
+    options = {}
+    if plan.aria:
+        options["save"] = field_aria.approval(plan.aria, vault, report, replay_identity)
     completed = (i for i, slot in enumerate(report["slots"]) if slot["status"] == "completed")
     guard = None
     if control is not None:
@@ -628,6 +706,7 @@ def _run_session(args, vault, plan, count, control=None):
         max_gap_seconds=max(30.0, 1.5 * plan.interval),
         semantic_model=args.episode_text_model,
         guard=guard,
+        **options,
     )
     for index, uid in result["slot_ids"].items():
         report["slots"][index]["saved_id"] = uid

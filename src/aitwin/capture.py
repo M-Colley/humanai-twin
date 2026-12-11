@@ -17,6 +17,15 @@ MAX_PIXELS = 32_000_000
 MAX_SECONDS = 120
 
 
+def capture_timing(features):
+    """Retain the Aria capture end and clock basis when clearing descriptors."""
+    return {
+        name: features[name]
+        for name in ("aria_coverage_us", "aria_wall_time_basis")
+        if name in features
+    }
+
+
 def observation(
     description,
     *,

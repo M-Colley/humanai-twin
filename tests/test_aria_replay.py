@@ -202,7 +202,8 @@ def test_sparse_sampling_splits_a_crossing_group_at_the_next_review_slots(
     assert old == existing and split["slot_ids"] == {"0": before, "1": before, "2": existing}
     with Vault.open(path, "owner") as vault:
         private, preceding = vault.records()
-        assert private["description"] == "Keep these notes private" and private["features"] == {}
+        assert private["description"] == "Keep these notes private"
+        assert private["features"] == {"aria_coverage_us": 41_000}
         assert private["uses"] == []
         assert preceding["uses"] == ["create"]
 

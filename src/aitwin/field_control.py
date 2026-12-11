@@ -18,10 +18,18 @@ _PHASES = {
     "review": "Sampling has ended. The owner is reviewing pending observations.",
 }
 _PHASE_TOKENS = {phase.encode("ascii"): phase for phase in _PHASES}
-_DEVICES = {"image": "Camera", "audio": "Microphone", "paired": "Camera and microphone"}
+_DEVICES = {
+    "image": "Camera",
+    "audio": "Microphone",
+    "paired": "Camera and microphone",
+    "aria": "Aria glasses",
+    "aria_replay": "Local Aria recording",
+}
 _SAMPLING = {
     "image": "The camera may stay active between scheduled images.",
     "audio": "The microphone collects bounded audio clips at scheduled times.",
+    "aria": "Glasses can stream continuously during sampling. The owner chooses the sensor profile.",
+    "aria_replay": "The computer replays a selected recording for review.",
 }
 _SAMPLING["paired"] = _SAMPLING["image"] + " " + _SAMPLING["audio"]
 _START_TIMEOUT = 8.0
@@ -75,7 +83,7 @@ class BystanderControl:
 
     def __init__(self, mode="paired"):
         if not isinstance(mode, str) or mode not in _DEVICES:
-            raise ValueError("Choose image, audio or paired for the bystander panel.")
+            raise ValueError("Choose an available field source for the bystander panel.")
         self._mode = mode
         self._process = None
         self._reader = None

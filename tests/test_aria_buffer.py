@@ -82,7 +82,7 @@ def test_invalid_coverage_never_emits_a_pair_and_later_capture_recovers(problem)
     elif problem == "missing clocks":
         audio(buffer, times[:1], count=len(times))
     elif problem == "wrong amplitude":
-        audio(buffer, times, amplitude=2**31 - 1)
+        audio(buffer, times, amplitude=65535)
     else:
         audio(buffer, _NS + np.arange(22) * (_PERIOD // 4))
     assert sample(buffer, finished=lambda: True) is None
@@ -92,6 +92,51 @@ def test_invalid_coverage_never_emits_a_pair_and_later_capture_recovers(problem)
     audio(buffer, recovered + np.arange(22) * _PERIOD)
     pair = sample(buffer)
     assert pair is not None and pair.rgb_ns == recovered
+
+
+@pytest.mark.parametrize("scale", [32767, 2**31 - 1])
+def test_declared_signed_pcm_widths_produce_identical_selected_channel_bytes(scale):
+    buffer = CallbackBuffer(clip_seconds=0.001, channel=1, rate=16000)
+    rgb(buffer, _NS)
+    expected = [-32768, -2, -1, 0, 147, 32767]
+    if scale == 32767:
+        channel = expected
+    else:
+        channel = [-(2**31), -65537, -1, 65535, 9_633_792, 2**31 - 1]
+    mono = np.resize(np.array(channel, dtype=np.int32), 22)
+    data = SimpleNamespace(
+        data=np.column_stack((np.zeros(22, dtype=np.int32), mono)).ravel(),
+        max_amplitude=float(scale),
+    )
+    times = _NS + np.arange(22) * _PERIOD
+    buffer.on_audio(data, SimpleNamespace(capture_timestamps_ns=times, audio_muted=False), 2)
+    pair = sample(buffer)
+    assert pair is not None
+    assert pair.pcm16 == np.resize(np.array(expected, dtype="<i2"), 16).tobytes()
+    assert pair.audio_first_ns == times[0] and pair.audio_last_ns == times[15]
+
+
+@pytest.mark.parametrize(
+    ("scale", "outlier"),
+    [
+        (32767, 32768),
+        (32767, -32769),
+        (2**31 - 1, 2**31),
+        (2**31 - 1, -(2**31) - 1),
+        (float("nan"), 0),
+        ("32767", 0),
+        (32767 + 0j, 0),
+    ],
+)
+def test_malformed_declared_width_or_out_of_range_samples_are_discarded(scale, outlier):
+    buffer = CallbackBuffer(clip_seconds=0.001, channel=0, rate=16000)
+    rgb(buffer, _NS)
+    times = _NS + np.arange(22) * _PERIOD
+    values = np.zeros(len(times), dtype=np.int64)
+    values[5] = outlier
+    data = SimpleNamespace(data=values, max_amplitude=scale)
+    buffer.on_audio(data, SimpleNamespace(capture_timestamps_ns=times, audio_muted=False), 1)
+    assert sample(buffer, finished=lambda: True) is None
 
 
 def test_muted_packet_and_timestamp_gap_do_not_bridge_separate_audio_windows():

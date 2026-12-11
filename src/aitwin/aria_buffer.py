@@ -14,6 +14,8 @@ from .capture import MAX_PIXELS
 _RGB_CAPACITY = 3
 _PACKET_CAPACITY = 4096
 _POLL_SECONDS = 0.02
+_PCM16_MAX = 2**15 - 1
+_PCM32_MAX = 2**31 - 1
 
 
 @dataclass(frozen=True)
@@ -112,16 +114,20 @@ class CallbackBuffer:
         if len(reported_samples) != len(times) * num_channels:
             raise ValueError("Aria microphone samples lack matching device timestamps.")
         data = np.asarray(reported_samples)
+        scale = audio_data.max_amplitude
         if (
             data.ndim != 1
             or data.dtype.kind != "i"
-            or audio_data.max_amplitude != 32767
-            or data.min() < -32768
-            or data.max() > 32767
+            or type(scale) not in (int, float)
+            or scale not in (_PCM16_MAX, _PCM32_MAX)
+            or int(data.min()) < -scale - 1
+            or int(data.max()) > scale
         ):
             raise ValueError("Invalid decoded Aria microphone samples.")
-        mono = data.reshape(-1, num_channels)[:, self._channel].astype("<i2", copy=True)
-        return _AudioPacket(times, mono)
+        mono = data.reshape(-1, num_channels)[:, self._channel]
+        if scale == _PCM32_MAX:
+            mono = mono >> 16
+        return _AudioPacket(times, mono.astype("<i2", copy=True))
 
     def on_audio(self, audio_data, audio_record, num_channels):
         """Copy a selected channel with one authoritative device timestamp per sample."""

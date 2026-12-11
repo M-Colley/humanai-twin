@@ -96,7 +96,11 @@ def parser():
         if cmd == "edit":
             u.add_argument("--description")
             u.add_argument("--clear-tags", action="store_true")
-            u.add_argument("--clear-features", action="store_true")
+            u.add_argument(
+                "--clear-features",
+                action="store_true",
+                help="clear descriptions of sensor features and keep Aria timing",
+            )
             u.add_argument(
                 "--clear-audio-memory", action="store_true", help="remove the sound summary"
             )

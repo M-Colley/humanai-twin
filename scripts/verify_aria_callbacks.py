@@ -34,6 +34,8 @@ CLIP_NS = 150_000_000
 FIRST_RGB_NS = 7385797614063
 FIRST_AUDIO_NS = 7385797630395
 LAST_AUDIO_NS = 7385947567935
+PCM16_MAX = 2**15 - 1
+PCM32_MAX = 2**31 - 1
 
 
 def _selected_audio(packets):
@@ -66,7 +68,7 @@ def _offline_audio(fixture):
     packets = []
     for index in range(provider.get_num_data(mic)):
         audio, record = provider.get_audio_data_by_index(mic, index)
-        assert audio.max_amplitude == 32767
+        assert audio.max_amplitude == PCM16_MAX
         packets.append(
             (
                 int(config.num_channels),
@@ -95,6 +97,26 @@ def _sample_comparison(candidate, reference):
     }
 
 
+def _declared_conversion(scales):
+    if scales == [PCM16_MAX]:
+        return "identity"
+    if scales == [PCM32_MAX]:
+        return "shift_right_16"
+    return None
+
+
+def _matches_declared_scale(native):
+    diagnostic = native["audio_scale_diagnostic"]
+    conversion = diagnostic["declared_conversion"]
+    if conversion is None:
+        return False
+    comparison = diagnostic[conversion]
+    return (
+        comparison["max_delta_lsb"] <= 1
+        and comparison["rms_dbfs"] == diagnostic["offline_rms_dbfs"]
+    )
+
+
 def _probe_sdk(fixture):
     """Observe the exact native callback payloads without using the field adapter."""
     from aria import sdk_gen2
@@ -108,9 +130,7 @@ def _probe_sdk(fixture):
     def audio_callback(audio, record, channels):
         values = np.array(audio.data, copy=True)
         times = np.array(record.capture_timestamps_ns, dtype=np.int64, copy=True)
-        packets.append(
-            (int(channels), times, values, int(audio.max_amplitude), record.audio_muted)
-        )
+        packets.append((int(channels), times, values, audio.max_amplitude, record.audio_muted))
 
     handler = sdk_gen2.StreamDataInterface(enable_image_decoding=True)
     handler.set_rgb_queue_size(8)
@@ -156,6 +176,12 @@ def _probe_sdk(fixture):
         )
     if not np.any(samples) or not np.any(offline_samples):
         raise ValueError("A pinned audio decoder returned silence for the microphone window.")
+    scales = sorted({scale for _, _, _, scale, _ in packets})
+    conversion = _declared_conversion(scales)
+    comparisons = {
+        "identity": _sample_comparison(samples, offline_samples),
+        "shift_right_16": _sample_comparison(samples >> 16, offline_samples),
+    }
     return {
         "rgb_callbacks": len(frames),
         "audio_callbacks": len(packets),
@@ -163,9 +189,10 @@ def _probe_sdk(fixture):
         "audio_first_device_ns": int(actual[0]),
         "audio_last_device_ns": int(actual[-1]),
         "audio_samples": int(actual.size),
-        "reported_amplitude_scales": sorted({scale for _, _, _, scale, _ in packets}),
-        "native_channel_rms_dbfs": _rms_dbfs_pcm16(samples),
+        "reported_amplitude_scales": scales,
+        "native_channel_rms_dbfs": comparisons[conversion]["rms_dbfs"] if conversion else None,
         "audio_scale_diagnostic": {
+            "declared_conversion": conversion,
             "max_abs_callback_all_packets": max(
                 int(np.max(np.abs(values.astype(np.int64))))
                 for _, _, values, _, _ in packets
@@ -174,8 +201,7 @@ def _probe_sdk(fixture):
             "max_abs_callback_channel_window": int(np.max(np.abs(samples))),
             "max_abs_offline_channel_window": int(np.max(np.abs(offline_samples))),
             "offline_rms_dbfs": _rms_dbfs_pcm16(offline_samples),
-            "identity": _sample_comparison(samples, offline_samples),
-            "shift_right_16": _sample_comparison(samples >> 16, offline_samples),
+            **comparisons,
         },
     }
 
@@ -276,7 +302,7 @@ def _record_features(record, native):
     assert features["aria_coverage_us"] == (features["audio_last_offset_ns"] + 999) // 1000
     assert features["duration_seconds"] == native["audio_samples"] / RATE
     assert features["visual_memory"]["version"] == 1
-    assert abs(features["rms_dbfs"] - native["native_channel_rms_dbfs"]) <= 12
+    assert features["rms_dbfs"] == native["native_channel_rms_dbfs"]
     assert descriptor_from(record) is not None
     # The raw mono window alone is 4800 bytes before Base64 encoding.
     assert len(json.dumps(record)) < 4096, "The vaulted observation exceeded descriptor size."
@@ -374,7 +400,6 @@ def main():
         print(json.dumps(_probe_sdk(fixture)))
         return
 
-    scale_verified = False
     with tempfile.TemporaryDirectory(prefix="aitwin-aria-callbacks-") as temp:
         folder = Path(temp)
         native = _json_result(
@@ -389,8 +414,15 @@ def main():
             "The pinned SDK callback probe",
             cwd=folder,
         )
-        scale_verified = native["reported_amplitude_scales"] == [32767]
-        checks = verify(fixture, folder, native) if scale_verified and not args.probe else {}
+        scale_verified = _matches_declared_scale(native)
+        checks = (
+            {
+                "declared_pcm_scale_matches_offline_within_one_lsb": True,
+                **verify(fixture, folder, native),
+            }
+            if scale_verified and not args.probe
+            else {}
+        )
     report = {
         "runtime": {
             "os": platform.system(),
@@ -408,7 +440,7 @@ def main():
             stream.write(result + "\n")
     print(result)
     if not args.probe and not scale_verified:
-        raise ValueError("The callback PCM scale differs from the verifier's current contract.")
+        raise ValueError("The declared callback PCM conversion did not match the offline decode.")
 
 
 if __name__ == "__main__":

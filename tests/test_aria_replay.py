@@ -2,6 +2,7 @@ import gzip
 import io
 import json
 from datetime import datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -220,6 +221,97 @@ def test_sparse_sampling_splits_a_crossing_group_at_the_next_review_slots(
         )
     )
     assert last["added"] == 1 and last["saved_ids"][0] not in {before, existing}
+
+
+def test_withdrawal_recovers_legacy_aria_tail_from_authenticated_replay_span(
+    tmp_path, monkeypatch, capsys
+):
+    path = tmp_path / "owner.vault"
+    # Match the encrypted catalog evidence and cleared record produced by the v0.15 importer.
+    stream = bytes(range(32))
+    first, last = 40_000_399, 70_000_999
+    legacy_key = sha256(
+        b"aitwin/aria-vrs/replay-span/v1\x00"
+        + stream
+        + first.to_bytes(8, "big")
+        + last.to_bytes(8, "big")
+    ).hexdigest()
+    cleared = observation(
+        "Approved group with older cleared descriptors",
+        occurred_at="2026-01-02T09:00:00.040000Z",
+        modality="episode",
+        encoder="episode-segment-v1",
+        uses=["recall", "create"],
+    )
+    with Vault.create(path, "owner") as vault:
+        aria_group, _ = vault.add_once(
+            cleared, ingest_key=legacy_key, source_span=(stream.hex(), first, last)
+        )
+        unknown, _ = vault.add_once(
+            cleared, ingest_key="d1" * 32, source_span=("e1" * 32, first, last)
+        )
+        original_revision = vault.revision()
+
+    action = (
+        "--since=2026-01-02T09:00:00.070001Z",
+        "--before=2026-01-02T09:00:00.08Z",
+        "--revoke=create",
+    )
+    preview = receipt(cli(monkeypatch, capsys, path, "withdraw", *action))
+    assert preview["revision"] == original_revision
+    assert [(row["id"], row["last_sample_at"]) for row in preview["targets"]] == [
+        (aria_group, "2026-01-02T09:00:00.070001+00:00")
+    ]
+    assert [row["id"] for row in preview["uncertain"]] == [unknown]
+    with Vault.open(path, "owner") as vault:
+        assert vault.revision() == original_revision
+        assert vault.get(aria_group) == {**cleared, "id": aria_group}
+
+    applied = receipt(
+        cli(monkeypatch, capsys, path, "withdraw", *action, "--confirm", preview["confirmation"])
+    )
+    assert applied["changed_ids"] == [aria_group] and applied["unresolved_ids"] == [unknown]
+    with Vault.open(path, "owner") as vault:
+        assert vault.get(aria_group) == {**cleared, "id": aria_group, "uses": ["recall"]}
+        assert vault.get(unknown) == {**cleared, "id": unknown}
+
+
+def test_grouped_single_rgb_frame_retains_zero_duration_after_owner_clear(
+    tmp_path, monkeypatch, capsys, video
+):
+    path = tmp_path / "owner.vault"
+    with Vault.create(path, "owner"):
+        pass
+    approved = receipt(
+        import_video(
+            monkeypatch,
+            capsys,
+            path,
+            video,
+            "--first-frame-at=2026-01-02T09:00:00Z",
+            "--interval-seconds=0.03",
+            "--offset-seconds=0.01",
+            "--max-frames=1",
+            "--episodes",
+            "--use=recall",
+            responses=("c", "s"),
+        )
+    )
+    (uid,) = approved["saved_ids"]
+    with Vault.open(path, "owner") as vault:
+        assert vault.get(uid)["features"] == {"aria_coverage_us": 0}
+    preview = receipt(
+        cli(
+            monkeypatch,
+            capsys,
+            path,
+            "withdraw",
+            "--since=2026-01-02T09:00:00.012001Z",
+            "--before=2026-01-02T09:00:00.013Z",
+            "--revoke=recall",
+        )
+    )
+    assert preview["targets"] == preview["uncertain"] == []
 
 
 @pytest.mark.parametrize(

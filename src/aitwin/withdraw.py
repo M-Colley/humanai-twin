@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from uuid import UUID
 
+from .aria_range import coverage_microseconds, replay_key
 from .history import _instant, withdrawal_scope
 from .vault import _references
 
@@ -43,6 +44,23 @@ def _confirmation(path, revision, interval, revoke, ids):
     return hashlib.sha256(selection.encode("ascii")).hexdigest()
 
 
+def _with_legacy_aria_coverage(row, replay):
+    if replay is None:
+        return row
+    features = row.get("features", {})
+    key, (source, first, last) = replay
+    if (
+        not isinstance(features, dict)
+        or "aria_coverage_us" in features
+        or key != replay_key(source, first, last)
+    ):
+        return row
+    return {
+        **row,
+        "features": {**features, "aria_coverage_us": coverage_microseconds(first, last)},
+    }
+
+
 def run(args, vault):
     """Bind an explicit confirmation to the interval, operation, IDs and vault revision."""
     try:
@@ -51,9 +69,10 @@ def run(args, vault):
         raise ValueError("Supply both withdrawal interval boundaries with a UTC offset.") from exc
     if since >= before:
         raise ValueError("The start of the withdrawal interval must precede the end.")
-    revision, records = vault.records_with_revision()
+    revision, records, spans = vault._withdrawal_snapshot()
+    observations = (_with_legacy_aria_coverage(row, spans.get(row["id"])) for row in records)
     targets, uncertain = withdrawal_scope(
-        records, since=since.isoformat(), before=before.isoformat(), use=args.revoke
+        observations, since=since.isoformat(), before=before.isoformat(), use=args.revoke
     )
     included = set(args.include)
     possible = {row["id"] for row in uncertain}

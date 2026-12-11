@@ -657,21 +657,35 @@ class Vault:
         """Read one revision and all of its records within one SQLite snapshot."""
         with self._transaction():
             catalog = self._inventory()
-            entries = (entry for page in catalog.pages for entry in page.items())
-            expected = {token: (position, uid) for position, (uid, token) in enumerate(entries)}
-            records = [None] * len(catalog.locations)
-            if len(expected) != len(records):
-                raise VaultError("Duplicate encrypted row.")
+            return catalog.revision, self._snapshot_records(catalog)
 
-            for token, sealed in self._db.execute("SELECT token, sealed FROM experiences"):
-                match = expected.pop(token, None)
-                if match is None or not _matches_token(token, sealed):
-                    raise VaultError("Vault record failed inventory verification.")
-                position, uid = match
-                records[position] = self._decode_record(uid, sealed)
-            if expected:
-                raise VaultError("Vault is missing an authenticated record.")
-            return catalog.revision, records
+    def _withdrawal_snapshot(self):
+        """Read records and authenticated replay evidence at the same revision."""
+        with self._transaction():
+            catalog = self._inventory()
+            records = self._snapshot_records(catalog)
+            spans = {
+                str(UUID(bytes=uid)): (catalog.ingest_keys[uid], span)
+                for uid, span in catalog.source_spans.items()
+            }
+            return catalog.revision, records, spans
+
+    def _snapshot_records(self, catalog):
+        entries = (entry for page in catalog.pages for entry in page.items())
+        expected = {token: (position, uid) for position, (uid, token) in enumerate(entries)}
+        records = [None] * len(catalog.locations)
+        if len(expected) != len(records):
+            raise VaultError("Duplicate encrypted row.")
+
+        for token, sealed in self._db.execute("SELECT token, sealed FROM experiences"):
+            match = expected.pop(token, None)
+            if match is None or not _matches_token(token, sealed):
+                raise VaultError("Vault record failed inventory verification.")
+            position, uid = match
+            records[position] = self._decode_record(uid, sealed)
+        if expected:
+            raise VaultError("Vault is missing an authenticated record.")
+        return records
 
     def records_page(
         self, offset: int = 0, *, limit: int = 100, include_id: str | None = None

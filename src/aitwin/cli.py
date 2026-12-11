@@ -19,7 +19,7 @@ from .capture import (
     microphone_clip,
     observation,
 )
-from .history import select_history, timeline
+from .history import is_preference_event, select_history, timeline
 from .images import save_generated_png
 from .model import PersonalModel, generate_scene
 from .semantic import DocumentEmbeddings
@@ -49,7 +49,7 @@ def _metadata(p):
 
 
 def parser():
-    from . import contrast, field, journey, withdraw
+    from . import contrast, field, journey, preference_reset, withdraw
     from .aria import add_arguments
 
     p = argparse.ArgumentParser(prog="aitwin", description=__doc__)
@@ -78,7 +78,12 @@ def parser():
     )
     demo = sub.add_parser("demo", help="render the same cue for two synthetic owners")
     demo.add_argument("directory", type=Path, help="new output directory")
-    sub.add_parser("list", help="list owner-approved experiences")
+    sub.add_parser("list", help="list approved experiences and activity feedback")
+    preference_reset.add_arguments(
+        sub.add_parser(
+            "reset-preferences", help="preview or reset learned choices for one activity"
+        )
+    )
     withdraw.add_arguments(
         sub.add_parser(
             "withdraw", help="preview or apply withdrawal over an observation interval"
@@ -223,6 +228,10 @@ def _new_passphrase(from_stdin):
 
 def _unlocked(args, vault):
     cmd = args.command
+    if cmd == "reset-preferences":
+        from .preference_reset import run
+
+        return run(args, vault)
     if cmd == "withdraw":
         from .withdraw import run
 
@@ -266,8 +275,10 @@ def _unlocked(args, vault):
         return vault.records()
     if cmd == "edit":
         original = vault.get(args.id)
-        if original.get("kind") == "comparison":
-            raise ValueError("Forget the comparison or record a new choice for this activity.")
+        if is_preference_event(original):
+            raise ValueError(
+                "Remove the saved feedback event or record a new one for this activity."
+            )
         vault.replace(args.id, _updated(original, args), expected=original)
         return {"updated": args.id}
     if cmd == "forget":
@@ -308,7 +319,7 @@ def _unlocked(args, vault):
 def main(argv=None):
     args = parser().parse_args(argv)
     path = args.vault or default_vault()
-    if args.command == "withdraw":
+    if args.command in {"withdraw", "reset-preferences"}:
         args.vault = path
     try:
         if args.command == "desktop":
@@ -345,7 +356,10 @@ def main(argv=None):
                         _print({"trial_id": result["trial_id"], "status": "saved"})
                         return 0
                     revision = result["revision"]
-                if args.command == "withdraw" and result["status"] == "preview":
+                if (
+                    args.command in {"withdraw", "reset-preferences"}
+                    and result["status"] == "preview"
+                ):
                     revision = result["revision"]
                 if revision:
                     with vault.guard_revision(revision):

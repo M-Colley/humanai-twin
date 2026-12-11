@@ -25,6 +25,8 @@ The `session` command samples a selected camera or microphone for a bounded inte
 
 The comparison prompt shows two relevant observations with their capture times and any available appearance and sound summaries. The desktop creation view also shows a synthesized pattern for each visual alternative. Selecting one records an activity preference. Skipping leaves the model untouched. Comparing the same sources for a different activity can yield a different recommendation.
 
+Choose **Reset learned choices** when an activity's preference changes. The reset starts a new period for the selected use and keeps the prior choices available for inspection. [Reset and undo controls](preference-reset.md)
+
 ```sh
 uv run aitwin journey "forest stream" --context "planning a quiet walk" --teach
 uv run aitwin journey "forest stream" --context "sketching bridges" --teach

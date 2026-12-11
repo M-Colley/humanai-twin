@@ -7,18 +7,19 @@ import tkinter as tk
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Thread
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
 from .desktop import _action, _display, _text
 from .images import save_generated_png
 from .journey import export
-from .preferences import comparison
+from .preferences import comparison, context_name, reset_preferences
 from .visual_memory import creation_sources, descriptor_from, render_visual
 from .workflow import LiveTwin
 
 _SIZE = 512
+_PURPOSE_LABELS = {"recall": "recall", "create": "image creation"}
 
 
 def _generation_input(twin, brief):
@@ -166,6 +167,12 @@ class ActivityPanel(ttk.Frame):
         ttk.Button(controls, text="Find evidence", command=_action(self, self.run)).pack(
             side="left", padx=8
         )
+        self.reset_choices_button = ttk.Button(
+            controls,
+            text="Reset learned choices…",
+            command=_action(self, self.request_preference_reset),
+        )
+        self.reset_choices_button.pack(side="left", padx=(0, 8))
         options = ttk.Menubutton(controls, text="Options ▾")
         menu = tk.Menu(options, tearoff=False)
         menu.add_checkbutton(label="Nearby recalls within 10 minutes", variable=self.neighbors)
@@ -263,6 +270,11 @@ class ActivityPanel(ttk.Frame):
             repeat_within_seconds=300 if not create and self.group_repeats.get() else None,
         )
         lines = [result["text"]]
+        if preference_reset := result.get("preference_reset"):
+            lines.append(
+                f"Learned choices for this activity and purpose restart at "
+                f"{preference_reset['occurred_at']} [{preference_reset['id']}]."
+            )
         repeats = result.get("nearby_repeats")
         if repeats and repeats["suppressed_before_cutoff"]:
             count = repeats["suppressed_before_cutoff"]
@@ -304,6 +316,35 @@ class ActivityPanel(ttk.Frame):
                     self.cards[i].configure(image=preview)
                 self.cards[i].configure(text=label)
                 self.buttons[i].state(["!disabled"])
+
+    def request_preference_reset(self):
+        context = context_name(self.context.get())
+        purpose = self.purpose.get()
+        vault = self.live.vault
+        revision = vault.revision()
+        confirmed = messagebox.askyesno(
+            "Reset learned choices",
+            f"Start new choices for “{context}” during {_PURPOSE_LABELS[purpose]}?\n\n"
+            "The vault keeps your observations, reactions, permissions and earlier choices. "
+            "This activity will use choices saved after the reset for the selected purpose. "
+            "Forget the reset in the Library to restore the previous choice history.",
+            parent=self,
+        )
+        if not confirmed or not self.winfo_exists():
+            return
+        try:
+            if context != context_name(self.context.get()) or purpose != self.purpose.get():
+                raise ValueError("The activity or purpose changed. Review a new reset.")
+            reset_preferences(vault, context, purpose, expected_revision=revision)
+        except ValueError:
+            self.reset()
+            self.live.clear()
+            raise
+        self.reset()
+        self.live.clear()
+        if self.on_choice:
+            self.on_choice()
+        self.status.set("Saved activity reset. Find evidence to teach a new choice.")
 
     def choose(self, index):
         if self.brief is None or len(self.brief["alternatives"]) != 2:

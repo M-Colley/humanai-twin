@@ -100,6 +100,8 @@ def run(args, vault):
                     "ranking": brief["ranking"],
                     "generation": trace,
                 }
+                if "preference_reset" in brief:
+                    key[name]["preference_reset"] = brief["preference_reset"]
         packet_bytes = packet.getvalue()
     result = {
         "trial_id": trial_id,

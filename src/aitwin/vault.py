@@ -25,6 +25,8 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
+from .history import is_preference_event
+
 _FORMAT = b"aitwin/vault/1/"
 _INVENTORY_ENTRY = struct.Struct("16s32s")
 _NONCE_BYTES = 12
@@ -526,9 +528,13 @@ class Vault:
         except (AttributeError, TypeError, ValueError) as exc:
             raise KeyError(identifier) from exc
 
-    @staticmethod
-    def _check_refs(catalog, refs):
-        if any(source not in catalog.locations or source in catalog.parents for source in refs):
+    def _check_refs(self, catalog, refs):
+        if any(
+            source not in catalog.locations
+            or source in catalog.parents
+            or is_preference_event(self._read(source, catalog))
+            for source in refs
+        ):
             raise VaultError(
                 "Every comparison reference must identify a current source observation."
             )
@@ -927,6 +933,10 @@ class Vault:
             del current["id"]
             if _same_snapshot(current, record):
                 return
+            if "preference_reset" in (current.get("kind"), record.get("kind")):
+                raise VaultError(
+                    "Preference resets are separate events. Forget this reset to undo it."
+                )
             refs = _references(record)
             self._check_refs(catalog, refs)
             if uid in refs:
@@ -958,8 +968,9 @@ class Vault:
             dirty = set()
             for uid in targets:
                 record = self._read(uid, catalog)
-                if record.get("kind") == "comparison":
-                    raise VaultError("Withdraw observations only. A target is a comparison.")
+                if is_preference_event(record):
+                    kind = "comparison" if record["kind"] == "comparison" else "preference reset"
+                    raise VaultError(f"Withdraw observations only. A target is a {kind}.")
                 if use is not None:
                     uses = record.get("uses", [])
                     if not isinstance(uses, list):

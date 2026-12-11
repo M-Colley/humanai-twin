@@ -45,6 +45,9 @@ jobs:
       - name: Verify sound-based preference transfer and withdrawal
         if: runner.os == 'Linux'
         run: uv run --locked python scripts/verify_acoustic_choice.py --check
+      - name: Verify owner-controlled resets of learned preferences
+        if: runner.os == 'Linux'
+        run: uv run --locked python scripts/verify_preference_reset.py --check
       - name: Verify recall coverage across repeated captures
         if: runner.os == 'Linux'
         run: uv run --locked python scripts/verify_recall_groups.py

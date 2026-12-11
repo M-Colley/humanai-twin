@@ -1,0 +1,193 @@
+{
+  "data": "synthetic",
+  "cue": "Generate a photograph of a stream in a forest.",
+  "activity": "illustrating my walks",
+  "python_network_attempts": 0,
+  "fixture": {
+    "sources": {
+      "autumn": {
+        "lesson_input": "examples/forest-stream/rowan.png",
+        "lesson_id": "80378636-6534-4969-9e72-7f148445b898",
+        "later_input": "examples/personal-forest/later-autumn.png",
+        "later_id": "434cca31-684e-4487-b48d-ada2088a6ed5",
+        "later_description": "A forest stream among birch trees, amber leaves and ochre stones."
+      },
+      "winter": {
+        "lesson_input": "examples/forest-stream/linden.png",
+        "lesson_id": "5ca89941-5d4a-49e9-a02d-005a80dc3b30",
+        "later_input": "examples/personal-forest/later-winter.png",
+        "later_id": "33bf46c6-b2f6-4f24-b348-45ce72b43212",
+        "later_description": "A forest stream among pine trees, deep snow and blue shadows."
+      }
+    },
+    "lesson_description": "I stopped at a footbridge on my walk.",
+    "lesson_winner": "autumn",
+    "neutral_top_source": "winter",
+    "tied_base_score": 0.4255540142380635,
+    "recall_only_decoy": "63c113be-dc75-465d-a379-777d6676adc2",
+    "comparison_id": "994f231a-5309-44cc-b2c6-07b6f0c8c493"
+  },
+  "verified_neural_checkpoint": {
+    "repo": "black-forest-labs/FLUX.2-klein-4B",
+    "revision": "e7b7dc27f91deacad38e78976d1f2b499d76a294",
+    "license": "Apache-2.0",
+    "verified_files": 18,
+    "denoising_steps": 4,
+    "guidance_scale": 1.0,
+    "accelerator": "NVIDIA GeForce RTX 5090",
+    "cuda_runtime": "13.0"
+  },
+  "conditions": {
+    "appearance_before": {
+      "packet": "appearance-before.zip",
+      "packet_sha256": "5e5bed7f8dbd2ada5d18c8ae39c2f4f39758c62924e476cc416d57bb58eee046",
+      "trial_id": "8cb181ae64f092d9e97f13603d44360a",
+      "vault_revision": "4438ff5aad80481b48e322f5033a880794cb788862e775da8876ffe6f24a30f3",
+      "evaluated_at": "2026-01-08T12:00:00+00:00",
+      "renderer": "directional-color-field-v1",
+      "device": "cpu",
+      "size": 512,
+      "seed": 23,
+      "limit": 1,
+      "images": {
+        "A.png": {
+          "condition_from_private_key": "baseline",
+          "matching_independent_roles": [
+            "baseline"
+          ],
+          "png_sha256": "766d7a004a6f4eaef7e2655fbfa9db40393e5ea82ae8971dce53a1212d101421",
+          "selected_source": "winter",
+          "source_id": "33bf46c6-b2f6-4f24-b348-45ce72b43212",
+          "weight": 1.0,
+          "comparison_effects": []
+        },
+        "B.png": {
+          "condition_from_private_key": "personal",
+          "matching_independent_roles": [
+            "personal"
+          ],
+          "png_sha256": "d821c01d3783dd9e3f6afbdbf7f10d972f769b11e7b923bdb0e52a941c25b879",
+          "selected_source": "autumn",
+          "source_id": "434cca31-684e-4487-b48d-ada2088a6ed5",
+          "weight": 1.0,
+          "comparison_effects": [
+            {
+              "comparison_id": "994f231a-5309-44cc-b2c6-07b6f0c8c493",
+              "effect": 0.17940983495164806
+            }
+          ]
+        }
+      },
+      "independent_role_sha256": {
+        "baseline": "766d7a004a6f4eaef7e2655fbfa9db40393e5ea82ae8971dce53a1212d101421",
+        "personal": "d821c01d3783dd9e3f6afbdbf7f10d972f769b11e7b923bdb0e52a941c25b879"
+      },
+      "assignment_distinguishable_by_pixels": true,
+      "changed_pixel_fraction": 1.0,
+      "mean_absolute_channel_difference_0_255": 34.77076212565104
+    },
+    "neural_before": {
+      "packet": "neural-before.zip",
+      "packet_sha256": "19517ba5907a7cc902f837a961aa24832d80525395facc5018a3d8eec3612d0b",
+      "trial_id": "ddd6eb62c2a52eaa2995d1b3d1a9443d",
+      "vault_revision": "4438ff5aad80481b48e322f5033a880794cb788862e775da8876ffe6f24a30f3",
+      "evaluated_at": "2026-01-08T12:00:00+00:00",
+      "renderer": "Flux2KleinPipeline",
+      "device": "cuda",
+      "size": 512,
+      "seed": 23,
+      "limit": 1,
+      "images": {
+        "A.png": {
+          "condition_from_private_key": "personal",
+          "matching_independent_roles": [
+            "personal"
+          ],
+          "png_sha256": "c6bc98a8c7aa7fcc904610f94dd2c842ddde1c32c73106b32c3365fa3d1a6858",
+          "selected_source": "autumn",
+          "source_id": "434cca31-684e-4487-b48d-ada2088a6ed5",
+          "weight": 1.0,
+          "comparison_effects": [
+            {
+              "comparison_id": "994f231a-5309-44cc-b2c6-07b6f0c8c493",
+              "effect": 0.17940983495164806
+            }
+          ],
+          "identical_public_image": "examples/personal-forest/rowan.png"
+        },
+        "B.png": {
+          "condition_from_private_key": "baseline",
+          "matching_independent_roles": [
+            "baseline"
+          ],
+          "png_sha256": "bb92f0f7172c4de43741b7c7e8b6fef59628ae6c40dcc079cee709a97be5d49a",
+          "selected_source": "winter",
+          "source_id": "33bf46c6-b2f6-4f24-b348-45ce72b43212",
+          "weight": 1.0,
+          "comparison_effects": [],
+          "identical_public_image": "examples/personal-forest/linden.png"
+        }
+      },
+      "independent_role_sha256": {
+        "baseline": "bb92f0f7172c4de43741b7c7e8b6fef59628ae6c40dcc079cee709a97be5d49a",
+        "personal": "c6bc98a8c7aa7fcc904610f94dd2c842ddde1c32c73106b32c3365fa3d1a6858"
+      },
+      "assignment_distinguishable_by_pixels": true,
+      "changed_pixel_fraction": 0.9995384216308594,
+      "mean_absolute_channel_difference_0_255": 98.31201680501302
+    },
+    "appearance_withdrawn": {
+      "packet": "appearance-withdrawn.zip",
+      "packet_sha256": "0fbd59f4c8ca5d95f03d31ab1effed0561006c5929986714aba11bdf496d8117",
+      "trial_id": "3ac6cb03e0966abe9b73182a36c7a747",
+      "vault_revision": "5daf460d9a228461198e45c9050229bec57af8621fbde51fdc9acc4fb92aa9c4",
+      "evaluated_at": "2026-01-08T12:00:00+00:00",
+      "renderer": "directional-color-field-v1",
+      "device": "cpu",
+      "size": 512,
+      "seed": 23,
+      "limit": 1,
+      "images": {
+        "A.png": {
+          "condition_from_private_key": "baseline",
+          "matching_independent_roles": [
+            "baseline",
+            "personal"
+          ],
+          "png_sha256": "766d7a004a6f4eaef7e2655fbfa9db40393e5ea82ae8971dce53a1212d101421",
+          "selected_source": "winter",
+          "source_id": "33bf46c6-b2f6-4f24-b348-45ce72b43212",
+          "weight": 1.0,
+          "comparison_effects": []
+        },
+        "B.png": {
+          "condition_from_private_key": "personal",
+          "matching_independent_roles": [
+            "baseline",
+            "personal"
+          ],
+          "png_sha256": "766d7a004a6f4eaef7e2655fbfa9db40393e5ea82ae8971dce53a1212d101421",
+          "selected_source": "winter",
+          "source_id": "33bf46c6-b2f6-4f24-b348-45ce72b43212",
+          "weight": 1.0,
+          "comparison_effects": []
+        }
+      },
+      "independent_role_sha256": {
+        "baseline": "766d7a004a6f4eaef7e2655fbfa9db40393e5ea82ae8971dce53a1212d101421",
+        "personal": "766d7a004a6f4eaef7e2655fbfa9db40393e5ea82ae8971dce53a1212d101421"
+      },
+      "assignment_distinguishable_by_pixels": false,
+      "changed_pixel_fraction": 0.0,
+      "mean_absolute_channel_difference_0_255": 0.0
+    }
+  },
+  "versions": {
+    "numpy": "2.5.5",
+    "Pillow": "13.0.0",
+    "torch": "2.14.1+cu130",
+    "diffusers": "0.43.0",
+    "transformers": "5.26.0"
+  },
+  "interpretation": "The simulated owner deliberately chose the source opposite the untaught tie-break. This tests feedback transfer and withdrawal on these illustrations. Human preference and cognitive benefit require participant data."
+}

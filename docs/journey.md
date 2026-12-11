@@ -46,6 +46,33 @@ uv run --extra generation aitwin journey "a stream in a forest" --context "plann
 
 In the desktop **Personal activity** tab, select the local Klein folder and inference device under **Options**. Review the sources and choose **Save generated image**. The model runs in a separate local process while the interface remains usable. **Cancel generation** or locking the vault terminates the request. The desktop checks the source revision before publishing the image to a new file.
 
+## Compare what feedback changed for one owner
+
+Run `contrast` on a vault that contains relevant, creation-permitted observations with approved visual descriptors. Both images use the same cue, activity, vault revision, evaluation time, renderer, image size and seed. Both conditions respect the owner's exclusions. The baseline sets reaction weighting to zero and ignores learned activity choices. The personal condition uses both forms of feedback. The comparison measures their combined contribution given this owner's memories. Either condition can produce the same image.
+
+```sh
+uv run aitwin --vault owner.vault contrast "a stream in a forest" --context "illustrating my walks" --output pair.zip --key-file facilitator.json --seed 23 --size 512
+```
+
+The default renderer samples the approved visual descriptors locally. Add `--klein-model .models/klein --device cuda` to render both images with a single loaded Klein checkpoint. Each draw starts from the same seed. Both arms can use the same optional local text encoder through `--semantic-model`. The CLI creates a new ZIP after both renders finish and the vault revision passes a final check. If the owner edits the vault during inference, rerun with the current permissions.
+
+The ZIP contains `A.png` and `B.png` with randomly assigned labels. Each PNG identifies the image as generated. An opaque trial code in the ZIP comment identifies the pair. The command creates both named files exclusively. A retry with the same names preserves the existing pair and key. Omitting `--key-file` sends the private key to standard output for programmatic use. Keep `facilitator.json` private. It identifies the condition for each image, the image digest, source observations, weights and feedback used for selection. Only share the images the owner approves. A generated scene can reveal recognizable details through its pixels. Independent exports have their own lifetime.
+
+For an intention-fit task, start the local viewer with the ZIP alone. The participant records what they intend before seeing the pair. They can choose A, B, equally good or neither and give a reason. The facilitator decodes the response separately. The decoder checks the trial code and both image digests against the private key. Store the response privately because it contains the participant's own words. A preference for one image answers this cue-specific question. Measuring a change in creative ability requires a participant study. [Participant protocol](evaluation.md)
+
+```sh
+uv run --locked python scripts/study_contrast.py rate pair.zip response.json
+uv run --locked python scripts/study_contrast.py decode response.json facilitator.json
+```
+
+Try the viewer with the public synthetic packet. The rehearsal ran the same 512-pixel FLUX.2 Klein checkpoint and seed for both conditions. One synthetic choice switched the selected source from a snowy stream to autumn birches. In the procedural condition, forgetting that choice restored the original baseline PNG byte for byte. [Synthetic packet](../examples/feedback-contrast/neural-before.zip) · [Synthetic key](../examples/feedback-contrast/neural-before.key.json) · [Reproduction results](../examples/feedback-contrast/report.json)
+
+```sh
+uv run --locked python scripts/verify_contrast.py .research-output/feedback-contrast
+```
+
+Add `--klein-model .models/klein --device cuda` to repeat the neural generation. The script verifies the checkpoint and compares the packet digests with reference images made through the ordinary `journey` command.
+
 ## Correct, withdraw and resume
 
 In the library, edit a source's description or permitted uses, or select a comparison and forget it. On the command line, use `aitwin show ID`, `aitwin edit ID --use recall` or `aitwin forget ID`. A changed source invalidates its dependent comparisons across activities in the same transaction. A later query recomputes the model from current evidence. Image export checks the authenticated vault revision after generation. Concurrent changes require reviewing a fresh result. An already exported image or independent backup has its own lifetime. [Privacy and retention](privacy.md)

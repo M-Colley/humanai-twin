@@ -40,6 +40,8 @@ The fixture tests whether changing one owner's inputs changes retrieval and rend
 
 ### Apparatus
 
+The `contrast` command produces a blinded pair from one owner and one cue. A facilitator can use the two outputs for a within-cue intention-fit judgment before revealing which used feedback. The matched-brief creative production task below also requires the participant to create and edit their own work. [Command and interpretation](journey.md#compare-what-feedback-changed-for-one-owner)
+
 Use the same capture computer, display, interface, query budget, renderer, image dimensions and seed schedule for all assisted conditions. Record the library versions, model revision, prompt, task order and permission state. Create one local vault per participant. Stage the experiences with printed exhibits, previously licensed audio and study-owned objects. Ask participants to approve each observation and to exclude people or identifiers before saving.
 
 ### Procedure

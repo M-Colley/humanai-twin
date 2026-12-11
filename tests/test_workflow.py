@@ -8,11 +8,84 @@ from aitwin.preferences import comparison, instant
 from aitwin.semantic import MiniLMEncoder
 from aitwin.vault import Vault
 from aitwin.visual_memory import encode_visual
-from aitwin.workflow import LiveTwin, Twin
+from aitwin.workflow import LiveTwin, Twin, paired_creation
 
 
 def event(text, *, minute=0, uses=("recall", "create"), **extra):
     return observation(text, occurred_at=f"2026-01-01T12:{minute:02}:00Z", uses=uses, **extra)
+
+
+def test_paired_creation_isolates_signed_and_activity_feedback(tmp_path):
+    with Vault.create(tmp_path / "owner", "test") as vault:
+        amber = vault.add(event("Forest amber"))
+        cobalt = vault.add(event("Forest cobalt"))
+        neutral = paired_creation(vault, "forest", "walk", visual=False)
+        assert neutral["baseline"] == neutral["personal"]
+
+        vault.add(event("Amber", reaction="positive"))
+        vault.add(event("Cobalt", reaction="neutral"))
+        before = paired_creation(vault, "forest", "walk", visual=False)
+        assert before["baseline"]["weights"][amber] == before["baseline"]["weights"][cobalt]
+        assert before["personal"]["weights"][amber] > before["baseline"]["weights"][amber]
+
+        choice = comparison(vault, before["personal"], amber)
+        pair = paired_creation(vault, "forest", "walk", visual=False)
+        assert all(
+            row["choice_utility"] == 0 and not row["feedback"]
+            for row in pair["baseline"]["ranking"]
+        )
+        winner = pair["personal"]["ranking"][0]
+        assert winner["id"] == amber and winner["choice_utility"] > 0
+        assert winner["feedback"][0]["comparison_id"] == choice
+        assert pair["personal"]["weights"][amber] > before["personal"]["weights"][amber]
+        assert pair["baseline"]["weights"] == before["baseline"]["weights"]
+
+
+def test_paired_creation_shares_snapshot_time_guide_and_permissions(tmp_path, monkeypatch):
+    import aitwin.workflow as workflow
+
+    seen_times = []
+    rank = workflow.rank
+
+    def observe_rank(*args, **kwargs):
+        seen_times.append(kwargs["at"])
+        return rank(*args, **kwargs)
+
+    monkeypatch.setattr(workflow, "rank", observe_rank)
+    with Vault.create(tmp_path / "owner", "test") as vault:
+        descriptor = encode_visual(Image.new("RGB", (12, 12), "green"))
+        frame = vault.add(event("Forest evergreen", features={"visual_memory": descriptor}))
+        note = vault.add(event("Forest", modality="audio"))
+        hidden = vault.add(event("Forest withdrawn", uses=[]))
+        recall = vault.add(event("Forest confidential", uses=["recall"]))
+        negative = vault.add(event("Forest unpleasant", reaction="negative"))
+
+        snapshots = []
+
+        def read_once():
+            assert not snapshots
+            revision, rows = Vault.records_with_revision(vault)
+            snapshots.append(revision)
+            return revision, rows
+
+        monkeypatch.setattr(vault, "records_with_revision", read_once)
+        pair = paired_creation(
+            vault, "forest", " painting ", limit=1, visual=False, require_guide=True
+        )
+        assert snapshots == [pair["revision"]]
+        assert [t.isoformat() for t in seen_times] == [pair["evaluated_at"]] * 2
+        assert [r["id"] for r in pair["records"]] == [frame]
+        for arm in ("baseline", "personal"):
+            brief = pair[arm]
+            assert (brief["revision"], brief["purpose"], brief["context"]) == (
+                pair["revision"],
+                "create",
+                "painting",
+            )
+            assert brief["evidence_ids"] == [frame]
+            assert note not in brief["weights"]
+            assert [r["id"] for r in brief["exclusions"]] == [negative]
+        assert hidden not in str(pair) and recall not in str(pair)
 
 
 def test_recall_reports_neighbor_ties_gaps_and_omits_overlapping_future_detail():

@@ -108,3 +108,22 @@ def test_changed_observation_and_long_input_prevent_export(backend, capsys):
         neural.render_neural(brief_for(rows), rows, folder / "b.png", folder)
     assert not calls and not list(folder.glob("*.png"))
     assert "private" not in repr(capsys.readouterr())
+
+
+def test_repeated_draws_share_checkpoint_and_reset_the_seed(backend, monkeypatch):
+    folder, calls = backend
+    load = neural._load
+    loads = []
+
+    def count_loads(folder, device):
+        loads.append((folder, device))
+        return load(folder, device)
+
+    monkeypatch.setattr(neural, "_load", count_loads)
+    renderer = neural.KleinRenderer(folder)
+    for description in ("pine path", "willow path"):
+        rows = [experience("a", description, "#335533")]
+        renderer.generate(brief_for(rows), rows, seed=7)
+    assert loads == [(folder, "cpu")]
+    assert [call["generator"] for call in calls] == [7, 7]
+    assert "willow path" in calls[1]["prompt"] and "pine path" not in calls[1]["prompt"]

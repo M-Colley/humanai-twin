@@ -48,7 +48,7 @@ def _metadata(p):
 
 
 def parser():
-    from . import field, journey
+    from . import contrast, field, journey
     from .aria import add_arguments
 
     p = argparse.ArgumentParser(prog="aitwin", description=__doc__)
@@ -61,6 +61,11 @@ def parser():
     sub.add_parser("init", help="create an encrypted vault")
     journey.add_arguments(
         sub.add_parser("journey", help="review a stream, teach a preference and act on it")
+    )
+    contrast.add_arguments(
+        sub.add_parser(
+            "contrast", help="compare two images with the owner's learned feedback on or off"
+        )
     )
     field.add_arguments(
         sub.add_parser("session", help="review observations from a bounded live field session")
@@ -178,6 +183,10 @@ def _capture(args):
 
 def _unlocked(args, vault):
     cmd = args.command
+    if cmd == "contrast":
+        from .contrast import run
+
+        return run(args, vault)
     if cmd == "journey":
         from .journey import run
 
@@ -275,9 +284,15 @@ def main(argv=None):
                 result = _unlocked(args, vault)
                 if args.command == "journey" and "assistance" in result:
                     revision = result["assistance"]["revision"]
+                if args.command == "contrast":
+                    if args.key_file is not None:
+                        _print({"trial_id": result["trial_id"], "status": "saved"})
+                        return 0
+                    revision = result["revision"]
                 if revision:
                     with vault.guard_revision(revision):
                         _print(result)
+                        sys.stdout.flush()
                 else:
                     _print(result)
         return 0

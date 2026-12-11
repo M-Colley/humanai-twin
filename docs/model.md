@@ -18,6 +18,14 @@ Vault-backed semantic retrieval can reuse encrypted document vectors after reope
 
 Each candidate needs a query-to-observation cosine similarity of at least 0.40. The hybrid ranker combines 65% lexical similarity with 35% semantic similarity and then applies the same owner profile multiplier. The hit includes both component scores. The gate also applies when the query has an exact lexical match. This can suppress polysemy errors and can discard correct matches for rare terms. The Python argument `semantic_threshold` accepts values greater than zero and at most one. Validate any chosen threshold against independently labeled positives and hard negatives from the intended population.
 
+The restart benchmark runs v0.8.0 and the current source in separate processes. It checks evidence IDs, documented corrections, creation grants, exclusions and score agreement. Each trial times an empty cache, an unchanged reopen, and a reopen after a correction and creation withdrawal. Timings start at vault unlock and exclude process startup, imports, model download and fixture generation.
+
+```sh
+uv run --locked --extra semantic python scripts/benchmark_semantic_reopen.py --semantic-model .models/semantic
+```
+
+With 2,048 synthetic observations, median first recall after reopening fell from 5.05 s to 0.48 s across three trials on one Windows host. After correcting one observation and revoking its creation grant, the reopen took 0.75 s. It encoded 102 documents from the affected page. The first fit encoded 1,638 distinct eligible documents and took 5.07 s. Evidence identities and exclusions matched in all 54 processes, and paired scores agreed within the configured tolerance. These timings measure one synthetic workload on one computer. [Raw trials, runtime versions and checkpoint digests](../research/semantic-reopen-results.json)
+
 ## Creation
 
 The brief quotes up to the requested number of nonnegative matching observations. It returns the observation IDs, text and owner-supplied reactions. A separate list cites up to the same number of matching negative episodes and records their exclusion reason. New model fits discard revoked observations before learning vocabulary or preferences. An empty evidence list signals abstention.

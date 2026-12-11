@@ -1,0 +1,913 @@
+{
+  "baseline_revision": "c5f3b3bcc3e5ec4bcbdc1bcbd5cc5e982b18e379",
+  "source_head": "69b1c0d114071314787355820e6c5aca8133f2c5",
+  "source_has_uncommitted_changes": false,
+  "semantic_model_sha256": {
+    "onnx/model.onnx": "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452",
+    "tokenizer.json": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+  },
+  "environment": {
+    "os": "Windows",
+    "python": "3.12.13",
+    "sqlite": "3.53.1",
+    "numpy": "2.5.5",
+    "scikit-learn": "1.9.1",
+    "onnxruntime": "1.32.0",
+    "tokenizers": "0.23.3"
+  },
+  "evidence_and_scores_match": true,
+  "correction_revocation_and_withholding_verified": true,
+  "cases": [
+    {
+      "observations": 128,
+      "runs": {
+        "v0.8.0": {
+          "first_fit": {
+            "trials": [
+              {
+                "unlock_authenticate_ms": 210.436,
+                "encoder_startup_ms": 197.546,
+                "fit_encoder_ms": 287.784,
+                "read_records_ms": 1.747,
+                "fit_excluding_read_ms": 297.983,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 5.102,
+                "unlock_to_first_recall_ms": 712.826,
+                "create_query_ms": 8.593
+              },
+              {
+                "unlock_authenticate_ms": 240.225,
+                "encoder_startup_ms": 212.15,
+                "fit_encoder_ms": 327.687,
+                "read_records_ms": 1.197,
+                "fit_excluding_read_ms": 337.979,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 5.01,
+                "unlock_to_first_recall_ms": 796.569,
+                "create_query_ms": 7.734
+              },
+              {
+                "unlock_authenticate_ms": 231.501,
+                "encoder_startup_ms": 198.51,
+                "fit_encoder_ms": 283.367,
+                "read_records_ms": 1.787,
+                "fit_excluding_read_ms": 295.0,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 7.222,
+                "unlock_to_first_recall_ms": 734.035,
+                "create_query_ms": 9.772
+              }
+            ],
+            "median": {
+              "unlock_authenticate_ms": 231.501,
+              "encoder_startup_ms": 198.51,
+              "fit_encoder_ms": 287.784,
+              "read_records_ms": 1.747,
+              "fit_excluding_read_ms": 297.983,
+              "fit_encoded_documents": 102,
+              "recall_query_ms": 5.102,
+              "unlock_to_first_recall_ms": 734.035,
+              "create_query_ms": 8.593
+            }
+          },
+          "reopened": {
+            "trials": [
+              {
+                "unlock_authenticate_ms": 216.65,
+                "encoder_startup_ms": 187.177,
+                "fit_encoder_ms": 330.06,
+                "read_records_ms": 1.737,
+                "fit_excluding_read_ms": 344.466,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 6.219,
+                "unlock_to_first_recall_ms": 756.263,
+                "create_query_ms": 8.552
+              },
+              {
+                "unlock_authenticate_ms": 221.357,
+                "encoder_startup_ms": 187.361,
+                "fit_encoder_ms": 301.483,
+                "read_records_ms": 1.229,
+                "fit_excluding_read_ms": 311.289,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 5.333,
+                "unlock_to_first_recall_ms": 726.578,
+                "create_query_ms": 6.902
+              },
+              {
+                "unlock_authenticate_ms": 225.059,
+                "encoder_startup_ms": 178.958,
+                "fit_encoder_ms": 293.512,
+                "read_records_ms": 1.821,
+                "fit_excluding_read_ms": 303.546,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 4.785,
+                "unlock_to_first_recall_ms": 714.18,
+                "create_query_ms": 7.82
+              }
+            ],
+            "median": {
+              "unlock_authenticate_ms": 221.357,
+              "encoder_startup_ms": 187.177,
+              "fit_encoder_ms": 301.483,
+              "read_records_ms": 1.737,
+              "fit_excluding_read_ms": 311.289,
+              "fit_encoded_documents": 102,
+              "recall_query_ms": 5.333,
+              "unlock_to_first_recall_ms": 726.578,
+              "create_query_ms": 7.82
+            }
+          },
+          "edited_then_reopened": {
+            "trials": [
+              {
+                "unlock_authenticate_ms": 228.438,
+                "encoder_startup_ms": 197.464,
+                "fit_encoder_ms": 306.138,
+                "read_records_ms": 1.837,
+                "fit_excluding_read_ms": 319.668,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 5.824,
+                "unlock_to_first_recall_ms": 753.248,
+                "create_query_ms": 8.716
+              },
+              {
+                "unlock_authenticate_ms": 196.93,
+                "encoder_startup_ms": 176.707,
+                "fit_encoder_ms": 319.955,
+                "read_records_ms": 1.199,
+                "fit_excluding_read_ms": 329.814,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 4.965,
+                "unlock_to_first_recall_ms": 709.625,
+                "create_query_ms": 6.898
+              },
+              {
+                "unlock_authenticate_ms": 208.64,
+                "encoder_startup_ms": 183.531,
+                "fit_encoder_ms": 280.968,
+                "read_records_ms": 1.225,
+                "fit_excluding_read_ms": 295.148,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 6.361,
+                "unlock_to_first_recall_ms": 694.915,
+                "create_query_ms": 8.894
+              }
+            ],
+            "median": {
+              "unlock_authenticate_ms": 208.64,
+              "encoder_startup_ms": 183.531,
+              "fit_encoder_ms": 306.138,
+              "read_records_ms": 1.225,
+              "fit_excluding_read_ms": 319.668,
+              "fit_encoded_documents": 102,
+              "recall_query_ms": 5.824,
+              "unlock_to_first_recall_ms": 709.625,
+              "create_query_ms": 8.716
+            }
+          }
+        },
+        "source": {
+          "first_fit": {
+            "trials": [
+              {
+                "unlock_authenticate_ms": 189.905,
+                "encoder_startup_ms": 218.59,
+                "fit_encoder_ms": 287.655,
+                "read_records_ms": 1.157,
+                "fit_excluding_read_ms": 308.211,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 5.032,
+                "unlock_to_first_recall_ms": 722.906,
+                "create_query_ms": 7.64
+              },
+              {
+                "unlock_authenticate_ms": 233.627,
+                "encoder_startup_ms": 209.892,
+                "fit_encoder_ms": 307.168,
+                "read_records_ms": 1.167,
+                "fit_excluding_read_ms": 331.666,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 5.385,
+                "unlock_to_first_recall_ms": 781.748,
+                "create_query_ms": 8.325
+              },
+              {
+                "unlock_authenticate_ms": 229.38,
+                "encoder_startup_ms": 219.238,
+                "fit_encoder_ms": 309.589,
+                "read_records_ms": 1.685,
+                "fit_excluding_read_ms": 331.893,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 4.966,
+                "unlock_to_first_recall_ms": 787.174,
+                "create_query_ms": 8.015
+              }
+            ],
+            "median": {
+              "unlock_authenticate_ms": 229.38,
+              "encoder_startup_ms": 218.59,
+              "fit_encoder_ms": 307.168,
+              "read_records_ms": 1.167,
+              "fit_excluding_read_ms": 331.666,
+              "fit_encoded_documents": 102,
+              "recall_query_ms": 5.032,
+              "unlock_to_first_recall_ms": 781.748,
+              "create_query_ms": 8.015
+            }
+          },
+          "reopened": {
+            "trials": [
+              {
+                "unlock_authenticate_ms": 204.235,
+                "encoder_startup_ms": 229.682,
+                "fit_encoder_ms": 0.0,
+                "read_records_ms": 1.16,
+                "fit_excluding_read_ms": 9.903,
+                "fit_encoded_documents": 0,
+                "recall_query_ms": 5.809,
+                "unlock_to_first_recall_ms": 450.797,
+                "create_query_ms": 8.311
+              },
+              {
+                "unlock_authenticate_ms": 240.492,
+                "encoder_startup_ms": 251.33,
+                "fit_encoder_ms": 0.0,
+                "read_records_ms": 1.713,
+                "fit_excluding_read_ms": 14.89,
+                "fit_encoded_documents": 0,
+                "recall_query_ms": 6.327,
+                "unlock_to_first_recall_ms": 514.765,
+                "create_query_ms": 7.92
+              },
+              {
+                "unlock_authenticate_ms": 212.478,
+                "encoder_startup_ms": 229.574,
+                "fit_encoder_ms": 0.0,
+                "read_records_ms": 1.655,
+                "fit_excluding_read_ms": 14.418,
+                "fit_encoded_documents": 0,
+                "recall_query_ms": 6.881,
+                "unlock_to_first_recall_ms": 465.02,
+                "create_query_ms": 9.361
+              }
+            ],
+            "median": {
+              "unlock_authenticate_ms": 212.478,
+              "encoder_startup_ms": 229.682,
+              "fit_encoder_ms": 0.0,
+              "read_records_ms": 1.655,
+              "fit_excluding_read_ms": 14.418,
+              "fit_encoded_documents": 0,
+              "recall_query_ms": 6.327,
+              "unlock_to_first_recall_ms": 465.02,
+              "create_query_ms": 8.311
+            }
+          },
+          "edited_then_reopened": {
+            "trials": [
+              {
+                "unlock_authenticate_ms": 221.609,
+                "encoder_startup_ms": 233.07,
+                "fit_encoder_ms": 302.301,
+                "read_records_ms": 1.748,
+                "fit_excluding_read_ms": 333.227,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 6.028,
+                "unlock_to_first_recall_ms": 795.697,
+                "create_query_ms": 8.429
+              },
+              {
+                "unlock_authenticate_ms": 203.283,
+                "encoder_startup_ms": 222.891,
+                "fit_encoder_ms": 304.039,
+                "read_records_ms": 1.682,
+                "fit_excluding_read_ms": 326.602,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 5.819,
+                "unlock_to_first_recall_ms": 760.293,
+                "create_query_ms": 8.713
+              },
+              {
+                "unlock_authenticate_ms": 207.062,
+                "encoder_startup_ms": 208.154,
+                "fit_encoder_ms": 275.771,
+                "read_records_ms": 1.148,
+                "fit_excluding_read_ms": 300.241,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 5.594,
+                "unlock_to_first_recall_ms": 722.212,
+                "create_query_ms": 8.27
+              }
+            ],
+            "median": {
+              "unlock_authenticate_ms": 207.062,
+              "encoder_startup_ms": 222.891,
+              "fit_encoder_ms": 302.301,
+              "read_records_ms": 1.682,
+              "fit_excluding_read_ms": 326.602,
+              "fit_encoded_documents": 102,
+              "recall_query_ms": 5.819,
+              "unlock_to_first_recall_ms": 760.293,
+              "create_query_ms": 8.429
+            }
+          }
+        }
+      }
+    },
+    {
+      "observations": 512,
+      "runs": {
+        "v0.8.0": {
+          "first_fit": {
+            "trials": [
+              {
+                "unlock_authenticate_ms": 230.623,
+                "encoder_startup_ms": 185.487,
+                "fit_encoder_ms": 1167.461,
+                "read_records_ms": 3.523,
+                "fit_excluding_read_ms": 1185.892,
+                "fit_encoded_documents": 409,
+                "recall_query_ms": 6.298,
+                "unlock_to_first_recall_ms": 1611.833,
+                "create_query_ms": 9.793
+              },
+              {
+                "unlock_authenticate_ms": 193.785,
+                "encoder_startup_ms": 171.47,
+                "fit_encoder_ms": 1153.39,
+                "read_records_ms": 3.369,
+                "fit_excluding_read_ms": 1170.934,
+                "fit_encoded_documents": 409,
+                "recall_query_ms": 7.372,
+                "unlock_to_first_recall_ms": 1546.939,
+                "create_query_ms": 9.237
+              },
+              {
+                "unlock_authenticate_ms": 186.917,
+                "encoder_startup_ms": 174.286,
+                "fit_encoder_ms": 1190.232,
+                "read_records_ms": 5.275,
+                "fit_excluding_read_ms": 1206.144,
+                "fit_encoded_documents": 409,
+                "recall_query_ms": 7.595,
+                "unlock_to_first_recall_ms": 1580.23,
+                "create_query_ms": 8.756
+              }
+            ],
+            "median": {
+              "unlock_authenticate_ms": 193.785,
+              "encoder_startup_ms": 174.286,
+              "fit_encoder_ms": 1167.461,
+              "read_records_ms": 3.523,
+              "fit_excluding_read_ms": 1185.892,
+              "fit_encoded_documents": 409,
+              "recall_query_ms": 7.372,
+              "unlock_to_first_recall_ms": 1580.23,
+              "create_query_ms": 9.237
+            }
+          },
+          "reopened": {
+            "trials": [
+              {
+                "unlock_authenticate_ms": 224.855,
+                "encoder_startup_ms": 170.899,
+                "fit_encoder_ms": 1208.822,
+                "read_records_ms": 3.607,
+                "fit_excluding_read_ms": 1222.102,
+                "fit_encoded_documents": 409,
+                "recall_query_ms": 6.137,
+                "unlock_to_first_recall_ms": 1627.61,
+                "create_query_ms": 7.894
+              },
+              {
+                "unlock_authenticate_ms": 217.833,
+                "encoder_startup_ms": 174.234,
+                "fit_encoder_ms": 1176.015,
+                "read_records_ms": 5.392,
+                "fit_excluding_read_ms": 1194.347,
+                "fit_encoded_documents": 409,
+                "recall_query_ms": 6.234,
+                "unlock_to_first_recall_ms": 1598.053,
+                "create_query_ms": 7.948
+              },
+              {
+                "unlock_authenticate_ms": 210.316,
+                "encoder_startup_ms": 172.554,
+                "fit_encoder_ms": 1125.849,
+                "read_records_ms": 3.481,
+                "fit_excluding_read_ms": 1139.725,
+                "fit_encoded_documents": 409,
+                "recall_query_ms": 5.244,
+                "unlock_to_first_recall_ms": 1531.33,
+                "create_query_ms": 6.994
+              }
+            ],
+            "median": {
+              "unlock_authenticate_ms": 217.833,
+              "encoder_startup_ms": 172.554,
+              "fit_encoder_ms": 1176.015,
+              "read_records_ms": 3.607,
+              "fit_excluding_read_ms": 1194.347,
+              "fit_encoded_documents": 409,
+              "recall_query_ms": 6.137,
+              "unlock_to_first_recall_ms": 1598.053,
+              "create_query_ms": 7.894
+            }
+          },
+          "edited_then_reopened": {
+            "trials": [
+              {
+                "unlock_authenticate_ms": 206.694,
+                "encoder_startup_ms": 195.564,
+                "fit_encoder_ms": 1191.994,
+                "read_records_ms": 5.629,
+                "fit_excluding_read_ms": 1211.361,
+                "fit_encoded_documents": 409,
+                "recall_query_ms": 9.011,
+                "unlock_to_first_recall_ms": 1628.271,
+                "create_query_ms": 9.181
+              },
+              {
+                "unlock_authenticate_ms": 222.434,
+                "encoder_startup_ms": 179.322,
+                "fit_encoder_ms": 1172.74,
+                "read_records_ms": 3.47,
+                "fit_excluding_read_ms": 1190.407,
+                "fit_encoded_documents": 409,
+                "recall_query_ms": 7.785,
+                "unlock_to_first_recall_ms": 1603.43,
+                "create_query_ms": 8.844
+              },
+              {
+                "unlock_authenticate_ms": 239.3,
+                "encoder_startup_ms": 214.347,
+                "fit_encoder_ms": 1277.035,
+                "read_records_ms": 3.498,
+                "fit_excluding_read_ms": 1295.635,
+                "fit_encoded_documents": 409,
+                "recall_query_ms": 7.215,
+                "unlock_to_first_recall_ms": 1760.006,
+                "create_query_ms": 9.246
+              }
+            ],
+            "median": {
+              "unlock_authenticate_ms": 222.434,
+              "encoder_startup_ms": 195.564,
+              "fit_encoder_ms": 1191.994,
+              "read_records_ms": 3.498,
+              "fit_excluding_read_ms": 1211.361,
+              "fit_encoded_documents": 409,
+              "recall_query_ms": 7.785,
+              "unlock_to_first_recall_ms": 1628.271,
+              "create_query_ms": 9.181
+            }
+          }
+        },
+        "source": {
+          "first_fit": {
+            "trials": [
+              {
+                "unlock_authenticate_ms": 227.743,
+                "encoder_startup_ms": 231.589,
+                "fit_encoder_ms": 1224.775,
+                "read_records_ms": 5.541,
+                "fit_excluding_read_ms": 1258.32,
+                "fit_encoded_documents": 409,
+                "recall_query_ms": 7.549,
+                "unlock_to_first_recall_ms": 1730.752,
+                "create_query_ms": 10.203
+              },
+              {
+                "unlock_authenticate_ms": 227.599,
+                "encoder_startup_ms": 216.429,
+                "fit_encoder_ms": 1224.462,
+                "read_records_ms": 5.125,
+                "fit_excluding_read_ms": 1256.001,
+                "fit_encoded_documents": 409,
+                "recall_query_ms": 5.852,
+                "unlock_to_first_recall_ms": 1711.017,
+                "create_query_ms": 8.399
+              },
+              {
+                "unlock_authenticate_ms": 214.822,
+                "encoder_startup_ms": 217.591,
+                "fit_encoder_ms": 1196.698,
+                "read_records_ms": 5.31,
+                "fit_excluding_read_ms": 1229.828,
+                "fit_encoded_documents": 409,
+                "recall_query_ms": 7.343,
+                "unlock_to_first_recall_ms": 1674.903,
+                "create_query_ms": 8.9
+              }
+            ],
+            "median": {
+              "unlock_authenticate_ms": 227.599,
+              "encoder_startup_ms": 217.591,
+              "fit_encoder_ms": 1224.462,
+              "read_records_ms": 5.31,
+              "fit_excluding_read_ms": 1256.001,
+              "fit_encoded_documents": 409,
+              "recall_query_ms": 7.343,
+              "unlock_to_first_recall_ms": 1711.017,
+              "create_query_ms": 8.9
+            }
+          },
+          "reopened": {
+            "trials": [
+              {
+                "unlock_authenticate_ms": 187.06,
+                "encoder_startup_ms": 211.449,
+                "fit_encoder_ms": 0.0,
+                "read_records_ms": 3.459,
+                "fit_excluding_read_ms": 17.573,
+                "fit_encoded_documents": 0,
+                "recall_query_ms": 8.98,
+                "unlock_to_first_recall_ms": 428.533,
+                "create_query_ms": 9.75
+              },
+              {
+                "unlock_authenticate_ms": 195.616,
+                "encoder_startup_ms": 226.333,
+                "fit_encoder_ms": 0.0,
+                "read_records_ms": 5.256,
+                "fit_excluding_read_ms": 18.485,
+                "fit_encoded_documents": 0,
+                "recall_query_ms": 6.825,
+                "unlock_to_first_recall_ms": 452.523,
+                "create_query_ms": 7.673
+              },
+              {
+                "unlock_authenticate_ms": 194.879,
+                "encoder_startup_ms": 218.051,
+                "fit_encoder_ms": 0.0,
+                "read_records_ms": 5.158,
+                "fit_excluding_read_ms": 20.593,
+                "fit_encoded_documents": 0,
+                "recall_query_ms": 7.793,
+                "unlock_to_first_recall_ms": 446.484,
+                "create_query_ms": 8.681
+              }
+            ],
+            "median": {
+              "unlock_authenticate_ms": 194.879,
+              "encoder_startup_ms": 218.051,
+              "fit_encoder_ms": 0.0,
+              "read_records_ms": 5.158,
+              "fit_excluding_read_ms": 18.485,
+              "fit_encoded_documents": 0,
+              "recall_query_ms": 7.793,
+              "unlock_to_first_recall_ms": 446.484,
+              "create_query_ms": 8.681
+            }
+          },
+          "edited_then_reopened": {
+            "trials": [
+              {
+                "unlock_authenticate_ms": 222.654,
+                "encoder_startup_ms": 205.57,
+                "fit_encoder_ms": 319.473,
+                "read_records_ms": 3.346,
+                "fit_excluding_read_ms": 348.634,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 5.789,
+                "unlock_to_first_recall_ms": 786.006,
+                "create_query_ms": 7.377
+              },
+              {
+                "unlock_authenticate_ms": 183.696,
+                "encoder_startup_ms": 207.935,
+                "fit_encoder_ms": 298.748,
+                "read_records_ms": 3.364,
+                "fit_excluding_read_ms": 332.967,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 6.813,
+                "unlock_to_first_recall_ms": 734.785,
+                "create_query_ms": 9.05
+              },
+              {
+                "unlock_authenticate_ms": 215.395,
+                "encoder_startup_ms": 215.04,
+                "fit_encoder_ms": 280.37,
+                "read_records_ms": 5.19,
+                "fit_excluding_read_ms": 309.065,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 7.603,
+                "unlock_to_first_recall_ms": 752.305,
+                "create_query_ms": 8.969
+              }
+            ],
+            "median": {
+              "unlock_authenticate_ms": 215.395,
+              "encoder_startup_ms": 207.935,
+              "fit_encoder_ms": 298.748,
+              "read_records_ms": 3.364,
+              "fit_excluding_read_ms": 332.967,
+              "fit_encoded_documents": 102,
+              "recall_query_ms": 6.813,
+              "unlock_to_first_recall_ms": 752.305,
+              "create_query_ms": 8.969
+            }
+          }
+        }
+      }
+    },
+    {
+      "observations": 2048,
+      "runs": {
+        "v0.8.0": {
+          "first_fit": {
+            "trials": [
+              {
+                "unlock_authenticate_ms": 214.109,
+                "encoder_startup_ms": 173.331,
+                "fit_encoder_ms": 4584.67,
+                "read_records_ms": 20.292,
+                "fit_excluding_read_ms": 4622.745,
+                "fit_encoded_documents": 1638,
+                "recall_query_ms": 8.245,
+                "unlock_to_first_recall_ms": 5038.737,
+                "create_query_ms": 10.987
+              },
+              {
+                "unlock_authenticate_ms": 210.498,
+                "encoder_startup_ms": 168.905,
+                "fit_encoder_ms": 4672.385,
+                "read_records_ms": 19.85,
+                "fit_excluding_read_ms": 4711.919,
+                "fit_encoded_documents": 1638,
+                "recall_query_ms": 8.461,
+                "unlock_to_first_recall_ms": 5119.644,
+                "create_query_ms": 11.747
+              },
+              {
+                "unlock_authenticate_ms": 208.42,
+                "encoder_startup_ms": 177.265,
+                "fit_encoder_ms": 4676.35,
+                "read_records_ms": 12.85,
+                "fit_excluding_read_ms": 4703.844,
+                "fit_encoded_documents": 1638,
+                "recall_query_ms": 6.134,
+                "unlock_to_first_recall_ms": 5108.521,
+                "create_query_ms": 8.696
+              }
+            ],
+            "median": {
+              "unlock_authenticate_ms": 210.498,
+              "encoder_startup_ms": 173.331,
+              "fit_encoder_ms": 4672.385,
+              "read_records_ms": 19.85,
+              "fit_excluding_read_ms": 4703.844,
+              "fit_encoded_documents": 1638,
+              "recall_query_ms": 8.245,
+              "unlock_to_first_recall_ms": 5108.521,
+              "create_query_ms": 10.987
+            }
+          },
+          "reopened": {
+            "trials": [
+              {
+                "unlock_authenticate_ms": 212.687,
+                "encoder_startup_ms": 178.38,
+                "fit_encoder_ms": 4622.82,
+                "read_records_ms": 20.941,
+                "fit_excluding_read_ms": 4660.879,
+                "fit_encoded_documents": 1638,
+                "recall_query_ms": 8.08,
+                "unlock_to_first_recall_ms": 5080.979,
+                "create_query_ms": 11.241
+              },
+              {
+                "unlock_authenticate_ms": 188.153,
+                "encoder_startup_ms": 168.533,
+                "fit_encoder_ms": 4549.891,
+                "read_records_ms": 12.857,
+                "fit_excluding_read_ms": 4580.28,
+                "fit_encoded_documents": 1638,
+                "recall_query_ms": 6.199,
+                "unlock_to_first_recall_ms": 4956.031,
+                "create_query_ms": 8.642
+              },
+              {
+                "unlock_authenticate_ms": 194.952,
+                "encoder_startup_ms": 175.457,
+                "fit_encoder_ms": 4617.979,
+                "read_records_ms": 20.498,
+                "fit_excluding_read_ms": 4648.009,
+                "fit_encoded_documents": 1638,
+                "recall_query_ms": 6.533,
+                "unlock_to_first_recall_ms": 5045.457,
+                "create_query_ms": 8.903
+              }
+            ],
+            "median": {
+              "unlock_authenticate_ms": 194.952,
+              "encoder_startup_ms": 175.457,
+              "fit_encoder_ms": 4617.979,
+              "read_records_ms": 20.498,
+              "fit_excluding_read_ms": 4648.009,
+              "fit_encoded_documents": 1638,
+              "recall_query_ms": 6.533,
+              "unlock_to_first_recall_ms": 5045.457,
+              "create_query_ms": 8.903
+            }
+          },
+          "edited_then_reopened": {
+            "trials": [
+              {
+                "unlock_authenticate_ms": 210.706,
+                "encoder_startup_ms": 173.099,
+                "fit_encoder_ms": 4696.283,
+                "read_records_ms": 16.555,
+                "fit_excluding_read_ms": 4725.297,
+                "fit_encoded_documents": 1638,
+                "recall_query_ms": 6.152,
+                "unlock_to_first_recall_ms": 5131.819,
+                "create_query_ms": 8.455
+              },
+              {
+                "unlock_authenticate_ms": 228.294,
+                "encoder_startup_ms": 177.384,
+                "fit_encoder_ms": 4577.634,
+                "read_records_ms": 19.957,
+                "fit_excluding_read_ms": 4615.833,
+                "fit_encoded_documents": 1638,
+                "recall_query_ms": 7.988,
+                "unlock_to_first_recall_ms": 5049.472,
+                "create_query_ms": 8.67
+              },
+              {
+                "unlock_authenticate_ms": 198.264,
+                "encoder_startup_ms": 172.853,
+                "fit_encoder_ms": 4620.193,
+                "read_records_ms": 20.523,
+                "fit_excluding_read_ms": 4649.689,
+                "fit_encoded_documents": 1638,
+                "recall_query_ms": 6.444,
+                "unlock_to_first_recall_ms": 5047.785,
+                "create_query_ms": 9.737
+              }
+            ],
+            "median": {
+              "unlock_authenticate_ms": 210.706,
+              "encoder_startup_ms": 173.099,
+              "fit_encoder_ms": 4620.193,
+              "read_records_ms": 19.957,
+              "fit_excluding_read_ms": 4649.689,
+              "fit_encoded_documents": 1638,
+              "recall_query_ms": 6.444,
+              "unlock_to_first_recall_ms": 5049.472,
+              "create_query_ms": 8.67
+            }
+          }
+        },
+        "source": {
+          "first_fit": {
+            "trials": [
+              {
+                "unlock_authenticate_ms": 218.465,
+                "encoder_startup_ms": 193.975,
+                "fit_encoder_ms": 4592.226,
+                "read_records_ms": 12.903,
+                "fit_excluding_read_ms": 4648.974,
+                "fit_encoded_documents": 1638,
+                "recall_query_ms": 7.928,
+                "unlock_to_first_recall_ms": 5082.255,
+                "create_query_ms": 10.61
+              },
+              {
+                "unlock_authenticate_ms": 220.472,
+                "encoder_startup_ms": 208.041,
+                "fit_encoder_ms": 4541.547,
+                "read_records_ms": 13.035,
+                "fit_excluding_read_ms": 4605.749,
+                "fit_encoded_documents": 1638,
+                "recall_query_ms": 7.803,
+                "unlock_to_first_recall_ms": 5055.112,
+                "create_query_ms": 11.18
+              },
+              {
+                "unlock_authenticate_ms": 210.287,
+                "encoder_startup_ms": 200.201,
+                "fit_encoder_ms": 4582.498,
+                "read_records_ms": 13.024,
+                "fit_excluding_read_ms": 4641.214,
+                "fit_encoded_documents": 1638,
+                "recall_query_ms": 7.876,
+                "unlock_to_first_recall_ms": 5072.613,
+                "create_query_ms": 10.767
+              }
+            ],
+            "median": {
+              "unlock_authenticate_ms": 218.465,
+              "encoder_startup_ms": 200.201,
+              "fit_encoder_ms": 4582.498,
+              "read_records_ms": 13.024,
+              "fit_excluding_read_ms": 4641.214,
+              "fit_encoded_documents": 1638,
+              "recall_query_ms": 7.876,
+              "unlock_to_first_recall_ms": 5072.613,
+              "create_query_ms": 10.767
+            }
+          },
+          "reopened": {
+            "trials": [
+              {
+                "unlock_authenticate_ms": 217.529,
+                "encoder_startup_ms": 202.942,
+                "fit_encoder_ms": 0.0,
+                "read_records_ms": 12.859,
+                "fit_excluding_read_ms": 32.467,
+                "fit_encoded_documents": 0,
+                "recall_query_ms": 7.029,
+                "unlock_to_first_recall_ms": 472.835,
+                "create_query_ms": 8.841
+              },
+              {
+                "unlock_authenticate_ms": 225.96,
+                "encoder_startup_ms": 219.528,
+                "fit_encoder_ms": 0.0,
+                "read_records_ms": 21.585,
+                "fit_excluding_read_ms": 39.984,
+                "fit_encoded_documents": 0,
+                "recall_query_ms": 9.058,
+                "unlock_to_first_recall_ms": 516.129,
+                "create_query_ms": 8.881
+              },
+              {
+                "unlock_authenticate_ms": 210.777,
+                "encoder_startup_ms": 215.907,
+                "fit_encoder_ms": 0.0,
+                "read_records_ms": 12.909,
+                "fit_excluding_read_ms": 32.826,
+                "fit_encoded_documents": 0,
+                "recall_query_ms": 6.863,
+                "unlock_to_first_recall_ms": 479.291,
+                "create_query_ms": 8.207
+              }
+            ],
+            "median": {
+              "unlock_authenticate_ms": 217.529,
+              "encoder_startup_ms": 215.907,
+              "fit_encoder_ms": 0.0,
+              "read_records_ms": 12.909,
+              "fit_excluding_read_ms": 32.826,
+              "fit_encoded_documents": 0,
+              "recall_query_ms": 7.029,
+              "unlock_to_first_recall_ms": 479.291,
+              "create_query_ms": 8.841
+            }
+          },
+          "edited_then_reopened": {
+            "trials": [
+              {
+                "unlock_authenticate_ms": 197.978,
+                "encoder_startup_ms": 207.432,
+                "fit_encoder_ms": 286.735,
+                "read_records_ms": 12.919,
+                "fit_excluding_read_ms": 342.338,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 8.474,
+                "unlock_to_first_recall_ms": 769.152,
+                "create_query_ms": 11.647
+              },
+              {
+                "unlock_authenticate_ms": 208.955,
+                "encoder_startup_ms": 189.801,
+                "fit_encoder_ms": 278.182,
+                "read_records_ms": 13.177,
+                "fit_excluding_read_ms": 329.292,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 7.83,
+                "unlock_to_first_recall_ms": 749.066,
+                "create_query_ms": 10.603
+              },
+              {
+                "unlock_authenticate_ms": 190.484,
+                "encoder_startup_ms": 203.9,
+                "fit_encoder_ms": 274.091,
+                "read_records_ms": 13.138,
+                "fit_excluding_read_ms": 324.024,
+                "fit_encoded_documents": 102,
+                "recall_query_ms": 6.122,
+                "unlock_to_first_recall_ms": 737.677,
+                "create_query_ms": 8.285
+              }
+            ],
+            "median": {
+              "unlock_authenticate_ms": 197.978,
+              "encoder_startup_ms": 203.9,
+              "fit_encoder_ms": 278.182,
+              "read_records_ms": 13.138,
+              "fit_excluding_read_ms": 329.292,
+              "fit_encoded_documents": 102,
+              "recall_query_ms": 7.83,
+              "unlock_to_first_recall_ms": 749.066,
+              "create_query_ms": 10.603
+            }
+          }
+        }
+      }
+    }
+  ]
+}

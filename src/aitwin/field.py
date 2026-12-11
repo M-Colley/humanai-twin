@@ -6,10 +6,12 @@ import io
 import json
 import math
 import multiprocessing as mp
+import os
 import signal
+import threading
 import time
 import wave
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -32,6 +34,7 @@ class SessionPlan:
     vision_model: Path | None = None
     speech_model: Path | None = None
     visual_memory: bool = False
+    recover: bool = False
 
     def offsets(self):
         if self.mode not in {"image", "audio", "paired"}:
@@ -65,16 +68,45 @@ class SessionPlan:
         return [index * self.interval for index in range(slots)]
 
 
+@dataclass(frozen=True)
+class CaptureWindow:
+    """Original session clocks and first slot the supervisor authorizes this worker to try."""
+
+    start: float
+    origin: datetime
+    first_slot: int = 0
+
+
+class _DeviceUnavailable(OSError):
+    """An operation on a selected sensor failed before it supplied a usable sample."""
+
+
+@contextmanager
+def _device_access(operation, backend_error):
+    try:
+        yield
+    except (OSError, RuntimeError, backend_error) as exc:
+        raise _DeviceUnavailable(f"{operation}: {exc}") from exc
+
+
 class _Microphone:
     def __init__(self, sd, device, seconds, resources):
-        native = round(sd.query_devices(device=device, kind="input")["default_samplerate"])
+        self.backend_error = getattr(sd, "PortAudioError", OSError)
+        with _device_access("Microphone query failed", self.backend_error):
+            info = sd.query_devices(device=device, kind="input")
+        native = round(info["default_samplerate"])
         self.rate = native if 8000 <= native <= 48000 else 16000
         self.pcm = bytearray(round(seconds * self.rate) * 2)
         self.used = 0
         self.overflow = False
-        self.stream = sd.RawInputStream(
-            device=device, channels=1, samplerate=self.rate, dtype="int16", callback=self._receive
-        )
+        with _device_access("Microphone open failed", self.backend_error):
+            self.stream = sd.RawInputStream(
+                device=device,
+                channels=1,
+                samplerate=self.rate,
+                dtype="int16",
+                callback=self._receive,
+            )
         resources.callback(self.stream.close)
 
     def _receive(self, indata, frames, _timing, status):
@@ -87,7 +119,12 @@ class _Microphone:
 
     def start(self):
         self.used, self.overflow = 0, False
-        self.stream.start()
+        with _device_access("Microphone start failed", self.backend_error):
+            self.stream.start()
+
+    def abort(self):
+        with _device_access("Microphone stop failed", self.backend_error):
+            self.stream.abort()
 
     def wav(self, stop, deadline):
         while self.used < len(self.pcm):
@@ -95,8 +132,10 @@ class _Microphone:
                 raise InterruptedError("Participant stopped the audio clip.")
             if self.used == len(self.pcm):
                 break
-            if not self.stream.active:
-                raise OSError("Microphone stream became inactive during the clip.")
+            with _device_access("Microphone status read failed", self.backend_error):
+                active = self.stream.active
+            if not active:
+                raise _DeviceUnavailable("Microphone stream became inactive during the clip.")
             if time.perf_counter() >= deadline:
                 raise TimeoutError("Microphone returned an incomplete clip at the slot deadline.")
         if self.overflow:
@@ -116,11 +155,15 @@ class _Devices:
                 import cv2
             except ImportError as exc:
                 raise ValueError("Install the devices extra for local camera capture.") from exc
-            self.camera = cv2.VideoCapture(plan.camera)
-            resources.callback(self.camera.release)
-            if not self.camera.isOpened():
-                raise ValueError("The selected camera could not be opened.")
-            self.camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            self.camera_error = getattr(cv2, "error", OSError)
+            with _device_access("Camera open failed", self.camera_error):
+                self.camera = cv2.VideoCapture(plan.camera)
+                resources.callback(self.camera.release)
+                opened = self.camera.isOpened()
+                if opened:
+                    self.camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            if not opened:
+                raise _DeviceUnavailable("The selected camera could not be opened.")
         if plan.mode in {"paired", "audio"}:
             try:
                 import sounddevice as sd
@@ -137,13 +180,14 @@ class _Devices:
             if self.mic:
                 timing["mic_start_request_s"] = time.perf_counter() - session_start
                 self.mic.start()
-                cleanup.callback(self.mic.stream.abort)
+                cleanup.callback(self.mic.abort)
             if self.camera:
                 timing["camera_read_start_s"] = time.perf_counter() - session_start
-                ok, frame = self.camera.read()
+                with _device_access("Camera read failed", self.camera_error):
+                    ok, frame = self.camera.read()
                 timing["camera_read_return_s"] = time.perf_counter() - session_start
                 if not ok:
-                    raise RuntimeError("Camera read failed.")
+                    raise _DeviceUnavailable("Camera read failed.")
                 if frame.ndim != 3 or frame.shape[2] != 3 or frame.dtype != np.uint8:
                     raise ValueError("Camera did not return an 8-bit BGR image.")
                 if frame.shape[0] * frame.shape[1] > capture.MAX_PIXELS:
@@ -175,13 +219,17 @@ def _encode(plan, image, audio):
         )
 
 
-def _sample_slots(plan, devices, emit, stop, clock=time.perf_counter):
+def _sample_slots(plan, devices, emit, stop, clock=None, window=None):
+    if clock is None:
+        clock = time.perf_counter
     offsets = plan.offsets()
-    start = clock()
-    origin = datetime.now(UTC)
+    if window is None:
+        window = CaptureWindow(clock(), datetime.now(UTC))
+    start, origin = window.start, window.origin
     deadline = start + plan.duration
-    emit(("ready", start))
-    for index, offset in enumerate(offsets):
+    emit(("ready", start, origin) if plan.recover else ("ready", start))
+    for index in range(window.first_slot, len(offsets)):
+        offset = offsets[index]
         if stop.wait(max(0.0, start + offset - clock())):
             break
         actual = clock() - start
@@ -196,6 +244,8 @@ def _sample_slots(plan, devices, emit, stop, clock=time.perf_counter):
             timing.update(measured)
             if stop.is_set():
                 break
+            if plan.recover:
+                emit(("slot", index, {"status": "encoding", **timing}))
             draft = _encode(plan, image, audio)
             if stop.is_set():
                 break
@@ -206,22 +256,55 @@ def _sample_slots(plan, devices, emit, stop, clock=time.perf_counter):
             del image, audio, draft
         except InterruptedError:
             return "participant stopped" if stop.is_set() else "device read interrupted"
+        except _DeviceUnavailable as exc:
+            if plan.recover:
+                timing["device_lost"] = True
+            emit(("slot", index, {"status": "failed", **timing, "reason": str(exc)}))
+            if plan.recover:
+                raise
         except Exception as exc:  # noqa: BLE001
             # Device and model backends report independent per-slot failures.
             emit(("slot", index, {"status": "failed", **timing, "reason": str(exc)}))
     return "participant stopped" if stop.is_set() else "finished schedule"
 
 
-def _worker(plan, sender, stop):
+def _exit_on_parent_loss(parent):
+    # When this watcher can run during a blocked driver call, parent loss terminates
+    # the worker without waiting for the call to return or Python cleanup to run.
+    try:
+        parent.join()
+    finally:
+        os._exit(1)
+
+
+def _worker(plan, sender, stop, window=None):
     # The foreground process handles Ctrl+C and supervises blocked native driver calls.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    parent = mp.parent_process()
+    if parent is not None:
+        if not parent.is_alive():
+            os._exit(1)
+        threading.Thread(target=_exit_on_parent_loss, args=(parent,), daemon=True).start()
     try:
         with ExitStack() as resources:
             reason = "participant stopped"
             if not stop.is_set():
-                devices = _Devices(plan, resources)
-                reason = _sample_slots(plan, devices, sender.send, stop)
+                expired = False
+                if window is not None:
+                    offsets = plan.offsets()
+                    last_deadline = min(plan.duration, offsets[-1] + plan.interval)
+                    expired = (
+                        window.first_slot >= len(offsets)
+                        or time.perf_counter() >= window.start + last_deadline
+                    )
+                devices = None if expired else _Devices(plan, resources)
+                reason = _sample_slots(plan, devices, sender.send, stop, window=window)
         sender.send(("end", reason))
+    except _DeviceUnavailable as exc:
+        if plan.recover and not stop.is_set():
+            sender.send(("end", str(exc), "device unavailable"))
+        else:
+            sender.send(("end", f"Device session failed: {exc}"))
     except Exception as exc:  # noqa: BLE001
         sender.send(("end", f"Device session failed: {exc}"))
     finally:
@@ -233,26 +316,35 @@ def _retract(report, saved_slots=()):
     report["completed"] = len(saved_slots)
     for index, slot in enumerate(report.get("slots", ())):
         slot.pop("reason", None)
-        if index not in saved_slots and slot["status"] in {"started", "completed", "incomplete"}:
+        if index not in saved_slots and slot["status"] in {
+            "started",
+            "encoding",
+            "completed",
+            "incomplete",
+        }:
             slot["status"] = "retracted"
 
 
-def collect(plan, *, worker=_worker, progress=None, vetoed=None):
-    """Run a foreground-supervised capture worker. Return derived drafts and slot timings."""
-    offsets = plan.offsets()
-    report = {
+def _capture_report(offsets):
+    return {
         "reason": "worker exited",
         "clock_resolution_s": time.get_clock_info("perf_counter").resolution,
         "slots": [{"offset_s": offset, "status": "unattempted"} for offset in offsets],
     }
+
+
+def _collect_attempt(plan, worker, progress, vetoed, window=None):
+    offsets = plan.offsets()
+    report = _capture_report(offsets)
     drafts = []
     if vetoed is not None and vetoed():
         _retract(report)
-        return drafts, report
+        return drafts, report, None
     context = mp.get_context("spawn")
     receiver, sender = context.Pipe(duplex=False)
     stop = context.Event()
-    process = context.Process(target=worker, args=(plan, sender, stop), daemon=True)
+    args = (plan, sender, stop) if window is None else (plan, sender, stop, window)
+    process = context.Process(target=worker, args=args, daemon=True)
     try:
         process.start()
     except BaseException:
@@ -261,15 +353,20 @@ def collect(plan, *, worker=_worker, progress=None, vetoed=None):
         raise
     sender.close()
     deadline = time.perf_counter() + 15  # Upper bound on device initialization.
+    if window is not None:
+        deadline = min(deadline, window.start + plan.duration + 0.25)
+    sample_deadline = None
+    failure = None
     try:
         while True:
             if vetoed is not None and vetoed():
                 break
-            if receiver.poll(0.05):
-                try:
-                    event = receiver.recv()
-                except EOFError:
-                    break
+            try:
+                event = receiver.recv() if receiver.poll(0.05) else None
+            except (EOFError, OSError):
+                failure = "worker exited"
+                break
+            if event is not None:
                 kind = event[0]
                 if kind == "ready":
                     deadline = event[1] + plan.duration + 0.25
@@ -278,17 +375,34 @@ def collect(plan, *, worker=_worker, progress=None, vetoed=None):
                         progress("Sampling started. Ctrl+C stops capture.")
                 elif kind == "end":
                     report["reason"] = event[1]
+                    failure = event[2] if len(event) > 2 else None
                     break
                 else:
                     _, index, timing, *payload = event
                     report["slots"][index].update(timing)
                     drafts.extend(payload)
-                    if progress and timing["status"] != "started":
+                    status = timing["status"]
+                    if window is not None:
+                        if timing.get("device_lost"):
+                            failure = "device unavailable"
+                            report["reason"] = timing["reason"]
+                            break
+                        sample_deadline = None
+                        if status == "started":
+                            slot_end = min(offsets[index] + plan.interval, plan.duration)
+                            sample_deadline = window.start + slot_end + 0.25
+                    if progress and status not in {"started", "encoding"}:
                         progress(f"Slot {index + 1}/{len(offsets)} {timing['status']}.")
-            if time.perf_counter() >= deadline:
+            now = time.perf_counter()
+            if now >= deadline:
                 report["reason"] = (
                     "session deadline" if report.get("ready") else "startup timeout"
                 )
+                if not report.get("ready"):
+                    failure = "startup timeout"
+                break
+            if sample_deadline is not None and now >= sample_deadline:
+                failure = report["reason"] = "sensor read stalled"
                 break
     except KeyboardInterrupt:
         report["reason"] = "participant stopped"
@@ -308,10 +422,79 @@ def collect(plan, *, worker=_worker, progress=None, vetoed=None):
     if vetoed is not None and vetoed():
         drafts.clear()
         _retract(report)
-        return drafts, report
+        return drafts, report, None
     for slot in report["slots"]:
-        if slot["status"] == "started":
+        if slot["status"] in {"started", "encoding"}:
             slot["status"] = "incomplete"
+    report["completed"] = len(drafts)
+    return drafts, report, failure
+
+
+def collect(plan, *, worker=_worker, progress=None, vetoed=None, reconnect=None):
+    """Collect drafts in memory, with owner-confirmed recovery on the original clock."""
+    if not plan.recover:
+        drafts, report, _ = _collect_attempt(plan, worker, progress, vetoed)
+        return drafts, report
+    if reconnect is None:
+        raise ValueError("Device recovery requires a reconnection prompt.")
+
+    offsets = plan.offsets()
+    report = _capture_report(offsets)
+    attempts = report["attempts"] = []
+    drafts = []
+    origin = datetime.now(UTC)
+    start = time.perf_counter()
+    first_slot = 0
+    while first_slot < len(offsets):
+        window = CaptureWindow(start, origin, first_slot)
+        pending, result, failure = _collect_attempt(plan, worker, progress, vetoed, window)
+        drafts.extend(pending)
+        for index, slot in enumerate(result["slots"]):
+            if slot["status"] != "unattempted":
+                report["slots"][index] = slot
+        for key in ("reason", "worker_exit_code", "ready"):
+            if key in result:
+                report[key] = result[key]
+        attempts.append(
+            {
+                "first_slot": first_slot,
+                "reason": result["reason"],
+                "worker_exit_code": result.get("worker_exit_code"),
+            }
+        )
+        if result["reason"] == "bystander veto" or not failure:
+            break
+        if start + offsets[-1] <= time.perf_counter():
+            break
+        try:
+            if vetoed is not None and vetoed():
+                break
+            if not reconnect(failure):
+                report["reason"] = "reconnection declined"
+                break
+        except (EOFError, KeyboardInterrupt):
+            report["reason"] = "participant stopped"
+            break
+        if vetoed is not None and vetoed():
+            break
+        now = time.perf_counter()
+        for index in range(first_slot, len(offsets)):
+            slot = report["slots"][index]
+            if slot["status"] != "unattempted":
+                continue
+            if start + offsets[index] > now:
+                first_slot = index
+                break
+            slot.update(status="missed", reason="Elapsed while devices were stopped")
+        else:
+            report["reason"] = "schedule ended during reconnection"
+            break
+
+    if report["reason"] == "bystander veto" or (vetoed is not None and vetoed()):
+        drafts.clear()
+        _retract(report)
+        for attempt in attempts:
+            attempt.pop("reason", None)
     report["completed"] = len(drafts)
     return drafts, report
 
@@ -323,6 +506,11 @@ def add_arguments(parser):
     parser.add_argument("--clip-seconds", type=float, default=2)
     parser.add_argument("--camera-index", type=int, default=0)
     parser.add_argument("--microphone-index", type=int, help="default is the system input device")
+    parser.add_argument(
+        "--recover-devices",
+        action="store_true",
+        help="offer owner-confirmed device reopening after capture failure",
+    )
     parser.add_argument(
         "--bystander-control",
         action="store_true",
@@ -359,6 +547,7 @@ def review_session(args, vault):
         args.vision_model,
         args.speech_model,
         args.visual_memory,
+        recover=getattr(args, "recover_devices", False),
     )
     count = len(plan.offsets())
     if getattr(args, "bystander_control", False):
@@ -393,6 +582,8 @@ def _run_session(args, vault, plan, count, control=None):
     if start != "START":
         return {"reason": "start declined", "saved_ids": []}
     options = {}
+    if plan.recover:
+        options["reconnect"] = lambda failure: _confirm_reconnection(plan, failure, control)
     if control is not None:
         control.set_phase("capturing")
         options["vetoed"] = control.vetoed
@@ -435,3 +626,29 @@ def _run_session(args, vault, plan, count, control=None):
         _retract(report, result["slot_ids"])
         result["quit"] = True
     return {**report, **result}
+
+
+def _confirm_reconnection(plan, failure, control):
+    if control is not None:
+        from .field_control import FieldVeto
+
+        try:
+            control.set_phase("reconnecting")
+        except FieldVeto:
+            return False
+    print(f"Devices stopped after a capture failure ({failure}).")
+    if plan.mode != "audio":
+        print(f"Selected camera index {plan.camera}.")
+    if plan.mode != "image":
+        device = "system default" if plan.microphone is None else str(plan.microphone)
+        print(f"Selected microphone ({device}).")
+    print("Check that the selected inputs still identify the devices you intend to use.")
+    answer = input("Type RECONNECT to reopen them or Enter to review: ").strip()
+    if answer != "RECONNECT":
+        return False
+    if control is not None:
+        try:
+            control.set_phase("capturing")
+        except FieldVeto:
+            return False
+    return True

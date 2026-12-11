@@ -8,7 +8,7 @@ import pytest
 from aitwin import field_control as fc
 
 
-def test_real_panel_acknowledges_review_and_closes():
+def test_real_panel_acknowledges_reconnection_and_review_then_closes():
     tk = pytest.importorskip("tkinter")
     try:
         display = tk.Tk()
@@ -18,6 +18,8 @@ def test_real_panel_acknowledges_review_and_closes():
     display.destroy()
     with fc.BystanderControl(mode="audio") as control:
         panel = control._process
+        control.set_phase("capturing")
+        control.set_phase("reconnecting")
         control.set_phase("capturing")
         control.set_phase("review")
         assert control.commit(lambda: "accepted") == "accepted"
@@ -86,6 +88,18 @@ def test_visible_phase_ack_and_normal_cleanup(tmp_path, monkeypatch):
             ctl.set_phase("something private")
     assert ctl.vetoed() and handle.returncode == 0 and not ctl._reader.is_alive()
     assert (tmp_path / "terminal").read_text() == "complete"
+
+
+def test_stop_while_reconnecting_prevents_restart_and_save(tmp_path, monkeypatch):
+    with _fixture(monkeypatch, tmp_path) as ctl:
+        ctl.set_phase("capturing")
+        ctl.set_phase("reconnecting")
+        (tmp_path / "click").touch()
+        _wait((tmp_path / "ack").exists)
+        with pytest.raises(fc.FieldVeto):
+            ctl.set_phase("capturing")
+        with pytest.raises(fc.FieldVeto):
+            ctl.commit(lambda: pytest.fail("Save admitted after reconnection veto."))
 
 
 def test_veto_linearizes_against_in_progress_save_while_console_blocked(tmp_path, monkeypatch):

@@ -22,6 +22,7 @@ class Twin:
         before=None,
         modality=None,
         _document_cache=None,
+        _revision=None,
     ):
         records = list(records)
         self.choices = [r for r in records if r.get("kind") == "comparison"]
@@ -32,7 +33,7 @@ class Twin:
             r["id"] for r in history if r.get("uses") and descriptor_from(r) is not None
         }
         self.before = instant(before) if before else None
-        self.revision = None
+        self.revision = _revision
         if self.before:
             historical_choices = []
             for choice in self.choices:
@@ -44,7 +45,10 @@ class Twin:
                     historical_choices.append(choice)
             self.choices = historical_choices
         self.model = PersonalModel(
-            history, semantic_model=semantic_model, _document_cache=_document_cache
+            history,
+            semantic_model=semantic_model,
+            _document_cache=_document_cache,
+            _revision=_revision,
         )
 
     def assist(
@@ -170,8 +174,12 @@ def paired_creation(
         if "create" in row.get("uses", ())
         or (row.get("kind") == "comparison" and row.get("purpose") == "create")
     )
-    twin = Twin(creation_rows, semantic_model=semantic_model)
-    twin.revision = revision
+    twin = Twin(
+        creation_rows,
+        semantic_model=semantic_model,
+        _document_cache=DocumentEmbeddings(vault) if semantic_model is not None else None,
+        _revision=revision,
+    )
     options = dict(
         limit=limit, visual=visual, require_guide=require_guide, _evaluated_at=evaluated_at
     )
@@ -195,14 +203,15 @@ class LiveTwin:
         semantic = options.get("semantic_model")
         if semantic is not None and not isinstance(semantic, MiniLMEncoder):
             self.options["semantic_model"] = MiniLMEncoder(semantic)
-        self.embeddings = DocumentEmbeddings() if semantic is not None else None
+        self.embeddings = DocumentEmbeddings(vault) if semantic is not None else None
         self.token = self.snapshot = None
 
     def current(self):
         if self.snapshot is None or self.token != self.vault.revision():
             token, rows = self.vault.records_with_revision()
-            snapshot = Twin(rows, _document_cache=self.embeddings, **self.options)
-            snapshot.revision = token
+            snapshot = Twin(
+                rows, _document_cache=self.embeddings, _revision=token, **self.options
+            )
             self.token, self.snapshot = token, snapshot
         return self.snapshot
 

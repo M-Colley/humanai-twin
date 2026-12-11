@@ -18,6 +18,8 @@ Owners can preview and withdraw a recording interval after review. The transacti
 
 An owner can transfer an authenticated copy under a new passphrase, including the approved memories, learned choices and replay provenance. [Portable vault](docs/privacy.md#copy-a-vault-under-a-new-passphrase)
 
+MiniLM can reuse encrypted document vectors when the owner reopens the vault. A source correction or withdrawal invalidates the affected pages before the next fit. [Local semantic retrieval](docs/model.md#local-semantic-retrieval)
+
 ## One cue, two owners
 
 Both synthetic owners received the cue “Generate a photograph of a stream in a forest.” Both saw the same two training images with the same caption. Rowan chose the autumn scene for the activity “illustrating my walks.” Linden chose the winter scene. The next day, each model ranked two new variants with equal base relevance. The learned choice selected a different source for each owner. The same local FLUX.2 Klein checkpoint and seed 23 produced the two images below. [Inputs, decisions and generation traces](examples/personal-forest/report.json) · [Reproduce the example](docs/neural.md)

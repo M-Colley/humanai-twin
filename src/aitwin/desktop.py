@@ -487,7 +487,7 @@ class Workspace(ttk.Frame):
             self.activity.live.snapshot is not None
             and self.activity.live.token != self.library_revision
         ):
-            self.activity.live.current()
+            self.activity.live.clear()
         children = self.tree.get_children()
         if children:
             self.tree.delete(*children)

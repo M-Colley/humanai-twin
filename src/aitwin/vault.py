@@ -103,6 +103,10 @@ _PAGE_ENTRY = struct.Struct(">16s32sBB")
 _REPLAY_SPAN = struct.Struct(">32sQQ")
 _SEGMENTED = b"HumanAI catalog v2\0"
 _EMPTY_ROOT = hashlib.sha256(b"empty catalog").digest()
+_ENCODER_KEY_BYTES = 32
+_VECTOR_BYTES = 384 * 4
+_VECTOR_ENTRY = struct.Struct(f">16s{_VECTOR_BYTES}s")
+_VECTOR_PAGE_OVERHEAD = _ENCODER_KEY_BYTES + _NONCE_BYTES + 16
 
 
 def _references(record: dict) -> tuple[bytes, ...]:
@@ -637,6 +641,152 @@ class Vault:
             catalog = self._inventory()
             records = [self._read(uid, catalog) for page in catalog.pages for uid in page]
             return catalog.revision, records
+
+    def _has_document_vectors(self):
+        return (
+            self._db.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='document_vectors'"
+            ).fetchone()
+            is not None
+        )
+
+    def _initialize_document_vectors(self):
+        self._db.execute(
+            "CREATE TABLE document_vectors (number INTEGER PRIMARY KEY, sealed BLOB NOT NULL)"
+        )
+        # These triggers also run when an older version edits a page of this vault.
+        self._db.execute(
+            "CREATE TRIGGER document_vectors_segment_update AFTER UPDATE OF sealed ON segments "
+            "BEGIN DELETE FROM document_vectors WHERE number=old.number; END"
+        )
+        self._db.execute(
+            "CREATE TRIGGER document_vectors_segment_delete AFTER DELETE ON segments "
+            "BEGIN DELETE FROM document_vectors WHERE number=old.number; END"
+        )
+
+    @staticmethod
+    def _vector_page_label(catalog, number, encoder_key):
+        digest = catalog.hash_levels[0][number]
+        return b"document-vector/page/v1/" + number.to_bytes(8, "big") + digest + encoder_key
+
+    def _read_vector_page(self, catalog, number, encoder_key):
+        row = self._db.execute(
+            "SELECT sealed FROM document_vectors WHERE number=? AND typeof(sealed)='blob' "
+            "AND length(sealed) BETWEEN ? AND ?",
+            (
+                number,
+                _VECTOR_PAGE_OVERHEAD + _VECTOR_ENTRY.size,
+                _VECTOR_PAGE_OVERHEAD + _PAGE_SIZE * _VECTOR_ENTRY.size,
+            ),
+        ).fetchone()
+        if row is None:
+            return {}
+        try:
+            payload = self._unseal(row[0], self._vector_page_label(catalog, number, encoder_key))
+        except VaultError as exc:
+            # A damaged derivative or another checkpoint's page can be recomputed.
+            if isinstance(exc.__cause__, InvalidTag):
+                return {}
+            raise
+        entries = payload[_ENCODER_KEY_BYTES:]
+        if not payload.startswith(encoder_key) or len(entries) % _VECTOR_ENTRY.size:
+            return {}
+        vectors = dict(_VECTOR_ENTRY.iter_unpack(entries))
+        if len(vectors) * _VECTOR_ENTRY.size != len(entries) or (
+            not vectors.keys() <= catalog.pages[number].keys()
+        ):
+            return {}
+        return vectors
+
+    def _read_document_vectors(
+        self, revision: str, encoder_key: bytes, ids: Iterable[str]
+    ) -> dict[str, bytes]:
+        """Return authenticated derivative bytes for requested IDs in one revision."""
+        if not isinstance(encoder_key, bytes) or len(encoder_key) != _ENCODER_KEY_BYTES:
+            raise ValueError("Expected a 32-byte encoder key.")
+        with self._transaction():
+            catalog = self._inventory()
+            if (
+                catalog.version != 2
+                or catalog.revision != revision
+                or not self._has_document_vectors()
+            ):
+                return {}
+            requested = {}
+            for identifier in ids:
+                uid = self._uid(identifier)
+                page = catalog.locations.get(uid)
+                if page is not None:
+                    requested.setdefault(page, {})[uid] = identifier
+            hits = {}
+            for page, page_ids in requested.items():
+                vectors = self._read_vector_page(catalog, page, encoder_key)
+                hits.update(
+                    {
+                        identifier: vectors[uid]
+                        for uid, identifier in page_ids.items()
+                        if uid in vectors
+                    }
+                )
+            return hits
+
+    def _write_document_vectors(
+        self, revision: str, encoder_key: bytes, vectors: dict[str, bytes]
+    ) -> None:
+        """Merge derivative bytes at the matching revision without editing experience rows."""
+        if not isinstance(encoder_key, bytes) or len(encoder_key) != _ENCODER_KEY_BYTES:
+            raise ValueError("Expected a 32-byte encoder key.")
+        if not vectors:
+            return
+        if any(
+            not isinstance(row, bytes) or len(row) != _VECTOR_BYTES for row in vectors.values()
+        ):
+            raise ValueError("Expected 384 float32 values per document vector.")
+        if self._cipher is None:
+            raise VaultError("Vault is closed.")
+        timeout = self._db.execute("PRAGMA busy_timeout").fetchone()[0]
+        try:
+            # A cache set can yield to a concurrent user write without delaying the query.
+            self._db.execute("PRAGMA busy_timeout = 0")
+            with self._transaction(write=True):
+                catalog = self._inventory()
+                if catalog.version != 2 or catalog.revision != revision:
+                    return
+                grouped = {}
+                for identifier, vector in vectors.items():
+                    uid = self._uid(identifier)
+                    page = catalog.locations.get(uid)
+                    if page is not None:
+                        grouped.setdefault(page, {})[uid] = vector
+                if not grouped:
+                    return
+                initialized = self._has_document_vectors()
+                if not initialized:
+                    self._initialize_document_vectors()
+                for page, updates in grouped.items():
+                    merged = (
+                        self._read_vector_page(catalog, page, encoder_key) if initialized else {}
+                    )
+                    merged.update(updates)
+                    payload = encoder_key + b"".join(
+                        _VECTOR_ENTRY.pack(uid, row) for uid, row in merged.items()
+                    )
+                    sealed = self._seal(
+                        payload, self._vector_page_label(catalog, page, encoder_key)
+                    )
+                    self._db.execute(
+                        "INSERT INTO document_vectors VALUES (?, ?) "
+                        "ON CONFLICT(number) DO UPDATE SET sealed=excluded.sealed",
+                        (page, sealed),
+                    )
+        except VaultError as exc:
+            error = exc.__cause__
+            if not isinstance(error, sqlite3.OperationalError) or (
+                getattr(error, "sqlite_errorcode", 0) & 0xFF
+            ) not in (sqlite3.SQLITE_READONLY, sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise
+        finally:
+            self._db.execute(f"PRAGMA busy_timeout = {timeout}")
 
     def backup(self, path: str | Path) -> None:
         """Copy a consistent encrypted snapshot to an unused path."""

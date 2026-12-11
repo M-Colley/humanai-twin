@@ -22,6 +22,7 @@ from .capture import (
 from .history import select_history, timeline
 from .images import save_generated_png
 from .model import PersonalModel, generate_scene
+from .semantic import DocumentEmbeddings
 from .vault import Vault
 
 
@@ -267,7 +268,12 @@ def _unlocked(args, vault):
     history = select_history(rows, since=args.since, before=args.before, modality=args.modality)
     if cmd == "timeline":
         return timeline(history)
-    model = PersonalModel(history, semantic_model=args.semantic_model)
+    model = PersonalModel(
+        history,
+        semantic_model=args.semantic_model,
+        _document_cache=DocumentEmbeddings(vault) if args.semantic_model is not None else None,
+        _revision=revision,
+    )
     query = args.query or input("Cue: ")
     if cmd == "recall":
         return model.recall(query, limit=args.limit)

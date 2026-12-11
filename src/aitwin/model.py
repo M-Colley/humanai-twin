@@ -7,14 +7,14 @@ import random
 import re
 from copy import deepcopy
 from heapq import nsmallest
-from itertools import islice
+from itertools import chain, islice
 
 import numpy as np
 from PIL import Image, ImageColor, ImageDraw
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
 
 from .images import save_generated_png
-from .semantic import MiniLMEncoder
+from .semantic import DocumentEmbeddings, MiniLMEncoder, document_text
 
 _IGNORED = ENGLISH_STOP_WORDS | {
     "generate",
@@ -72,13 +72,9 @@ class _Index:
         self.preference = np.zeros(len(records))
         ratings = np.array([r["reaction"] for r in records], dtype=object)
         self.negative = ratings == "negative"
-        documents = [" ".join([r["description"], *r["tags"]]) for r in records]
+        documents = [document_text(r) for r in records]
         if semantic is not None and documents:
-            self.dense = (
-                document_cache.encode(documents, semantic)
-                if document_cache is not None
-                else semantic.encode(documents)
-            )
+            self.dense = document_cache.matrix(documents)
         if not any(_tokens(d) for d in documents):
             return
         self.encoder = TfidfVectorizer(analyzer=_tokens, sublinear_tf=True)
@@ -170,6 +166,7 @@ class PersonalModel:
         semantic_threshold=0.4,
         preference_weight=0.25,
         _document_cache=None,
+        _revision=None,
     ):
         if not 0.0 < semantic_threshold <= 1.0:
             raise ValueError("The semantic similarity threshold must be in (0, 1].")
@@ -218,12 +215,9 @@ class PersonalModel:
             }
             for purpose in set(uses):
                 eligible[purpose].append(evidence)
-        if _document_cache is not None:
-            _document_cache.retain(
-                " ".join([r["description"], *r["tags"]])
-                for rows in eligible.values()
-                for r in rows
-            )
+        if semantic is not None:
+            _document_cache = _document_cache or DocumentEmbeddings()
+            _document_cache.prepare(chain.from_iterable(eligible.values()), semantic, _revision)
         self._recall = _Index(
             eligible["recall"], semantic, semantic_threshold, preference_weight, _document_cache
         )

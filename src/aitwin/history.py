@@ -1,6 +1,6 @@
 """Event-time slices for retrieval and prospective research comparisons."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 
 def _instant(value):
@@ -11,13 +11,8 @@ def _instant(value):
 
 
 def _end(row, start):
-    episode = row.get("features", {}).get("episode")
-    if isinstance(episode, dict) and isinstance(episode.get("last_sample_at"), str):
-        try:
-            return max(start, _instant(episode["last_sample_at"]))
-        except ValueError:
-            pass
-    return start
+    last, _ = _withdrawal_end(row, start)
+    return last or start
 
 
 def select_history(records, *, since=None, before=None, modality=None):
@@ -32,9 +27,12 @@ def select_history(records, *, since=None, before=None, modality=None):
             continue
         if start or stop:
             when = _instant(row["occurred_at"])
-            last = _end(row, when)
-            if (start and when < start) or (stop and last >= stop):
+            if start and when < start:
                 continue
+            if stop:
+                last, _ = _withdrawal_end(row, when)
+                if last is None or last >= stop:
+                    continue
         selected.append(row)
     return selected
 
@@ -51,19 +49,40 @@ def _withdrawal_end(row, start):
     if not isinstance(features, dict):
         return None, "Saved timing features are invalid."
     encoder = row.get("encoder")
-    grouped = isinstance(encoder, str) and encoder.startswith("episode-segment-")
+    encoder = encoder if isinstance(encoder, str) else ""
+    if "aria_coverage_us" in features or encoder.startswith("aria-rgb-mic+"):
+        return _aria_end(features, start)
+    grouped = encoder.startswith("episode-segment-")
     if not grouped and "episode" not in features:
         # Paired one-shot captures also use modality="episode". Their event clock is a point.
         return start, None
     episode = features.get("episode")
     if not isinstance(episode, dict) or not episode.get("last_sample_at"):
         return None, "The grouped observation has no saved last-sample time."
+    representative = episode.get("representative_encoder")
+    if isinstance(representative, str) and representative.startswith("aria-rgb-mic+"):
+        return None, "The earlier Aria group has no saved end for its final microphone window."
     last = _stored_instant(episode["last_sample_at"])
     if last is None:
         return None, "The saved last-sample time is invalid or lacks a UTC offset."
     if start is not None and last < start:
         return None, "The saved last-sample time precedes the observation start."
     return last, None
+
+
+def _aria_end(features, start):
+    duration = features.get("aria_coverage_us")
+    if "aria_coverage_us" not in features:
+        rgb, end = features.get("rgb_offset_ns"), features.get("audio_last_offset_ns")
+        if type(rgb) is int and type(end) is int and 0 <= rgb <= end < 2**64:
+            duration = (end + 999) // 1000 - rgb // 1000
+    reason = "The Aria observation has no usable saved capture end."
+    if start is None or type(duration) is not int or duration < 0:
+        return None, reason
+    try:
+        return start + timedelta(microseconds=duration), None
+    except OverflowError:
+        return None, reason
 
 
 def withdrawal_scope(records, *, since, before, use=None):

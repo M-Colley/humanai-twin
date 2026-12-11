@@ -32,7 +32,7 @@ uv run aitwin journey "forest stream" --context "planning a quiet walk" --output
 uv run aitwin journey "bridge" --purpose recall --context "remembering my route" --around-seconds 600
 ```
 
-Import a later walk before the third command to test transfer to new sources. Choose a new output filename for every export. The recall command quotes matching memories and the nearest recall-permitted observations before and after each match within ten minutes. It reports capture times, gaps and tied neighbors. Unsampled intervals leave gaps in the account. The optional `--before` cutoff omits events ending at or after the cutoff and decisions made at or after it. The current vault supplies the corrected descriptions and permissions.
+Import a later walk before the third command to test transfer to new sources. Choose a new output filename for every export. The recall command quotes matching memories and the nearest recall-permitted observations before and after each match within ten minutes. It reports capture times, gaps and tied neighbors. Unsampled intervals leave gaps in the account. The optional `--before` cutoff includes only events known to end before the cutoff and choices made before it. The current vault supplies the corrected descriptions and permissions.
 
 ## Recall distinct encounters from densely sampled periods
 

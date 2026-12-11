@@ -1,0 +1,47 @@
+{
+  "runtime": {
+    "os": "Windows",
+    "python": "3.12.13",
+    "projectaria_tools": "1.7.1"
+  },
+  "fixture_sha256": {
+    "synthetic_rgb": "78b4ea7cbd6566247170c6b35bbb78d5bdfe8d96702a54ccf4a96a02c6fce4b8",
+    "rgb_mic_calibration": "c92c30697b07833728bcfb64f9a5f4c735125f6d3f05232e0e380148c470b5c4"
+  },
+  "rgb_restart": {
+    "accepted_prefix": 1,
+    "rgb_offsets_ns": [
+      0,
+      66667000
+    ],
+    "renamed_regrouped_replay": {
+      "reused": 1,
+      "added_after_split": 1
+    },
+    "chunked_byte_stream_reused": 1,
+    "correction_and_feature_clear_preserved": true,
+    "withdrawn_record_recalled_and_excluded_from_creation": true,
+    "retained_creation_verified_as_png": true,
+    "distinct_recording_accepted_at_same_rgb_offset": true
+  },
+  "rgb_mic_group": {
+    "rgb_span_ns": [
+      100000625,
+      249994588
+    ],
+    "sparse_replay_reused": 1,
+    "replay_left_revision_unchanged": true,
+    "audio_tail_withdrawal_matched_and_revoked": true,
+    "held_out_cutoff_respected_audio_tail": true
+  },
+  "microphone_overlap": {
+    "saved_clip_ns": [
+      100014971,
+      189994138
+    ],
+    "crossing_attempt_skipped": 1,
+    "contained_attempt_reused": 1,
+    "disjoint_rgb_offset_ns": 199992550,
+    "partial_overlap_left_grants_unchanged": true
+  }
+}

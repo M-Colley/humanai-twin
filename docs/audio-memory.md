@@ -21,6 +21,8 @@ The text cue selects relevant experiences. A choice model then uses the square r
 
 The verifier uses four synthetic owners who teach preferences for two sounds paired with the same image and caption. On the next day, the verifier uses unseen frequencies within the same bands. The pair has new phase and amplitude. Identical captions hold text relevance constant. The assignment of sound to horizontal or vertical image patterns is reversed in half of the trials. The verifier holds the render seed fixed, removes held-out sound summaries, disables feedback and withdraws creation permission in separate comparisons.
 
+All four synthetic owners favored the intended held-out sound with evidence weight 0.739. The same pairs divided their weight equally with feedback disabled or the held-out sound summaries removed. The learned procedural images followed the assigned orientations. Withdrawing creation permission from a training record removed its dependent comparisons and restored the identical feedback-free PNG. Independently permitted recall still included the training observation. These findings measure synthetic transfer under matched inputs. Participant preference, everyday sound recognition and the privacy of speaker information require separate evidence. [Results and runtime versions](../research/acoustic-choice-results.json)
+
 ```sh
 uv run --locked python scripts/verify_acoustic_choice.py --check
 ```

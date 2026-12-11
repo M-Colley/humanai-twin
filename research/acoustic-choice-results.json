@@ -1,0 +1,118 @@
+{
+  "protocol": "synthetic-acoustic-choice-v1",
+  "runtime": {
+    "os": "Windows",
+    "python": "3.12.13",
+    "numpy": "2.5.5",
+    "Pillow": "13.0.0",
+    "scipy": "1.18.1",
+    "scikit-learn": "1.9.1"
+  },
+  "frequencies_hz": {
+    "training": [
+      250,
+      1250
+    ],
+    "held_out": [
+      290,
+      1380
+    ]
+  },
+  "render_seed": 773,
+  "descriptor_off_training_control": {
+    "alternatives": 0,
+    "equal_evidence_weights": true
+  },
+  "synthetic_owners": 4,
+  "trials": [
+    {
+      "mapping_swapped": false,
+      "preferred_sound": "low",
+      "expected_orientation": "vertical",
+      "preferred_weight": 0.739351,
+      "gradient_balance": 0.253315,
+      "feedback_off_gradient_balance": -0.007951,
+      "checks": {
+        "only_training_sound_differs": true,
+        "held_out_observations_absent_on_day_one": true,
+        "held_out_control_preserves_non_acoustic_payload": true,
+        "feedback_off_has_equal_weights": true,
+        "choice_tracks_held_out_sound": true,
+        "omitting_held_out_descriptor_restores_baseline": true,
+        "pixels_track_acoustic_choice": true,
+        "creation_choice_stays_out_of_recall": true,
+        "recall_learns_its_own_acoustic_choice": true,
+        "recall_choice_stays_out_of_creation": true,
+        "withdrawal_removes_choices_and_restores_baseline_pixels": true,
+        "withdrawn_creation_keeps_independently_permitted_recall": true
+      }
+    },
+    {
+      "mapping_swapped": false,
+      "preferred_sound": "high",
+      "expected_orientation": "horizontal",
+      "preferred_weight": 0.739351,
+      "gradient_balance": -0.259709,
+      "feedback_off_gradient_balance": -0.007951,
+      "checks": {
+        "only_training_sound_differs": true,
+        "held_out_observations_absent_on_day_one": true,
+        "held_out_control_preserves_non_acoustic_payload": true,
+        "feedback_off_has_equal_weights": true,
+        "choice_tracks_held_out_sound": true,
+        "omitting_held_out_descriptor_restores_baseline": true,
+        "pixels_track_acoustic_choice": true,
+        "creation_choice_stays_out_of_recall": true,
+        "recall_learns_its_own_acoustic_choice": true,
+        "recall_choice_stays_out_of_creation": true,
+        "withdrawal_removes_choices_and_restores_baseline_pixels": true,
+        "withdrawn_creation_keeps_independently_permitted_recall": true
+      }
+    },
+    {
+      "mapping_swapped": true,
+      "preferred_sound": "low",
+      "expected_orientation": "horizontal",
+      "preferred_weight": 0.739351,
+      "gradient_balance": -0.259709,
+      "feedback_off_gradient_balance": -0.007951,
+      "checks": {
+        "only_training_sound_differs": true,
+        "held_out_observations_absent_on_day_one": true,
+        "held_out_control_preserves_non_acoustic_payload": true,
+        "feedback_off_has_equal_weights": true,
+        "choice_tracks_held_out_sound": true,
+        "omitting_held_out_descriptor_restores_baseline": true,
+        "pixels_track_acoustic_choice": true,
+        "creation_choice_stays_out_of_recall": true,
+        "recall_learns_its_own_acoustic_choice": true,
+        "recall_choice_stays_out_of_creation": true,
+        "withdrawal_removes_choices_and_restores_baseline_pixels": true,
+        "withdrawn_creation_keeps_independently_permitted_recall": true
+      }
+    },
+    {
+      "mapping_swapped": true,
+      "preferred_sound": "high",
+      "expected_orientation": "vertical",
+      "preferred_weight": 0.739351,
+      "gradient_balance": 0.253315,
+      "feedback_off_gradient_balance": -0.007951,
+      "checks": {
+        "only_training_sound_differs": true,
+        "held_out_observations_absent_on_day_one": true,
+        "held_out_control_preserves_non_acoustic_payload": true,
+        "feedback_off_has_equal_weights": true,
+        "choice_tracks_held_out_sound": true,
+        "omitting_held_out_descriptor_restores_baseline": true,
+        "pixels_track_acoustic_choice": true,
+        "creation_choice_stays_out_of_recall": true,
+        "recall_learns_its_own_acoustic_choice": true,
+        "recall_choice_stays_out_of_creation": true,
+        "withdrawal_removes_choices_and_restores_baseline_pixels": true,
+        "withdrawn_creation_keeps_independently_permitted_recall": true
+      }
+    }
+  ],
+  "failures": []
+}

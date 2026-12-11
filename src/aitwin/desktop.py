@@ -10,7 +10,7 @@ from copy import deepcopy
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from . import capture
+from . import audio_memory, capture
 from .images import save_generated_png
 from .model import PersonalModel, generate_scene
 from .vault import Vault, VaultError
@@ -305,8 +305,10 @@ class Workspace(ttk.Frame):
         self.remove_audio_button.pack(side="right", padx=(0, 6))
         self.features = _text(pane, height=2, readonly=True)
         self.features.grid(row=9, sticky="ew")
+        self.audio_details = ttk.Label(pane, wraplength=660)
+        self.audio_details.grid(row=10, sticky="w")
         actions = ttk.Frame(pane)
-        actions.grid(row=10, sticky="w", pady=(8, 0))
+        actions.grid(row=11, sticky="w", pady=(8, 0))
         self.save_button = self._button(actions, "Save experience", self.save)
         self._button(actions, "Discard draft", self.discard)
 
@@ -438,6 +440,15 @@ class Workspace(ttk.Frame):
         values = self.base.get("features", {})
         _display(self.features, json.dumps(values, ensure_ascii=False))
         self.remove_audio_button.state(["!disabled" if "audio_memory" in values else "disabled"])
+        sound = audio_memory.descriptor_from(self.base)
+        if sound is None:
+            self.audio_details.configure(text="")
+            self.audio_details.grid_remove()
+        else:
+            self.audio_details.configure(
+                text=f"Sound energy  ·  {audio_memory.describe_audio(sound)}"
+            )
+            self.audio_details.grid()
 
     def clear_features(self):
         self.base["features"] = {}

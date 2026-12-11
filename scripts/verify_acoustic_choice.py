@@ -6,6 +6,7 @@ import json
 import platform
 import tempfile
 import wave
+from copy import deepcopy
 from datetime import timedelta
 from hashlib import sha256
 from importlib.metadata import version
@@ -115,6 +116,17 @@ def capture_training(vault, folder, *, acoustic):
 def inspect_rows(vault, ids):
     rows = {row["id"]: row for row in command(vault, ["list"])}
     return [rows[ids[sound]] for sound in SOUNDS]
+
+
+def expect_without_acoustic_data(row):
+    expected = deepcopy(row)
+    del expected["id"]
+    features = expected["features"]
+    del features["audio_memory"]
+    episode = features["episode"]
+    del episode["max_distance_from_representative"]["audio_cosine"]
+    episode["boundary"].get("distances", {}).pop("audio_cosine", None)
+    return expected
 
 
 def offer_teaching(vault, preferred, training, purpose):
@@ -255,10 +267,10 @@ def trial(folder, media, manifest, layouts, preferred, swap):
         )
         new = inspect_rows(vault, probe)
         controls = inspect_rows(ablated, without_descriptor)
-        checks["held_out_control_omits_only_acoustic_descriptor"] = all(
+        checks["held_out_control_preserves_non_acoustic_payload"] = all(
             kept["description"] == control["description"] == HELD_OUT
-            and control["features"]
-            == {key: value for key, value in kept["features"].items() if key != "audio_memory"}
+            and {key: value for key, value in control.items() if key != "id"}
+            == expect_without_acoustic_data(kept)
             for kept, control in zip(new, controls, strict=True)
         )
 

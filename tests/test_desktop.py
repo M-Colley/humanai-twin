@@ -163,12 +163,14 @@ def test_desktop_can_keep_and_remove_only_the_sound_summary(participant, tmp_pat
     ui.preview("audio")
     assert "audio_memory" in ui.base["features"]
     assert not ui.remove_audio_button.instate(["disabled"])
+    assert "160 to 320 Hz 100%" in ui.audio_details.cget("text")
     ui.permissions["recall"].set(True)
     ui.save()
     uid = ui.edit_id
     before = ui.vault.get(uid)
     ui.remove_audio_button.invoke()
     assert ui.remove_audio_button.instate(["disabled"])
+    assert ui.audio_details.cget("text") == ""
     assert "audio_memory" in ui.vault.get(uid)["features"]
     ui.save()
     after = ui.vault.get(uid)

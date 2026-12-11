@@ -330,13 +330,13 @@ def verify(fixture, folder, native):
     declined_start = _field(fixture, path, ("NO",), speed=0, cwd=folder)
     assert declined_start["reason"] == "start declined" and _snapshot(path) == empty
     declined_review = _field(fixture, path, ("START", "n"), speed=0, cwd=folder)
-    assert declined_review["reviewed"] == 1 and declined_review["completed"] == 1
-    assert declined_review["aria_source_status"] == "replay_stopped"
+    assert declined_review["reviewed"] == 1 and declined_review["completed"] == 1, declined_review
+    assert declined_review["aria_source_status"] == "replay_stopped", declined_review
     assert not declined_review["saved_ids"] and _snapshot(path) == empty
 
     approved = _field(fixture, path, ("START", "e", DESCRIPTION, "s"), speed=0, cwd=folder)
-    assert approved["completed"] == approved["reviewed"] == 1
-    assert approved["aria_source_status"] == "replay_stopped"
+    assert approved["completed"] == approved["reviewed"] == 1, approved
+    assert approved["aria_source_status"] == "replay_stopped", approved
     assert approved["slots"][0]["status"] == "completed"
     (id_saved,) = approved["saved_ids"]
     saved_state = _snapshot(path)
@@ -348,7 +348,7 @@ def verify(fixture, folder, native):
     with Vault.create(paced_path, PASSWORD):
         pass
     paced = _field(fixture, paced_path, ("START", "e", DESCRIPTION, "s"), speed=1, cwd=folder)
-    assert paced["completed"] == paced["reviewed"] == 1
+    assert paced["completed"] == paced["reviewed"] == 1, paced
     (paced_record,) = _snapshot(paced_path)[1]
     assert _record_features(paced_record, native) == features
     renamed = folder / "renamed.vrs"

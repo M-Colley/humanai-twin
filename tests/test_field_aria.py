@@ -129,7 +129,7 @@ def test_field_replay_schedule_preserves_device_time_and_original_approval(tmp_p
             vault, replay, *identity, {**first, "uses": ["recall"]}, 3, 149_987_503
         )
         report = {"slots": slots}
-        save = field_aria.approval(source, vault, report, identity)
+        save = field_aria.review_options(source, vault, report, identity)["save"]
         assert created and save({**first, "uses": ["create"]}, first) == old
         assert vault.get(old)["uses"] == ["recall"]
         current = vault.revision()
@@ -160,7 +160,7 @@ def test_grouped_coverage_includes_final_clip_after_features_cleared(tmp_path, m
             drafts,
             vault,
             default_uses=("recall",),
-            save=field_aria.approval(source, vault, {"slots": slots}, None),
+            **field_aria.review_options(source, vault, {"slots": slots}, None),
         )
         (uid,) = approved["saved_ids"]
         assert approved["slot_ids"] == {0: uid, 1: uid}
@@ -187,7 +187,7 @@ def test_grouped_coverage_includes_final_clip_after_features_cleared(tmp_path, m
         assert uncertain[0]["last_sample_at"] == "2026-01-02T09:00:00.349988+00:00"
 
 
-def test_calibrated_callback_group_keeps_full_audio_span(tmp_path, monkeypatch):
+def test_calibrated_callback_group_keeps_full_audio_span(tmp_path, monkeypatch, capsys):
     _, source = _clocked_replay(tmp_path)
     plan = field.SessionPlan("paired", 0.4, 0.2, 0.15, aria=source)
     stream = SimpleNamespace(first_rgb_ns=_FRAME, finished=lambda: True)
@@ -208,16 +208,18 @@ def test_calibrated_callback_group_keeps_full_audio_span(tmp_path, monkeypatch):
         "2026-01-02T09:00:00.000010+00:00",
         "2026-01-02T09:00:00.200010+00:00",
     ]
-    answers = iter(("c", "s"))
+    answers = iter(("START", "c", "s"))
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
-    with Vault.create(tmp_path / "owner.vault", "pass") as vault:
-        prepared = field_aria.prepare_replay(source, vault)
-        approved = episodes.review(
+    monkeypatch.setattr(
+        field,
+        "collect",
+        lambda *_args, **_options: (
             drafts,
-            vault,
-            default_uses=("recall",),
-            save=field_aria.approval(source, vault, {"slots": slots}, prepared),
-        )
+            {"slots": slots, "aria_source_status": "replay_stopped"},
+        ),
+    )
+    with Vault.create(tmp_path / "owner.vault", "pass") as vault:
+        approved = field._run_session(_inputs("--episodes", "--use", "recall"), vault, plan, 2)
         (uid,) = approved["saved_ids"]
         assert approved["slot_ids"] == {0: uid, 1: uid}
         record = vault.get(uid)
@@ -227,6 +229,12 @@ def test_calibrated_callback_group_keeps_full_audio_span(tmp_path, monkeypatch):
         "aria_wall_time_uncertainty_us": 11,
         "aria_coverage_us": 349_988,
     }
+    displayed = capsys.readouterr().out
+    for name, value in record["features"].items():
+        assert displayed.count(f'"{name}": {json.dumps(value)}') == 2
+    assert (
+        displayed.count("Calibrated UTC capture end 2026-01-02T09:00:00.349998+00:00 ±11 µs") == 2
+    )
 
 
 def test_calibrated_callback_rejects_audio_tail_outside_anchors(tmp_path):

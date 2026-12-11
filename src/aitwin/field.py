@@ -679,7 +679,7 @@ def _run_session(args, vault, plan, count, control=None):
     options = {}
     if plan.aria:
         field_aria.require_replay_source(plan.aria)
-        options["save"] = field_aria.approval(plan.aria, vault, report, replay_identity)
+        options = field_aria.review_options(plan.aria, vault, report, replay_identity)
     completed = (i for i, slot in enumerate(report["slots"]) if slot["status"] == "completed")
     guard = None
     if control is not None:

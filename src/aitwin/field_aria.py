@@ -307,14 +307,14 @@ def require_replay_source(source):
         aria._require_same_source(source.replay, source.replay_stamp)
 
 
-def approval(source, vault, report, replay_identity):
-    """Persist exact coverage even when the owner clears descriptive features."""
+def review_options(source, vault, report, replay_identity):
+    """Prepare and save the selected capture span through Aria review."""
     slots = report["slots"]
     by_offset = {
         slot["rgb_offset_ns"]: i for i, slot in enumerate(slots) if slot["status"] == "completed"
     }
 
-    def save(edited, original):
+    def capture_span(original):
         features = original["features"]
         if episode := features.get("episode"):
             left, right = episode["first_slot"], episode["last_slot"]
@@ -322,6 +322,19 @@ def approval(source, vault, report, replay_identity):
             left = right = by_offset[features["rgb_offset_ns"]]
         first_slot = slots[left]
         last_slot = max(slots[left : right + 1], key=lambda slot: slot["audio_last_offset_ns"])
+        return left, right, first_slot, last_slot
+
+    def prepare(draft, original):
+        _, _, first_slot, last_slot = capture_span(original)
+        return aria._apply_clock_timing(
+            draft,
+            source.alignment,
+            first_slot["rgb_offset_ns"],
+            last_slot["audio_last_offset_ns"],
+        )
+
+    def save(edited, original):
+        left, right, first_slot, last_slot = capture_span(original)
         first, last = first_slot["rgb_offset_ns"], last_slot["audio_last_offset_ns"]
         if source.alignment is None:
             edited["features"]["aria_coverage_us"] = (
@@ -329,9 +342,7 @@ def approval(source, vault, report, replay_identity):
             )
             edited["features"]["aria_wall_time_basis"] = _clock_basis(source)
         else:
-            estimate = source.alignment.estimate(first, last)
-            edited["occurred_at"] = estimate.occurred_at.isoformat()
-            edited["features"].update(estimate.features())
+            aria._apply_clock_timing(edited, source.alignment, first, last)
         if replay_identity is None:
             return vault.add(edited)
         identity, stamp = replay_identity
@@ -356,4 +367,4 @@ def approval(source, vault, report, replay_identity):
             print(f"Earlier approval for this range is stored at {uid}.")
         return uid
 
-    return save
+    return {"save": save, "prepare": prepare if source.alignment is not None else None}

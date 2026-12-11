@@ -335,6 +335,13 @@ def _save_capture_span(vault, source, identity, stamp, edited, first, last):
     return vault.add_once(edited, ingest_key=key, source_span=(identity.hex(), first, last))
 
 
+def _apply_clock_timing(draft, alignment, first, last):
+    estimate = alignment.estimate(first, last)
+    draft["occurred_at"] = estimate.occurred_at.isoformat()
+    draft["features"].update(estimate.features())
+    return f"Calibrated UTC capture end {estimate.ended_at.isoformat()} ±{estimate.uncertainty_us} µs"
+
+
 def review_import(args, vault):
     """Show each complete derived descriptor and require explicit consent to store it."""
     if args.episode_text_model is not None and not args.episodes:
@@ -388,20 +395,26 @@ def review_import(args, vault):
             coverage_ends.append(end)
             yield draft
 
-    def save(edited, original):
-        # Use the original review metadata even when the owner clears all saved features.
+    def capture_span(original):
         features = original["features"]
-        if episode := features.get("episode"):
+        if (episode := features.get("episode")) is not None:
             start_slot, end_slot = episode["first_slot"], episode["last_slot"]
         else:
             start_slot = end_slot = bisect_left(rgb_offsets, features["rgb_offset_ns"])
         first = rgb_offsets[start_slot]
         last = max(coverage_ends[start_slot : end_slot + 1])
+        return start_slot, end_slot, first, last
+
+    def prepare(draft, original):
+        _, _, first, last = capture_span(original)
+        return _apply_clock_timing(draft, alignment, first, last)
+
+    def save(edited, original):
+        # Use the original review metadata even when the owner clears all saved features.
+        start_slot, end_slot, first, last = capture_span(original)
         if alignment is not None:
-            estimate = alignment.estimate(first, last)
-            edited["occurred_at"] = estimate.occurred_at.isoformat()
-            edited["features"].update(estimate.features())
-        elif episode or last > first:
+            _apply_clock_timing(edited, alignment, first, last)
+        elif "episode" in original["features"] or last > first:
             edited["features"]["aria_coverage_us"] = coverage_microseconds(first, last)
         try:
             uid, created = _save_capture_span(vault, source, identity, stamp, edited, first, last)
@@ -435,5 +448,6 @@ def review_import(args, vault):
             max_gap_seconds=max(0.001, 2.0 * args.interval_seconds),
             semantic_model=args.episode_text_model,
             save=save,
+            prepare=prepare if alignment is not None else None,
         )
     return {**result, **counts}

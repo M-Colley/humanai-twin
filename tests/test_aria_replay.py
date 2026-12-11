@@ -96,21 +96,20 @@ def test_calibrated_offline_group_preserves_clock_bounds_after_clear(
     with Vault.create(path, "owner"):
         pass
     clock = _clock_file(video)
-    imported = receipt(
-        import_video(
-            monkeypatch,
-            capsys,
-            path,
-            video,
-            "--clock-alignment",
-            clock,
-            "--interval-seconds=.020",
-            "--max-frames=3",
-            "--episodes",
-            "--use=recall",
-            responses=("c", "s"),
-        )
+    response = import_video(
+        monkeypatch,
+        capsys,
+        path,
+        video,
+        "--clock-alignment",
+        clock,
+        "--interval-seconds=.020",
+        "--max-frames=3",
+        "--episodes",
+        "--use=recall",
+        responses=("c", "s"),
     )
+    imported = receipt(response)
     (uid,) = imported["saved_ids"]
     assert imported["slot_ids"] == {str(index): uid for index in range(3)}
     with Vault.open(path, "owner") as vault:
@@ -121,6 +120,48 @@ def test_calibrated_offline_group_preserves_clock_bounds_after_clear(
         "aria_wall_time_uncertainty_us": 10,
         "aria_coverage_us": 52_000,
     }
+    for name, value in record["features"].items():
+        assert response[1].out.count(f'"{name}": {json.dumps(value)}') == 2
+    assert (
+        response[1].out.count(
+            "Calibrated UTC capture end 2026-02-09T12:00:00.052010+00:00 ±10 µs"
+        )
+        == 2
+    )
+
+
+def test_calibrated_offline_split_updates_preview_for_each_cleared_piece(
+    tmp_path, monkeypatch, capsys, video
+):
+    path = tmp_path / "owner.vault"
+    with Vault.create(path, "owner"):
+        pass
+    response = import_video(
+        monkeypatch,
+        capsys,
+        path,
+        video,
+        "--clock-alignment",
+        _clock_file(video),
+        "--interval-seconds=.020",
+        "--max-frames=3",
+        "--episodes",
+        responses=("c", "x", "1", "s", "s"),
+    )
+    imported = receipt(response)
+    assert imported["reviewed"] == 3
+    with Vault.open(path, "owner") as vault:
+        first, second = [vault.get(uid)["features"] for uid in imported["saved_ids"]]
+    assert first == {
+        "aria_wall_time_basis": "calibrated_device_anchor",
+        "aria_wall_time_uncertainty_us": 10,
+        "aria_coverage_us": 0,
+    }
+    assert second == {**first, "aria_coverage_us": 28_000}
+    output = response[1].out
+    assert '"aria_coverage_us": 28000' in output
+    assert output.count("Calibrated UTC capture end 2026-02-09T12:00:00.052010+00:00 ±10 µs") == 3
+    assert "Calibrated UTC capture end 2026-02-09T12:00:00.000010+00:00 ±10 µs" in output
 
 
 def test_calibrated_offline_import_preflights_full_selection_before_review(

@@ -421,7 +421,8 @@ def _live(sdk, source, callbacks, status):
             attempted = True
             device.start_streaming(record=False)
             current = _stream_identity(device.get_streaming_info())
-            if current is None or current[1] != source.profile:
+            # The SDK's StreamingInfo uses the uppercase interface name from the protocol.
+            if current is None or current[1:] != (source.profile, "USB_NCM"):
                 raise RuntimeError("The glasses did not confirm the requested stream identity.")
             identity = current
             callbacks.enabled.set()

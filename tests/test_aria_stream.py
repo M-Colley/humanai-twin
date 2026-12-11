@@ -68,7 +68,7 @@ class Device:
         self.recording = self.streaming = self.fail_start = self.stuck_stop = False
         self.start_time_ms = 891
         self.profile_name = "lab-rgb-mic"
-        self.streaming_interface = "usb"
+        self.streaming_interface = "USB_NCM"
 
     def serial(self):
         return "A9"
@@ -111,7 +111,7 @@ class Sdk:
     StreamDataInterface = Handler
     ReplaySourceConfig = SimpleNamespace
     ProfileType = SimpleNamespace(STREAMING="stream")
-    StreamingInterface = SimpleNamespace(USB_NCM="usb")
+    StreamingInterface = SimpleNamespace(USB_NCM=object())
 
     def __init__(self, events):
         self.events = events
@@ -397,7 +397,7 @@ def test_usb_tls_selected_profile_forwarding_and_confirmed_stop(transport):
         config = sdk.device.config
         assert config.profile_name == source.profile
         assert config.streaming_cert_name == source.cert_name
-        assert config.streaming_interface == "usb"
+        assert config.streaming_interface is sdk.StreamingInterface.USB_NCM
         assert config.advanced_config.endpoint.verify_server_certificates is True
         assert config.advanced_config.endpoint.url == "https://oatmeal_server.local:6768"
         assert not config.security_options.use_ephemeral_certs
@@ -488,7 +488,7 @@ def test_unconfirmed_device_stop_is_distinct_from_host_cleanup(transport):
     [
         {"start_time_ms": 902},
         {"profile_name": "other-profile"},
-        {"streaming_interface": "wifi"},
+        {"streaming_interface": "WIFI_STA"},
         {"start_time_ms": None},
         {"streaming": None},
     ],
@@ -526,6 +526,27 @@ def test_live_requires_attributable_stream_before_enabling_callbacks(
     assert "live_started" not in events
     assert "native live stop" not in events
     assert "live_stop_unconfirmed" in events
+    assert payloads == []
+
+
+def test_live_does_not_own_same_profile_wifi_stream_at_startup(transport, monkeypatch):
+    sdk, _, source, options, events, payloads = transport
+    original_start = sdk.device.start_streaming
+
+    def start_with_takeover(*, record):
+        original_start(record=record)
+        sdk.device.start_time_ms += 1
+        sdk.device.streaming_interface = "WIFI_STA"
+
+    monkeypatch.setattr(sdk.device, "start_streaming", start_with_takeover)
+    with (
+        pytest.raises(RuntimeError, match="requested stream identity"),
+        aria_stream.open_source(source, **options),
+    ):
+        pytest.fail("A Wi-Fi session cannot authorize the configured USB callbacks")
+    assert sdk.device.profile_name == source.profile and sdk.device.streaming
+    assert "live_stop_unconfirmed" in events
+    assert not {"live_started", "native live stop", "live_stopped"}.intersection(events)
     assert payloads == []
 
 

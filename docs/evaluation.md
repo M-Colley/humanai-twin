@@ -40,7 +40,7 @@ The fixture tests whether changing one owner's inputs changes retrieval and rend
 
 ### Apparatus
 
-The `contrast` command produces a blinded pair from one owner and one cue. A facilitator can use the two outputs for a within-cue intention-fit judgment before revealing which used feedback. The matched-brief creative production task below also requires the participant to create and edit their own work. [Command and interpretation](journey.md#compare-what-feedback-changed-for-one-owner)
+The `contrast` command produces a blinded pair from one owner and one cue for a within-cue intention-fit judgment. The matched authoring instrument runs two blocks in which the participant edits a prompt, produces and selects an image, and approves what to share with judges. [Fixed-image comparison](journey.md#compare-what-feedback-changed-for-one-owner) · [Matched authoring instrument](study-authoring.md)
 
 Use the same capture computer, display, interface, query budget, renderer, image dimensions and seed schedule for all assisted conditions. Record the library versions, model revision, prompt, task order and permission state. Create one local vault per participant. Stage the experiences with printed exhibits, previously licensed audio and study-owned objects. Ask participants to approve each observation and to exclude people or identifiers before saving.
 
@@ -49,7 +49,7 @@ Use the same capture computer, display, interface, query budget, renderer, image
 1. Each participant encounters three matched sets of exhibits. Before the session, the facilitator records the factual details present in each exhibit. Participants record which observations they want to keep. They then rate their own reactions to a separate set of earlier experiences.
 2. Assign the three exhibit sets to unaided recall, lexical retrieval with feedback weight zero, and retrieval with owner feedback. Counterbalance condition order and exhibit assignment across participants. Keep descriptions, source access and ranking budgets identical across assisted conditions. Use fresh items across blocks. Obtain a cued recall response and a confidence rating after each trial.
 3. At a fixed delay of seven days, administer a new unaided test on reserved factual details for each earlier condition. This outcome measures later recall after participants lose access to the tool. Record completion of the delayed session and its timing.
-4. For the creative task, give each participant two matched design briefs. Use the same local generator in both blocks. One condition uses lexical retrieval with feedback weight zero. The other uses personal feedback. Offer the same editing controls and time budget. Counterbalance the briefs. Collect the final creation plus the participant's stated intention.
+4. For the creative task, give each participant two matched design briefs. Use the same local generator and retrieval configuration in both blocks. One condition disables owner reaction scoring and learned activity comparisons. The other uses both. Offer the same editing controls, time and attempt budgets. Counterbalance the briefs and conditions. Collect the final creation and the participant's stated intention.
 5. In a separate control task, ask participants to inspect the evidence behind a brief, correct a description, revoke creation permission while preserving recall, and delete an observed episode. Ask them to predict which outputs will change before applying each action. Repeat the cue after the operation and assess the prediction against the observed state.
 
 ### Measurements

@@ -1,0 +1,44 @@
+{
+  "protocol": "synthetic-matched-authoring-rehearsal-v1",
+  "owners": 4,
+  "released_finals": 7,
+  "checks_passed": 25,
+  "failures": [],
+  "checks": {
+    "four_distinct_crossed_sequences": true,
+    "both_conditions_balanced_per_period_and_brief": true,
+    "pack_projects_only_blind_fields": true,
+    "approved_png_digests_survive_aggregation": true,
+    "verified_judge_scores_join_privately": true
+  },
+  "owner_checks": [
+    {
+      "owner_vault_revision_preserved": true,
+      "paired_attempt_seeds": true,
+      "participant_controls_each_release": true,
+      "owner_key_omits_private_prompt_and_ratings": true,
+      "source_withdrawal_blocks_new_release": true
+    },
+    {
+      "owner_vault_revision_preserved": true,
+      "paired_attempt_seeds": true,
+      "participant_controls_each_release": true,
+      "owner_key_omits_private_prompt_and_ratings": true,
+      "source_withdrawal_blocks_new_release": true
+    },
+    {
+      "owner_vault_revision_preserved": true,
+      "paired_attempt_seeds": true,
+      "participant_controls_each_release": true,
+      "owner_key_omits_private_prompt_and_ratings": true,
+      "source_withdrawal_blocks_new_release": true
+    },
+    {
+      "owner_vault_revision_preserved": true,
+      "paired_attempt_seeds": true,
+      "participant_controls_each_release": true,
+      "owner_key_omits_private_prompt_and_ratings": true,
+      "source_withdrawal_blocks_new_release": true
+    }
+  ]
+}

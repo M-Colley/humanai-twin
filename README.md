@@ -10,6 +10,8 @@ A participant can sample a walk, group synchronized observations into episodes, 
 
 Run the controlled two-day experiment from a checkout with `uv run --locked python scripts/evaluate_workflow.py --check`. Six synthetic owners encounter the same visual patterns and teach opposing choices. New recordings arrive the next day. The script measures transfer, renders the outputs, withdraws a lesson and checks the regenerated pixels. It creates its own PNG and WAV inputs and closes and reopens real encrypted vaults. [Experiment, results and interpretation](docs/workflow-evaluation.md)
 
+Run a matched authoring study with two timed briefs, editable prompts, owner-selected final images and blind judging. Owners release only the final images they approve. Study staff assemble judge packets without opening the owner vaults. [Authoring protocol and rehearsal](docs/study-authoring.md)
+
 For a within-owner comparison, run `aitwin contrast` on an owner's vault. It renders the same cue twice and holds the approved memories, generator and seed fixed. A private key identifies which of the two randomly labelled images used learned feedback. [Blinded comparison walkthrough](docs/journey.md#compare-what-feedback-changed-for-one-owner)
 
 When a recording has many similar samples, the owner can group nearby repeats in recall. The highest-ranked sample represents each group, leaving space to surface distinct encounters. [Recall command and reproduction](docs/journey.md#recall-distinct-encounters-from-densely-sampled-periods)

@@ -171,3 +171,31 @@ def test_source_change_during_generation_hides_private_diagnostic_and_preview(di
     finally:
         view.close()
         gc.collect()
+
+
+def test_stale_sharing_approval_and_display_after_owner_withdrawal(display, study, tmp_path):
+    session, source_id = study
+    for _ in range(2):
+        session.start()
+        session.render("A calm pool", apparatus="synthetic-test")
+        session.finish(1, intention="Create a calm pool")
+        session.survey()
+    session.consent([1])
+    view = view_for(display, session, Renderer())
+    try:
+        with Vault.open(tmp_path / "study.vault", "journal") as journal:
+            AuthoringSession.open(session.source, journal).consent([])
+        click(view, "Share final image from block 2")
+        click(view, "Save sharing choices")
+        assert session.status()["approved"] == []
+        assert "Review the current choices" in view.notice.get()
+
+        click(view, "Review image")
+        assert view.photo is not None
+        with Vault.open(tmp_path / "owner.vault", "owner") as source:
+            source.withdraw([source_id], revision=source.revision(), use="create")
+        view.check_source()
+        assert view.photo is None and not view.content.winfo_children()
+    finally:
+        view.close()
+        gc.collect()

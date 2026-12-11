@@ -25,6 +25,7 @@ class AuthoringView:
         self.state = {}
         self.photo = None
         self.timer = None
+        self.source_poll = None
         self.busy = False
         self.notice = tk.StringVar(root)
         self.heading = tk.StringVar(root)
@@ -44,10 +45,14 @@ class AuthoringView:
         ttk.Label(self.frame, textvariable=self.notice, wraplength=550).pack(anchor="w", pady=8)
         ttk.Button(self.frame, text="Close session", command=self.close).pack(anchor="e")
         self.refresh()
+        self.source_poll = self.root.after(500, self.check_source)
 
     def close(self):
         if not self.busy:
             self.stop_timer()
+            if self.source_poll is not None:
+                self.root.after_cancel(self.source_poll)
+                self.source_poll = None
             self.photo = None
             self.root.destroy()
 
@@ -55,6 +60,19 @@ class AuthoringView:
         if self.timer is not None:
             self.root.after_cancel(self.timer)
             self.timer = None
+
+    def check_source(self):
+        if self.source_poll is not None:
+            self.root.after_cancel(self.source_poll)
+            self.source_poll = None
+        try:
+            current = self.session.source_is_current()
+        except ValueError:
+            current = False
+        if not current:
+            self.refresh()
+        if self.state:
+            self.source_poll = self.root.after(500, self.check_source)
 
     def refresh(self, notice="", *, selected=None):
         self.stop_timer()
@@ -288,7 +306,9 @@ class AuthoringView:
     def build_consent(self):
         ttk.Label(
             self.content,
-            text="Choose which final images may be included in a packet for blinded judges.",
+            text="For each block you share, judges receive the final image and design brief. "
+            "The study facilitator also receives the study slot, block order, tool condition, "
+            "attempt count, and your intention-fit and creativity-support scores if provided.",
             wraplength=480,
         ).pack(anchor="w")
         if not self.state["finals"]:
@@ -297,6 +317,7 @@ class AuthoringView:
             )
             return
         choices = {}
+        revision = self.state["sharing_revision"]
         preview = ttk.Label(self.content)
         for period in self.state["finals"]:
             row = ttk.Frame(self.content)
@@ -318,9 +339,10 @@ class AuthoringView:
             text="Save sharing choices",
             command=lambda: self.advance(
                 lambda: self.session.consent(
-                    [period for period, flag in choices.items() if flag.get()]
+                    [period for period, flag in choices.items() if flag.get()],
+                    expected_revision=revision,
                 ),
-                "Could not save your sharing choices.",
+                "Could not save your sharing choices. Review the current choices and try again.",
                 "Sharing choices saved.",
             ),
         ).pack(anchor="w", pady=(6, 0))

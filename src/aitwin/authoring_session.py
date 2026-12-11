@@ -31,10 +31,11 @@ def _integer(value, label, minimum, maximum):
 class AuthoringSession:
     """Coordinate bounded authoring with one immutable owner-vault revision."""
 
-    def __init__(self, source, journal, identifier):
+    def __init__(self, source, journal, identifier, source_revision):
         self.source = source
         self.journal = journal
         self.identifier = identifier
+        self._source_revision = source_revision
 
     @classmethod
     def prepare(
@@ -90,22 +91,33 @@ class AuthoringSession:
             raise ValueError("Choose an image size divisible by 16.")
         with source.guard_revision(source_revision):
             identifier = journal.add_checked(record, expected=[], expected_revision=revision)
-        return cls(source, journal, identifier)
+        return cls(source, journal, identifier, source_revision)
 
     @classmethod
     def open(cls, source, journal):
         _, total, _, rows, _ = journal.records_page(0, limit=1)
         if total != 1 or rows[0].get("protocol") != _PROTOCOL:
             raise ValueError("Open the encrypted authoring journal for this session.")
-        return cls(source, journal, rows[0]["id"])
+        return cls(source, journal, rows[0]["id"], rows[0]["source_revision"])
+
+    def source_is_current(self):
+        return self.source.revision() == self._source_revision
+
+    def _state_and_revision(self):
+        revision, rows = self.journal.records_with_revision()
+        if (
+            len(rows) != 1
+            or rows[0]["id"] != self.identifier
+            or rows[0].get("protocol") != _PROTOCOL
+        ):
+            raise ValueError("Open the encrypted authoring journal for this session.")
+        state = rows[0]
+        if state["source_revision"] != self._source_revision or not self.source_is_current():
+            raise VaultError("The source vault changed. Start a new matched session.")
+        return state, revision
 
     def _state(self):
-        state = self.journal.get(self.identifier)
-        if state.get("protocol") != _PROTOCOL:
-            raise ValueError("Open the encrypted authoring journal for this session.")
-        if self.source.revision() != state["source_revision"]:
-            raise VaultError("The source vault changed. Start a new matched session.")
-        return state
+        return self._state_and_revision()[0]
 
     def _save(self, state, previous):
         with self.source.guard_revision(state["source_revision"]):
@@ -129,7 +141,7 @@ class AuthoringSession:
         return bool(attempts and "png" not in attempts[-1] and "abandoned_at" not in attempts[-1])
 
     def status(self):
-        state = self._state()
+        state, revision = self._state_and_revision()
         block = self._block(state)
         return {
             "stage": state["stage"],
@@ -148,6 +160,7 @@ class AuthoringSession:
             ],
             "pending_attempt": self._pending(block["attempts"]),
             "approved": state["approved"],
+            "sharing_revision": revision if state["stage"] == "complete" else None,
             "finals": [
                 period + 1
                 for period, result in enumerate(state["blocks"])
@@ -293,19 +306,36 @@ class AuthoringSession:
         if first_ratings is None and second_ratings is None:
             raise ValueError("Supply CSI responses for at least one block.")
         state = _copy_state(previous)
-        for block, ratings in zip(state["blocks"], (first_ratings, second_ratings), strict=True):
+        responses = first_ratings, second_ratings
+        for block, ratings in zip(state["blocks"], responses, strict=True):
             if ratings is not None:
                 block["survey"] = {
                     **block["survey"],
                     "csi": score_csi(pairs, ratings),
                     "csi_ratings": {factor: list(values) for factor, values in ratings.items()},
                 }
-        state["csi_pairs"] = [list(entry) for entry in pairs]
+        canonical_pairs = sorted(
+            [*sorted((left, right)), winner] for left, right, winner in pairs
+        )
+        if (
+            "csi_pairs" in previous
+            and previous["csi_pairs"] != canonical_pairs
+            and any(
+                "csi" in block["survey"] and ratings is None
+                for block, ratings in zip(previous["blocks"], responses, strict=True)
+            )
+        ):
+            raise ValueError(
+                "Changed CSI factor choices require responses for every previously scored block."
+            )
+        state["csi_pairs"] = canonical_pairs
         self._save(state, previous)
 
-    def consent(self, periods):
-        previous = self._state()
+    def consent(self, periods, *, expected_revision=None):
+        previous, revision = self._state_and_revision()
         self._stage(previous, "complete")
+        if expected_revision is not None and expected_revision != revision:
+            raise ValueError("Sharing choices changed. Review the current choices before saving.")
         selected = sorted({_integer(period, "a period", 1, 2) for period in periods})
         if any(previous["blocks"][period - 1]["final"] is None for period in selected):
             raise ValueError("Consent requires a selected final image for each approved period.")
@@ -314,8 +344,7 @@ class AuthoringSession:
     @contextmanager
     def approved_images(self, *, private=False):
         """Hold consent and source permissions stable while publishing or joining ratings."""
-        journal_revision = self.journal.revision()
-        state = self._state()
+        state, journal_revision = self._state_and_revision()
         self._stage(state, "complete")
         images = []
         for period in state["approved"]:

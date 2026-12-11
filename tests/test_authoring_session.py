@@ -142,3 +142,28 @@ def test_permissions_change_during_render_rolls_back_image_result(journaled, mon
     assert "png" not in state["blocks"][0]["attempts"][0]
     with pytest.raises(VaultError, match="changed"):
         session.status()
+
+
+def test_partial_csi_updates_preserve_the_shared_factor_choices(journaled):
+    _, journal, session, _ = journaled
+    for _ in range(2):
+        session.start()
+        session.finish()
+        session.survey()
+    pairs = [(left, right, left) for left, right in combinations(CSI_FACTORS, 2)]
+    ratings = {factor: [value, value] for value, factor in enumerate(CSI_FACTORS)}
+    session.record_csi(pairs, ratings, None)
+    saved = journal.get(session.identifier)
+    changed = [(left, right, right) for left, right, _ in pairs]
+    with pytest.raises(ValueError, match="every previously scored block"):
+        session.record_csi(changed, None, ratings)
+    assert journal.get(session.identifier) == saved
+    session.record_csi(
+        [(right, left, winner) for left, right, winner in reversed(pairs)], None, ratings
+    )
+    later = journal.get(session.identifier)
+    assert later["blocks"][0]["survey"] == later["blocks"][1]["survey"]
+    session.record_csi(changed, ratings, ratings)
+    corrected = journal.get(session.identifier)
+    assert corrected["blocks"][0]["survey"]["csi"] != later["blocks"][0]["survey"]["csi"]
+    assert corrected["blocks"][0]["survey"] == corrected["blocks"][1]["survey"]

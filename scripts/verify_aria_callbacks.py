@@ -1,0 +1,340 @@
+"""Verify pinned Aria Gen 2 SDK callback replay through the real field workflow."""
+
+import argparse
+import json
+import math
+import os
+import platform
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from collections import Counter
+from datetime import datetime
+from hashlib import file_digest
+from importlib.metadata import version
+from pathlib import Path
+from shutil import copyfile
+
+import numpy as np
+from verify_aria_gen2 import FIXTURE_SHA256
+
+from aitwin.audio_memory import descriptor_from
+from aitwin.vault import Vault
+
+CLIENT_SDK = "2.6.0"
+ARIA_TOOLS = "2.4.1"
+PASSWORD = "synthetic Aria callback verifier"
+ANCHOR = "2026-01-01T12:00:00Z"
+DESCRIPTION = "Owner-approved callback sample"
+CHANNEL = 7
+RATE = 16000
+CLIP_NS = 150_000_000
+FIRST_RGB_NS = 7385797614063
+FIRST_AUDIO_NS = 7385797630395
+LAST_AUDIO_NS = 7385947567935
+
+
+def _probe_sdk(fixture):
+    """Observe the exact native callback payloads without using the field adapter."""
+    from aria import sdk_gen2
+
+    frames, packets = [], []
+
+    def rgb_callback(image, record):
+        if image.is_valid():
+            frames.append(int(record.capture_timestamp_ns))
+
+    def audio_callback(audio, record, channels):
+        values = np.array(audio.data, copy=True)
+        times = np.array(record.capture_timestamps_ns, dtype=np.int64, copy=True)
+        packets.append(
+            (int(channels), times, values, int(audio.max_amplitude), record.audio_muted)
+        )
+
+    handler = sdk_gen2.StreamDataInterface(enable_image_decoding=True)
+    handler.set_rgb_queue_size(8)
+    handler.register_rgb_callback(rgb_callback)
+    handler.register_audio_callback(audio_callback)
+    config = sdk_gen2.ReplaySourceConfig()
+    config.filename = str(fixture)
+    config.speed_multiplier = 0.0
+    session = sdk_gen2.create_replay_source(config, handler)
+    if session is None:
+        raise ValueError("Client SDK could not open the pinned callback fixture.")
+    try:
+        deadline = time.monotonic() + 15
+        while not session.is_finished():
+            if time.monotonic() >= deadline:
+                raise ValueError("Client SDK replay did not finish within 15 seconds.")
+            time.sleep(0.01)
+    finally:
+        session.stop()
+
+    shapes = Counter(
+        (channels, times.size, values.size, scale, bool(muted))
+        for channels, times, values, scale, muted in packets
+    )
+    selected_times, selected_values = [], []
+    for channels, times, values, scale, muted in packets:
+        if channels != 8 or scale != 32767 or muted or values.shape != (8 * times.size,):
+            continue
+        inside = (FIRST_RGB_NS <= times) & (times < FIRST_RGB_NS + CLIP_NS)
+        selected_times.append(times[inside])
+        selected_values.append(values.reshape(-1, channels)[inside, CHANNEL])
+    actual = np.concatenate(selected_times) if selected_times else np.empty(0, dtype=np.int64)
+    if (
+        not frames
+        or frames[0] != FIRST_RGB_NS
+        or actual.size != 2400
+        or actual[0] != FIRST_AUDIO_NS
+        or actual[-1] != LAST_AUDIO_NS
+        or np.any(np.diff(actual) <= 0)
+    ):
+        raise ValueError(
+            "Unexpected pinned native callbacks. "
+            f"RGB count={len(frames)}, selected audio samples={actual.size}, "
+            f"(channels, timestamps, decoded values, amplitude scale, muted) counts={dict(shapes)}."
+        )
+    samples = np.concatenate(selected_values).astype(float) / 32768
+    rms = float(np.sqrt(np.mean(samples**2)))
+    if not rms:
+        raise ValueError("The pinned native microphone callback window decoded as silence.")
+    return {
+        "rgb_callbacks": len(frames),
+        "audio_callbacks": len(packets),
+        "rgb_first_device_ns": frames[0],
+        "audio_first_device_ns": int(actual[0]),
+        "audio_last_device_ns": int(actual[-1]),
+        "audio_samples": int(actual.size),
+        "native_channel_rms_dbfs": round(20 * math.log10(rms), 1),
+    }
+
+
+def _json_result(command, marker, label, *, cwd, input_text=None):
+    try:
+        result = subprocess.run(
+            command,
+            cwd=cwd,
+            input=input_text,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"{label} timed out.") from None
+    if result.returncode:
+        # The children only receive the checksum-verified fixture and synthetic input.
+        last_line = result.stderr.rstrip().rsplit("\n", 1)[-1]
+        for prefix in ("ValueError: ", "aitwin: "):
+            if last_line.startswith(prefix):
+                raise ValueError(last_line.removeprefix(prefix)) from None
+        raise ValueError(f"{label} returned exit code {result.returncode}.")
+    decoder = json.JSONDecoder()
+    for match in reversed(list(re.finditer(r"\{", result.stdout))):
+        try:
+            value, _ = decoder.raw_decode(result.stdout, match.start())
+        except json.JSONDecodeError:
+            continue
+        if marker in value:
+            return value
+    raise ValueError(f"{label} did not return its verification receipt.")
+
+
+def _field(fixture, vault, answers, *, speed, cwd, uses="recall"):
+    return _json_result(
+        [
+            sys.executable,
+            "-m",
+            "aitwin.cli",
+            "--vault",
+            str(vault),
+            "--password-stdin",
+            "session",
+            "--aria-replay",
+            str(fixture),
+            "--aria-replay-speed",
+            str(speed),
+            "--mode",
+            "paired",
+            "--duration-seconds",
+            "0.2",
+            "--interval-seconds",
+            "0.2",
+            "--clip-seconds",
+            str(CLIP_NS / 1_000_000_000),
+            "--aria-channel",
+            str(CHANNEL),
+            "--aria-rate",
+            str(RATE),
+            "--aria-first-frame-at",
+            ANCHOR,
+            "--audio-memory",
+            "--visual-memory",
+            "--use",
+            uses,
+        ],
+        "saved_ids",
+        "The field replay process",
+        cwd=cwd,
+        input_text="\n".join((PASSWORD, *answers, "")),
+    )
+
+
+def _snapshot(path):
+    with Vault.open(path, PASSWORD) as vault:
+        return vault.records_with_revision()
+
+
+def _record_features(record, native):
+    assert record["modality"] == "episode" and record["uses"] == ["recall"]
+    assert record["description"] == DESCRIPTION
+    assert datetime.fromisoformat(record["occurred_at"]) == datetime.fromisoformat(ANCHOR)
+    features = record["features"]
+    assert features["audio_status"] == "complete"
+    assert features["audio_channel"] == CHANNEL
+    assert features["rgb_offset_ns"] == 0
+    assert features["aria_wall_time_basis"] == "recording_rgb_anchor"
+    for feature, reference in (
+        ("audio_offset_ns", "audio_first_device_ns"),
+        ("audio_last_offset_ns", "audio_last_device_ns"),
+    ):
+        expected = native[reference] - native["rgb_first_device_ns"]
+        assert features[feature] == expected, (feature, features[feature], expected)
+    assert features["aria_coverage_us"] == (features["audio_last_offset_ns"] + 999) // 1000
+    assert features["duration_seconds"] == native["audio_samples"] / RATE
+    assert features["visual_memory"]["version"] == 1
+    assert abs(features["rms_dbfs"] - native["native_channel_rms_dbfs"]) <= 12
+    assert descriptor_from(record) is not None
+    # The raw mono window alone is 4800 bytes before Base64 encoding.
+    assert len(json.dumps(record)) < 4096, "The vaulted observation exceeded descriptor size."
+    assert not {
+        "audio",
+        "frame",
+        "image",
+        "pcm",
+        "pcm16",
+        "pixels",
+        "raw",
+        "samples",
+        "vrs",
+        "waveform",
+        "wav",
+    }.intersection(record.keys() | features.keys())
+    return features
+
+
+def verify(fixture, folder, native):
+    path = folder / "replay.vault"
+    with Vault.create(path, PASSWORD):
+        pass
+    empty = _snapshot(path)
+    declined_start = _field(fixture, path, ("NO",), speed=0, cwd=folder)
+    assert declined_start["reason"] == "start declined" and _snapshot(path) == empty
+    declined_review = _field(fixture, path, ("START", "n"), speed=0, cwd=folder)
+    assert declined_review["reviewed"] == 1 and declined_review["completed"] == 1
+    assert declined_review["aria_source_status"] == "replay_stopped"
+    assert not declined_review["saved_ids"] and _snapshot(path) == empty
+
+    approved = _field(fixture, path, ("START", "e", DESCRIPTION, "s"), speed=0, cwd=folder)
+    assert approved["completed"] == approved["reviewed"] == 1
+    assert approved["aria_source_status"] == "replay_stopped"
+    assert approved["slots"][0]["status"] == "completed"
+    (id_saved,) = approved["saved_ids"]
+    saved_state = _snapshot(path)
+    (record,) = saved_state[1]
+    assert record["id"] == id_saved == approved["slots"][0]["saved_id"]
+    features = _record_features(record, native)
+
+    paced_path = folder / "paced.vault"
+    with Vault.create(paced_path, PASSWORD):
+        pass
+    paced = _field(fixture, paced_path, ("START", "e", DESCRIPTION, "s"), speed=1, cwd=folder)
+    assert paced["completed"] == paced["reviewed"] == 1
+    (paced_record,) = _snapshot(paced_path)[1]
+    assert _record_features(paced_record, native) == features
+    renamed = folder / "renamed.vrs"
+    copyfile(fixture, renamed)
+    replayed = _field(
+        renamed,
+        path,
+        ("START", "e", "Second description", "s"),
+        speed=0,
+        cwd=folder,
+        uses="create",
+    )
+    assert replayed["saved_ids"] == [id_saved] and _snapshot(path) == saved_state
+    assert set(folder.iterdir()) == {path, paced_path, renamed}, (
+        "Unexpected output file in replay workspace."
+    )
+    return {
+        "start_declined_without_save": True,
+        "review_declined_without_save": True,
+        "approved_descriptor_sample": True,
+        "device_time_fields_match_sdk_callbacks": True,
+        "paced_and_unpaced_descriptors_match": True,
+        "renamed_source_preserved_owner_approval": True,
+        "no_raw_media_retained": True,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fixture", type=Path, default=os.environ.get("AITWIN_ARIA_GEN2_VRS"))
+    parser.add_argument("--output", type=Path, help="write the metadata-only JSON receipt")
+    parser.add_argument("--probe-sdk", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.fixture is None:
+        parser.error("Supply the pinned Gen 2 fixture with --fixture or AITWIN_ARIA_GEN2_VRS.")
+    fixture = args.fixture.resolve(strict=True)
+    with fixture.open("rb") as source:
+        if file_digest(source, "sha256").hexdigest() != FIXTURE_SHA256:
+            parser.error("The Gen 2 callback recording does not match its pinned SHA-256 digest.")
+    sdk, tools = version("projectaria-client-sdk"), version("projectaria-tools")
+    if (sdk, tools) != (CLIENT_SDK, ARIA_TOOLS):
+        parser.error(
+            f"Use Client SDK {CLIENT_SDK} and Aria Tools {ARIA_TOOLS} to verify callbacks."
+        )
+    if args.probe_sdk:
+        print(json.dumps(_probe_sdk(fixture)))
+        return
+
+    with tempfile.TemporaryDirectory(prefix="aitwin-aria-callbacks-") as temp:
+        folder = Path(temp)
+        native = _json_result(
+            [
+                sys.executable,
+                str(Path(__file__).resolve()),
+                "--fixture",
+                str(fixture),
+                "--probe-sdk",
+            ],
+            "audio_samples",
+            "The pinned SDK callback probe",
+            cwd=folder,
+        )
+        checks = verify(fixture, folder, native)
+    report = {
+        "runtime": {
+            "os": platform.system(),
+            "python": platform.python_version(),
+            "projectaria_client_sdk": sdk,
+            "projectaria_tools": tools,
+        },
+        "fixture_sha256": FIXTURE_SHA256,
+        "native_callbacks": native,
+        "checks": checks,
+    }
+    result = json.dumps(report, indent=2)
+    if args.output:
+        with args.output.open("x", encoding="utf-8") as stream:
+            stream.write(result + "\n")
+    print(result)
+
+
+if __name__ == "__main__":
+    main()

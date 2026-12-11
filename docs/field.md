@@ -12,6 +12,22 @@ Add `--audio-memory` in audio or paired mode to propose broad sound-band summari
 
 Add `--episodes` to review consecutive samples together. Add `--visual-memory` to retain the appearance descriptor from the representative frame of each accepted group. The owner can split a group, edit tags, record a reaction, and grant separate recall and creation permissions. Each contributing slot maps to the approved episode ID. [Episode review and validation](episodes.md)
 
+## Use Aria Gen 2 callbacks
+
+The same session command can take paired Aria RGB and microphone callbacks. Install Project Aria Client SDK 2.6.0 and Project Aria Tools 2.4.1 in the project environment on Linux x86-64 or Apple Silicon macOS. Use `uv run --no-sync` for the SDK-dependent command. The independently paired USB device requires a streaming profile with RGB and microphone data and matching persistent host and device certificates. Supply the selected microphone channel and its profile's sample rate. The command starts a local TLS receiver and asks the glasses to stream after `START`. [SDK distribution](https://pypi.org/project/projectaria-client-sdk/2.6.0/) · [Aria HTTP streaming and pairing](https://facebookresearch.github.io/projectaria_tools/gen2/ark/client-sdk/streaming)
+
+```sh
+uv sync --locked
+uv pip install projectaria-client-sdk==2.6.0 projectaria-tools==2.4.1
+uv run --no-sync aitwin --vault owner.vault session --mode paired --duration-seconds 30 --interval-seconds 5 --clip-seconds 1 --aria-serial SERIAL --aria-profile PROFILE --aria-cert-name CERTIFICATE_NAME --aria-rate 48000 --aria-channel 0 --bystander-control --use recall
+```
+
+For a rehearsal, replace the live device options with `--aria-replay recording.vrs --aria-first-frame-at 2026-01-02T09:00:00+01:00` and select the recording's microphone rate and channel. Use the known wall time of the first RGB frame. The SDK emits the recording through the same callbacks as live acquisition. Real-time pacing is the default. Unpaced replay with `--aria-replay-speed 0` is useful for small fixtures. The bounded buffers can discard frames and samples during faster replay. A reviewed range from a byte-identical copy shares the same durable identity as the completed-recording importer. [Native replay interface](https://facebookresearch.github.io/projectaria_tools/gen2/ark/client-sdk/python-sdk/replay-example) · [Recording import](aria.md)
+
+Aria slots and clip boundaries use the RGB and per-sample microphone timestamps from the glasses. The worker copies bounded RGB frames and one channel of PCM in memory. It admits a draft when the complete audio window fits in the scheduled slot. Gaps, muted audio and a delivery deadline can leave a slot empty. Keep some time between the end of the planned clip and the slot deadline for packet delivery. The worker sends encoded descriptors and timing only. The saved capture span includes the last microphone sample and remains available for withdrawal after clearing descriptive features.
+
+Live UTC uses the host receipt of the first RGB callback by default. That anchor includes transport and processing delay. To supply an independently verified wall-clock anchor, pass `--aria-first-frame-at` and its matching `--aria-anchor-device-ns`. Relative alignment uses device timestamps in either case. The report distinguishes confirmed device stop from host teardown. A session with unconfirmed device stop discards its pending drafts and asks the owner to check the glasses. Physical stop latency, indicator behavior and clock error require measurement on the actual device. [SDK streaming and stop methods](https://facebookresearch.github.io/projectaria_tools/gen2/technical-specs/client-sdk/api)
+
 ## Give bystanders a stop control
 
 The example opens a dedicated Tk window before the owner starts acquisition. Place the window on a screen people nearby can see and reach. Keep the terminal on the owner's screen because it displays private descriptions during review. Establish consent before acquisition. The button lets anyone stop this session without a vault passphrase.

@@ -1,0 +1,323 @@
+"""Open bounded Aria Gen 2 callbacks from native replay or authenticated USB."""
+
+import platform
+import socket
+from collections.abc import Callable
+from contextlib import ExitStack, contextmanager, suppress
+from dataclasses import dataclass
+from importlib.metadata import version
+from pathlib import Path
+from threading import Event, Lock
+
+_PORT = 6768
+_HOST = "oatmeal_server"
+_RGB_QUEUE = 4
+
+
+def _sdk():
+    try:
+        if version("projectaria-client-sdk") != "2.6.0":
+            raise ValueError("Use Project Aria Client SDK 2.6.0 for native callback capture.")
+        from aria import sdk_gen2
+    except (ImportError, OSError) as exc:
+        raise ValueError(
+            "Install Project Aria Client SDK 2.6.0 on a supported Linux or macOS host."
+        ) from exc
+    return sdk_gen2
+
+
+def _replay_origin(path):
+    from .aria import _sdk as recording_sdk
+
+    create_provider, device_time, _after = recording_sdk()
+    provider = create_provider(str(path))
+    stream = provider.get_stream_id_from_label("camera-rgb") if provider is not None else None
+    if stream is None or provider.get_num_data(stream) < 1:
+        raise ValueError("The replay needs a nonempty camera-rgb stream.")
+    first = provider.get_first_time_ns(stream, device_time)
+    if type(first) is not int or first < 0:
+        raise ValueError("The replay needs a valid first RGB device timestamp.")
+    return first
+
+
+def _live_decoder():
+    from aria.image_decoder import ImageDecoder
+
+    return ImageDecoder(hw_accel=platform.system() == "Darwin")
+
+
+@dataclass(frozen=True)
+class _OpenSource:
+    first_rgb_ns: int | None
+    done: Callable[[], bool]
+    callback_error: Event
+
+    def finished(self):
+        if self.callback_error.is_set():
+            raise RuntimeError("An Aria capture callback failed.")
+        return self.done()
+
+
+class _Callbacks:
+    def __init__(self, stop, on_rgb, on_audio, serial):
+        self.stop, self.on_rgb, self.on_audio, self.serial = stop, on_rgb, on_audio, serial
+        self.enabled = Event()
+        self.closed = Event()
+        self.error = Event()
+        self.decoder = None
+
+    def active(self, device_id):
+        return (
+            self.enabled.is_set()
+            and not self.closed.is_set()
+            and not self.stop.is_set()
+            and not self.error.is_set()
+            and (self.serial is None or self.serial == device_id)
+        )
+
+    def rgb(self, image, record, device_id=None):
+        if self.active(device_id):
+            try:
+                if self.decoder is not None and not self.decoder.decode_image(image, record):
+                    return
+                self.on_rgb(image, record)
+            except Exception:
+                self.error.set()
+
+    def audio(self, data, record, num_channels, device_id=None):
+        if self.active(device_id):
+            try:
+                self.on_audio(data, record, num_channels)
+            except Exception:
+                self.error.set()
+
+    def register(self, sdk):
+        # The public wheel decodes live HTTP H.265 through its Python receiver helper.
+        # The native VRS replay sample enables decoded replay on StreamDataInterface.
+        handler = sdk.StreamDataInterface(self.decoder is None)
+        handler.set_rgb_queue_size(_RGB_QUEUE)
+        handler.register_rgb_callback(self.rgb)
+        handler.register_audio_callback(self.audio)
+        return handler
+
+
+@contextmanager
+def _replay(sdk, source, callbacks, status):
+    if type(source.speed) not in (int, float) or source.speed not in (0.0, 1.0):
+        raise ValueError("Replay speed must be 0 for unpaced or 1 for real time.")
+    path = Path(source.replay).resolve(strict=True)
+    if not path.is_file() or path.suffix.casefold() != ".vrs":
+        raise ValueError("Choose a local Aria VRS recording for replay.")
+    first = _replay_origin(path)
+    config = sdk.ReplaySourceConfig()
+    config.filename = str(path)
+    config.speed_multiplier = source.speed
+    session = None
+    handler = callbacks.register(sdk)
+    try:
+        if callbacks.stop.is_set():
+            yield _OpenSource(first, callbacks.stop.is_set, callbacks.error)
+            return
+        callbacks.enabled.set()
+        session = sdk.create_replay_source(config, handler)
+        if session is None:
+            raise ValueError("Project Aria could not open the replay source.")
+        status("replay_started")
+        yield _OpenSource(first, session.is_finished, callbacks.error)
+    finally:
+        callbacks.closed.set()
+        try:
+            if session is not None:
+                session.stop()
+        finally:
+            handler.clear_callbacks()
+        if session is not None:
+            status("replay_stopped")
+
+
+def _certificates(cert_name):
+    root = Path.home() / ".aria" / "streaming-certs" / "persistent"
+    ca, cert, key, name = (
+        root / basename
+        for basename in (
+            "root_ca.pem",
+            "subscriber.pem",
+            "subscriber-key.pem",
+            "publisher-cert-name",
+        )
+    )
+    if not all(path.is_file() for path in (ca, cert, key, name)):
+        raise ValueError("Provision the Aria streaming certificates before starting capture.")
+    if name.read_text(encoding="ascii").strip() != cert_name:
+        raise ValueError(
+            "Use the installed Aria streaming certificate name for these host files."
+        )
+    return ca, cert, key
+
+
+def _usb_address(ip):
+    try:
+        family, kind, protocol, _, destination = socket.getaddrinfo(
+            ip, _PORT, type=socket.SOCK_DGRAM, flags=socket.AI_NUMERICHOST
+        )[0]
+        # Connecting a datagram socket selects the interface without sending a datagram.
+        with socket.socket(family, kind, protocol) as route:
+            route.connect(destination)
+            address = route.getsockname()
+    except (OSError, IndexError) as exc:
+        raise ValueError(
+            "The host could not resolve the direct USB route to these glasses."
+        ) from exc
+    scope = address[3] if family == socket.AF_INET6 else 0
+    return f"{address[0]}%{scope}" if scope else address[0]
+
+
+def _server_config(sdk, address, certificates):
+    ca, cert, key = certificates
+    config = sdk.HttpServerConfig()
+    config.address = address
+    config.port = _PORT
+    config.mdns_hostname = _HOST
+    config.use_ssl = True
+    config.ca_root = str(ca)
+    certificate = config.certificate
+    certificate.cert = str(cert)
+    certificate.key = str(key)
+    config.certificate = certificate
+    return config
+
+
+def _device_config(sdk, source):
+    config = sdk.HttpStreamingConfig()
+    config.profile_name = source.profile
+    config.streaming_cert_name = source.cert_name
+    config.streaming_interface = sdk.StreamingInterface.USB_NCM
+    config.keep_streaming_on_disconnection = False
+    security = config.security_options
+    security.use_ephemeral_certs = False
+    config.security_options = security
+    advanced = config.advanced_config
+    endpoint = advanced.endpoint
+    endpoint.url = f"https://{_HOST}.local:{_PORT}"
+    endpoint.verify_server_certificates = True
+    advanced.endpoint = endpoint
+    config.advanced_config = advanced
+    return config
+
+
+def _require_idle(device):
+    if device.is_recording() or device.is_streaming():
+        raise ValueError("Choose idle glasses. They already have an active recording or stream.")
+
+
+def _stop_live(device, started):
+    if started:
+        with suppress(OSError, RuntimeError):
+            device.stop_streaming()
+    try:
+        if not device.is_streaming():
+            return "live_stopped"
+    except (OSError, RuntimeError):
+        pass
+    return "live_stop_unconfirmed"
+
+
+@contextmanager
+def _live(sdk, source, callbacks, status):
+    attempted = started = False
+    handlers = []
+    handler_lock = Lock()
+
+    def factory():
+        with handler_lock:
+            if callbacks.closed.is_set() or handlers:
+                return sdk.StreamDataInterface(False)
+            handler = callbacks.register(sdk)
+            handlers.append(handler)
+            return handler
+
+    with ExitStack() as cleanup:
+        try:
+            if not all(
+                isinstance(value, str) and value.strip()
+                for value in (source.serial, source.profile, source.cert_name)
+            ):
+                raise ValueError(
+                    "Specify the glasses serial, streaming profile and certificate name."
+                )
+            certificates = _certificates(source.cert_name)
+            client = sdk.DeviceClient()
+            targets = [
+                target
+                for target in client.usb_network_devices()
+                if target.serial == source.serial
+            ]
+            if len(targets) != 1 or not targets[0].ip:
+                raise ValueError(
+                    "Connect the specified glasses by USB and authenticate them first."
+                )
+            target = targets[0]
+            device = client.connect(target)
+            cleanup.callback(client.disconnect, device)
+            if device.serial() != source.serial:
+                raise ValueError("The connected glasses do not match the requested serial.")
+            _require_idle(device)
+            profiles = device.device_profiles()
+            if not any(
+                item.name == source.profile and item.type == sdk.ProfileType.STREAMING
+                for group in profiles.values()
+                for item in group.profiles
+            ):
+                raise ValueError("Choose a streaming profile installed on these glasses.")
+            device.set_streaming_config(_device_config(sdk, source))
+            callbacks.decoder = _live_decoder()
+            cleanup.callback(callbacks.decoder.cleanup)
+            address = _usb_address(target.ip)
+            server = sdk.AriaGen2HttpServer(_server_config(sdk, address, certificates), factory)
+            cleanup.callback(server.join)
+            cleanup.callback(server.stop)
+            _require_idle(device)
+            if callbacks.stop.is_set():
+                yield _OpenSource(None, callbacks.stop.is_set, callbacks.error)
+                return
+            status("live_starting")
+            if callbacks.stop.is_set():
+                yield _OpenSource(None, callbacks.stop.is_set, callbacks.error)
+                return
+            attempted = True
+            device.start_streaming(record=False)
+            started = True
+            callbacks.enabled.set()
+            status("live_started")
+            yield _OpenSource(None, callbacks.stop.is_set, callbacks.error)
+        finally:
+            with handler_lock:
+                callbacks.closed.set()
+            # A throwing start has no ownership token. Do not stop a possibly unrelated stream.
+            try:
+                status(_stop_live(device, started) if attempted else "live_not_started")
+            finally:
+                for handler in handlers:
+                    handler.clear_callbacks()
+
+
+@contextmanager
+def open_source(source, *, on_rgb, on_audio, stop, status):
+    """Deliver native objects during callbacks. The receiver must copy retained data."""
+    callbacks = _Callbacks(
+        stop, on_rgb, on_audio, source.serial if source.replay is None else None
+    )
+    if stop.is_set():
+        if source.replay is None:
+            status("live_not_started")
+        yield _OpenSource(None, stop.is_set, callbacks.error)
+        return
+    try:
+        sdk = _sdk()
+    except ValueError:
+        if source.replay is None:
+            status("live_not_started")
+        raise
+    source_context = _replay if source.replay is not None else _live
+    with source_context(sdk, source, callbacks, status) as handle:
+        yield handle

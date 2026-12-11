@@ -1,0 +1,302 @@
+"""Exercise the SDK 2.6.0 transport contract with deterministic driver doubles."""
+
+from threading import Event
+from types import SimpleNamespace
+
+import pytest
+
+from aitwin import aria_stream
+
+
+class Handler:
+    def __init__(self, decode):
+        self.decode = decode
+        self.cleared = False
+
+    def set_rgb_queue_size(self, size):
+        self.capacity = size
+
+    def register_rgb_callback(self, callback):
+        self.rgb = callback
+
+    def register_audio_callback(self, callback):
+        self.audio = callback
+
+    def clear_callbacks(self):
+        self.cleared = True
+
+
+class Replay:
+    def __init__(self, config, handler, events):
+        self.config = config
+        self.handler = handler
+        self.events = events
+        self.done = False
+        handler.rgb("rgb", "rgb time")
+        handler.audio("pcm", "pcm dates", 3)
+
+    def is_finished(self):
+        return self.done
+
+    def stop(self):
+        self.events.append("native replay stop")
+        self.handler.rgb("late", "late")
+
+
+class Device:
+    def __init__(self, events):
+        self.events = events
+        self.recording = self.streaming = self.fail_start = self.stuck_stop = False
+
+    def serial(self):
+        return "A9"
+
+    def is_streaming(self):
+        return self.streaming
+
+    def is_recording(self):
+        return self.recording
+
+    def device_profiles(self):
+        profile = SimpleNamespace(name="lab-rgb-mic", type="stream")
+        return {"approved": SimpleNamespace(profiles=[profile])}
+
+    def set_streaming_config(self, config):
+        self.config = config
+
+    def start_streaming(self, *, record):
+        assert record is False
+        self.events.append("native live start")
+        self.streaming = True
+        if self.fail_start:
+            raise RuntimeError("Ambiguous native start")
+
+    def stop_streaming(self):
+        self.events.append("native live stop")
+        if not self.stuck_stop:
+            self.streaming = False
+
+
+class Sdk:
+    StreamDataInterface = Handler
+    ReplaySourceConfig = SimpleNamespace
+    ProfileType = SimpleNamespace(STREAMING="stream")
+    StreamingInterface = SimpleNamespace(USB_NCM="usb")
+
+    def __init__(self, events):
+        self.events = events
+        self.device = Device(events)
+        self.targets = [SimpleNamespace(serial="A9", ip="169.254.25.40")]
+
+    def create_replay_source(self, config, handler):
+        self.session = Replay(config, handler, self.events)
+        return self.session
+
+    def DeviceClient(self):
+        def connect(target):
+            assert target is self.targets[0]
+            return self.device
+
+        return SimpleNamespace(
+            usb_network_devices=lambda: self.targets,
+            connect=connect,
+            disconnect=lambda device: self.events.append("disconnect"),
+        )
+
+    def HttpServerConfig(self):
+        return SimpleNamespace(certificate=SimpleNamespace())
+
+    def HttpStreamingConfig(self):
+        return SimpleNamespace(
+            advanced_config=SimpleNamespace(endpoint=SimpleNamespace()),
+            security_options=SimpleNamespace(),
+        )
+
+    def AriaGen2HttpServer(self, config, factory):
+        self.server_config = config
+        self.handler = factory()
+        self.second_connection = factory()
+        self.handler.rgb("premature", "time", device_id="A9")
+        return SimpleNamespace(
+            stop=lambda: self.events.append("server stop"),
+            join=lambda: self.events.append("server joined"),
+        )
+
+
+@pytest.fixture
+def transport(tmp_path, monkeypatch):
+    events, payloads = [], []
+    sdk = Sdk(events)
+    monkeypatch.setattr(aria_stream, "_sdk", lambda: sdk)
+    monkeypatch.setattr(aria_stream, "_replay_origin", lambda path: 100_500_302)
+    monkeypatch.setattr(aria_stream, "_usb_address", lambda target: "169.254.25.41")
+    sdk.decoded = []
+
+    def decode(image, record):
+        sdk.decoded.append((image, record))
+        return image != "non-keyframe"
+
+    monkeypatch.setattr(
+        aria_stream,
+        "_live_decoder",
+        lambda: SimpleNamespace(
+            decode_image=decode, cleanup=lambda: events.append("decoder closed")
+        ),
+    )
+    monkeypatch.setattr(aria_stream.Path, "home", lambda: tmp_path)
+    cert_dir = tmp_path / ".aria" / "streaming-certs" / "persistent"
+    cert_dir.mkdir(parents=True)
+    for name, value in (
+        ("root_ca.pem", "ca"),
+        ("subscriber.pem", "cert"),
+        ("subscriber-key.pem", "key"),
+        ("publisher-cert-name", "fixture_tls\n"),
+    ):
+        (cert_dir / name).write_text(value, encoding="ascii")
+    path = tmp_path / "recorded.vrs"
+    path.touch()
+    source = SimpleNamespace(
+        replay=None, speed=0.0, serial="A9", profile="lab-rgb-mic", cert_name="fixture_tls"
+    )
+    options = {
+        "on_rgb": lambda *args: payloads.append(args),
+        "on_audio": lambda *args: payloads.append(args),
+        "stop": Event(),
+        "status": events.append,
+    }
+    return sdk, path, source, options, events, payloads
+
+
+def test_native_replay_forwards_same_callbacks_and_real_recording_anchor(transport):
+    sdk, path, source, options, events, payloads = transport
+    source.replay = path
+    with aria_stream.open_source(source, **options) as replay:
+        assert replay.first_rgb_ns == 100_500_302
+        assert sdk.session.config.filename == str(path.resolve())
+        assert sdk.session.config.speed_multiplier == 0.0
+        assert sdk.session.handler.decode and 1 <= sdk.session.handler.capacity <= 8
+        assert not replay.finished()
+        sdk.session.done = True
+        assert replay.finished()
+    assert sdk.session.handler.cleared
+    assert payloads == [("rgb", "rgb time"), ("pcm", "pcm dates", 3)]
+    assert events == ["replay_started", "native replay stop", "replay_stopped"]
+
+
+def test_usb_tls_selected_profile_forwarding_and_confirmed_stop(transport):
+    sdk, _, source, options, events, payloads = transport
+    with aria_stream.open_source(source, **options) as live:
+        assert live.first_rgb_ns is None and not live.finished()
+        config = sdk.device.config
+        assert config.profile_name == source.profile
+        assert config.streaming_cert_name == source.cert_name
+        assert config.streaming_interface == "usb"
+        assert config.advanced_config.endpoint.verify_server_certificates is True
+        assert config.advanced_config.endpoint.url == "https://oatmeal_server.local:6768"
+        assert not config.security_options.use_ephemeral_certs
+        assert not config.keep_streaming_on_disconnection
+        assert sdk.server_config.use_ssl and sdk.server_config.address == "169.254.25.41"
+        assert sdk.server_config.ca_root.endswith("root_ca.pem")
+        assert sdk.server_config.certificate.cert.endswith("subscriber.pem")
+        assert sdk.server_config.certificate.key.endswith("subscriber-key.pem")
+        assert not sdk.handler.decode
+        assert not hasattr(sdk.second_connection, "rgb")
+        sdk.handler.rgb("foreign", "time", device_id="B8")
+        sdk.handler.rgb("no serial", "time")
+        sdk.handler.rgb("non-keyframe", "time", device_id="A9")
+        sdk.handler.rgb("rgb", "time", device_id="A9")
+        sdk.handler.audio("pcm", "dates", 3, device_id="A9")
+        options["stop"].set()
+        sdk.handler.rgb("vetoed", "time", device_id="A9")
+        assert live.finished()
+    sdk.handler.rgb("after close", "time", device_id="A9")
+    assert sdk.decoded == [("non-keyframe", "time"), ("rgb", "time")]
+    assert payloads == [("rgb", "time"), ("pcm", "dates", 3)]
+    assert sdk.handler.cleared
+    assert events == [
+        "live_starting",
+        "native live start",
+        "live_started",
+        "native live stop",
+        "live_stopped",
+        "server stop",
+        "server joined",
+        "decoder closed",
+        "disconnect",
+    ]
+
+
+@pytest.mark.parametrize("active", ["recording", "streaming"])
+def test_native_capture_leaves_existing_device_activity_alone(transport, active):
+    sdk, _, source, options, events, payloads = transport
+    setattr(sdk.device, active, True)
+    with (
+        pytest.raises(ValueError, match="idle glasses"),
+        aria_stream.open_source(source, **options),
+    ):
+        pytest.fail("The existing session must continue unchanged")
+    assert getattr(sdk.device, active) is True
+    assert events == ["live_not_started", "disconnect"]
+    assert not payloads
+
+
+def test_ambiguous_start_never_closes_an_unowned_stream(transport):
+    sdk, _, source, options, events, payloads = transport
+    sdk.device.fail_start = True
+    with (
+        pytest.raises(RuntimeError, match="Ambiguous native start"),
+        aria_stream.open_source(source, **options),
+    ):
+        pytest.fail("An ambiguous startup must abort")
+    assert sdk.device.streaming
+    assert events == [
+        "live_starting",
+        "native live start",
+        "live_stop_unconfirmed",
+        "server stop",
+        "server joined",
+        "decoder closed",
+        "disconnect",
+    ]
+    assert not payloads
+
+
+def test_unconfirmed_device_stop_is_distinct_from_host_cleanup(transport):
+    sdk, _, source, options, events, _ = transport
+    sdk.device.stuck_stop = True
+    with aria_stream.open_source(source, **options):
+        pass
+    assert events[-6:] == [
+        "native live stop",
+        "live_stop_unconfirmed",
+        "server stop",
+        "server joined",
+        "decoder closed",
+        "disconnect",
+    ]
+
+
+@pytest.mark.parametrize("misconfigured", ["cert_name", "serial", "profile"])
+def test_live_requires_matching_existing_credentials_route_and_profile(transport, misconfigured):
+    _, _, source, options, events, _ = transport
+    setattr(source, misconfigured, "unknown")
+    with pytest.raises(ValueError), aria_stream.open_source(source, **options):
+        pytest.fail("An unavailable device configuration must not start streaming")
+    assert "live_not_started" in events
+    assert not {"live_starting", "native live stop"} & set(events)
+
+
+def test_callback_failure_aborts_replay_without_private_diagnostics(transport):
+    sdk, path, source, options, events, payloads = transport
+    source.replay = path
+
+    def failed(*args):
+        raise ValueError("Private sensor values")
+
+    options["on_rgb"] = failed
+    with pytest.raises(RuntimeError, match=r"^An Aria capture callback failed\.$"):
+        with aria_stream.open_source(source, **options) as replay:
+            replay.finished()
+    assert not payloads
+    assert sdk.session.handler.cleared
+    assert events == ["replay_started", "native replay stop", "replay_stopped"]

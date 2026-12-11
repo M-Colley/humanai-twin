@@ -2,6 +2,7 @@
 
 from math import exp
 
+from . import audio_memory
 from .history import neighbors, select_history
 from .model import PersonalModel, grounded_brief
 from .preferences import context_name, instant, rank, source_ref
@@ -120,8 +121,18 @@ class Twin:
         result["purpose"] = purpose
         result["revision"] = self.revision
         result["context"] = context
+        sound = {
+            uid: {"sound": audio_memory.describe_audio(descriptor)}
+            for uid in dict.fromkeys(r["id"] for r in [*selected, *alternatives])
+            if (descriptor := audio_memory.descriptor_from(sources[uid])) is not None
+        }
         result["ranking"] = [
-            {k: row[k] for k in ("id", "score", "base_score", "choice_utility", "feedback")}
+            {
+                **{
+                    k: row[k] for k in ("id", "score", "base_score", "choice_utility", "feedback")
+                },
+                **sound.get(row["id"], {}),
+            }
             for row in selected
         ]
         # Normalize across selected observations. A choice can change mixture weights without
@@ -141,6 +152,7 @@ class Twin:
                 "appearance": describe_visual(sources[r["id"]]["features"]["visual_memory"])
                 if r["id"] in self.visual_ids
                 else None,
+                **sound.get(r["id"], {}),
             }
             for r in alternatives
         ]

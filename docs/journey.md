@@ -17,13 +17,13 @@ For a recorded walk, put a UTF-8 JSON Lines manifest beside the selected image a
 uv run aitwin journey "forest stream" --manifest walk.jsonl --stream january-walk --visual-memory --context "planning a quiet walk" --use recall --use create --teach --output first-walk.png
 ```
 
-Each prompt displays an editable episode. Press `e` to correct its text, `r` to report a reaction, `u` to change permitted uses, `c` to clear encoded features, or `x` to inspect and split a proposed group. Press `s` to save. Enter skips the episode. The `--use` arguments propose permissions for this review. Omitting them leaves both uses off. Reuse the stream name for retries of the same immutable acquisition. Supply a new stream name for another recording. Revisiting saved slots preserves their current permissions. [Grouping and retry behavior](episodes.md)
+Each prompt displays an editable episode. Press `e` to correct its text, `r` to report a reaction, `u` to change permitted uses, `c` to clear encoded features, or `x` to inspect and split a proposed group. Add `--audio-memory` to propose broad sound bands from the WAV inputs. Press `b` to remove a proposed sound summary. Press `s` to save. Enter skips the episode. The `--use` arguments propose permissions for this review. Omitting them leaves both uses off. Reuse the stream name for retries of the same immutable acquisition. Supply a new stream name for another recording. Revisiting saved slots preserves their current permissions. [Sound summary](audio-memory.md) · [Grouping and retry behavior](episodes.md)
 
 The `session` command samples a selected camera or microphone for a bounded interval. The `aria` command accepts an existing wearable recording. Both can propose multimodal episodes and write the approved results into this same vault. A subsequent `journey` query reads them directly. [Live collection](field.md) · [Aria recording import](aria.md)
 
 ## Learn a choice and use it on another day
 
-The comparison prompt shows two relevant observations with their capture times and available appearance descriptions. The desktop creation view also shows a synthesized pattern for each visual alternative. Selecting one records an activity preference. Skipping leaves the model untouched. Comparing the same sources for a different activity can yield a different recommendation.
+The comparison prompt shows two relevant observations with their capture times and any available appearance and sound summaries. The desktop creation view also shows a synthesized pattern for each visual alternative. Selecting one records an activity preference. Skipping leaves the model untouched. Comparing the same sources for a different activity can yield a different recommendation.
 
 ```sh
 uv run aitwin journey "forest stream" --context "planning a quiet walk" --teach

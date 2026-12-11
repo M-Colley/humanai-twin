@@ -8,6 +8,8 @@ uv run --extra devices aitwin --vault owner.vault session --mode paired --durati
 
 Initialize the vault first with `aitwin --vault owner.vault init`. The example schedules six slots. Each slot requests a two-second mono clip and one frame. Use `--mode audio` or `--mode image` for one sensor. The microphone uses the system input by default. `--microphone-index` selects a PortAudio device index. The session accepts up to 120 slots over at most one hour. Each audio clip must fit within its sampling interval and the session duration.
 
+Add `--audio-memory` in audio or paired mode to propose broad sound-band summaries for clips of at least 100 ms. The session gives them the same review and bystander veto as its other draft features. [Sound memory](audio-memory.md)
+
 Add `--episodes` to review consecutive samples together. Add `--visual-memory` to retain the appearance descriptor from the representative frame of each accepted group. The owner can split a group, edit tags, record a reaction, and grant separate recall and creation permissions. Each contributing slot maps to the approved episode ID. [Episode review and validation](episodes.md)
 
 ## Give bystanders a stop control

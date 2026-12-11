@@ -39,6 +39,8 @@ The microphone option supports the Gen 1 signed 32-bit little-endian PCM format 
 
 The review labels a muted, discontinuous or uncovered window and retains the RGB draft. It omits the corresponding audio descriptor. The episode detector treats a change in available channels as a boundary. Each group retains one frame descriptor, its timing, the range of RGB offsets and the maximum measured within-group deviations. Participants may inspect the original encoded samples and split the group. Add `--episode-text-model PATH` to compare captions and transcripts with a local MiniLM model. [Episode review controls and evaluation](episodes.md)
 
+Add `--audio-memory` with `--audio-seconds` to propose a coarse sound-band summary from complete microphone clips of at least 100 ms. Replay preserves the original descriptor and grants. [Sound memory](audio-memory.md)
+
 ## Resume review without duplicating an experience
 
 Review a finished local recording. The importer streams its bytes through a fingerprint before decoding the selected segment. It reads standard numbered VRS chunks in order. A byte-identical copy, rename, or change to chunk boundaries retains the same identity. The encrypted vault stores the fingerprint and source coverage privately. The observation itself holds the approved descriptor. The importer checks for changes to the source during review and refuses a save when the source has changed. [VRS file handler](https://facebookresearch.github.io/vrs/docs/FileHandler/)

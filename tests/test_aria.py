@@ -242,3 +242,31 @@ def test_reviewed_rgb_and_mic_episodes_from_physical_calibration_fixture(tmp_pat
     assert 29970000 <= features["audio_last_offset_ns"] - features["audio_offset_ns"] < 30000000
     assert features["duration_seconds"] == 0.03 and -65 < features["rms_dbfs"] < -35
     assert str(path) not in str(event) and 0 not in outcome["slot_ids"]
+
+
+def test_native_sound_summary_is_opt_in_and_replay_preserves_approval(tmp_path, monkeypatch):
+    path = os.environ.get("AITWIN_ARIA_CALIBRATION_VRS")
+    if not path:
+        pytest.skip("Set AITWIN_ARIA_CALIBRATION_VRS to the pinned calibration recording.")
+    parser = argparse.ArgumentParser()
+    aria.add_arguments(parser)
+    args = parser.parse_args(
+        [
+            path,
+            *"--first-frame-at 2026-01-01T12:00:00Z --offset-seconds 0.1 --interval-seconds 0.2 "
+            "--audio-seconds 0.15 --max-frames 1 --audio-memory --use recall".split(),
+        ]
+    )
+    monkeypatch.setattr("builtins.input", lambda _: "s")
+    with Vault.create(tmp_path / "native-audio.vault", "owner") as vault:
+        saved = aria.review_import(args, vault)
+        assert saved["added"] == 1
+        (record,) = vault.records()
+        summary = record["features"]["audio_memory"]
+        assert summary["version"] == 1 and sum(summary["bands"]) == 20
+        args.audio_memory = False
+        args.use = ["create"]
+        replayed = aria.review_import(args, vault)
+        assert replayed["already_present"] == 1
+        assert replayed["saved_ids"] == saved["saved_ids"]
+        assert vault.records() == [record]

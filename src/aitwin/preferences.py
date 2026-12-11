@@ -46,17 +46,23 @@ def digest(record):
 
 
 def _vectors(rows):
-    from .visual_memory import VECTOR_SIZE, descriptor_from, visual_vector
+    from . import audio_memory, visual_memory
 
     text = _TEXT.transform(
         [r["description"] + " " + " ".join(r.get("tags", ())) for r in rows]
     ).toarray()
-    visual = np.zeros((len(rows), VECTOR_SIZE))
+    visual = np.zeros((len(rows), visual_memory.VECTOR_SIZE))
+    acoustic = np.zeros((len(rows), audio_memory.VECTOR_SIZE))
     for i, r in enumerate(rows):
-        descriptor = descriptor_from(r)
-        if descriptor is not None:
-            visual[i] = visual_vector(descriptor)
-    return normalize(np.column_stack([text, visual]))
+        appearance = visual_memory.descriptor_from(r)
+        if appearance is not None:
+            visual[i] = visual_memory.visual_vector(appearance)
+        sound = audio_memory.descriptor_from(r)
+        if sound is not None:
+            acoustic[i] = audio_memory.audio_vector(sound)
+    # The sound block has the same scale as one block of a paired text and image record.
+    # Appending it preserves the input scaling of the text and image blocks.
+    return np.column_stack((normalize(np.column_stack((text, visual))), acoustic / np.sqrt(2)))
 
 
 def source_ref(record):

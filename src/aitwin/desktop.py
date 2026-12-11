@@ -10,7 +10,7 @@ from copy import deepcopy
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from . import capture
+from . import audio_memory, capture
 from .images import save_generated_png
 from .model import PersonalModel, generate_scene
 from .vault import Vault, VaultError
@@ -252,9 +252,11 @@ class Workspace(ttk.Frame):
         options = ttk.Menubutton(inputs, text="Local models ▾")
         menu = tk.Menu(options, tearoff=False)
         self.visual_capture = tk.BooleanVar(self, value=False)
+        self.audio_capture = tk.BooleanVar(self, value=False)
         menu.add_checkbutton(
             label="Encode spatial patterns for personal images", variable=self.visual_capture
         )
+        menu.add_checkbutton(label="Encode broad sound bands", variable=self.audio_capture)
         for modality, label in (
             ("image", "Visual classifier or caption model…"),
             ("audio", "Vosk folder…"),
@@ -297,10 +299,16 @@ class Workspace(ttk.Frame):
         ttk.Button(feature_bar, text="Clear features", command=self.clear_features).pack(
             side="right"
         )
+        self.remove_audio_button = ttk.Button(
+            feature_bar, text="Remove sound summary", command=self.remove_audio_memory
+        )
+        self.remove_audio_button.pack(side="right", padx=(0, 6))
         self.features = _text(pane, height=2, readonly=True)
         self.features.grid(row=9, sticky="ew")
+        self.audio_details = ttk.Label(pane, wraplength=660)
+        self.audio_details.grid(row=10, sticky="w")
         actions = ttk.Frame(pane)
-        actions.grid(row=10, sticky="w", pady=(8, 0))
+        actions.grid(row=11, sticky="w", pady=(8, 0))
         self.save_button = self._button(actions, "Save experience", self.save)
         self._button(actions, "Discard draft", self.discard)
 
@@ -429,12 +437,30 @@ class Workspace(ttk.Frame):
         self.baseline = self._form()
 
     def _show_features(self):
-        _display(self.features, json.dumps(self.base.get("features", {}), ensure_ascii=False))
+        values = self.base.get("features", {})
+        _display(self.features, json.dumps(values, ensure_ascii=False))
+        self.remove_audio_button.state(["!disabled" if "audio_memory" in values else "disabled"])
+        sound = audio_memory.descriptor_from(self.base)
+        if sound is None:
+            self.audio_details.configure(text="")
+            self.audio_details.grid_remove()
+        else:
+            self.audio_details.configure(
+                text=f"Sound energy  ·  {audio_memory.describe_audio(sound)}"
+            )
+            self.audio_details.grid()
 
     def clear_features(self):
         self.base["features"] = {}
         self._show_features()
         self.status.set("Features cleared from draft. Save to apply.")
+
+    def remove_audio_memory(self):
+        from .episodes import remove_audio_memory
+
+        self.base["features"] = remove_audio_memory(self.base.get("features", {}))
+        self._show_features()
+        self.status.set("Sound summary removed from draft. Save to apply.")
 
     def choose_model(self, modality):
         path = filedialog.askdirectory(parent=self, title=f"Local {modality} model folder")
@@ -471,7 +497,10 @@ class Workspace(ttk.Frame):
             try:
                 encoder = capture.encode_image if visual else capture.encode_audio
                 model = self.models["image" if visual else "audio"] or None
-                options = {"visual_memory": True} if visual and self.visual_capture.get() else {}
+                if visual:
+                    options = {"visual_memory": True} if self.visual_capture.get() else {}
+                else:
+                    options = {"audio_memory": True} if self.audio_capture.get() else {}
                 if source in ("image", "audio"):
                     draft = encoder(Path(path), model, **options)
                 else:

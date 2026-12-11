@@ -136,8 +136,8 @@ def _speech(folder):
     return KaldiRecognizer, Model(str(folder))
 
 
-def encode_audio(source, speech_model=None):
-    """Encode a short mono PCM16 WAV path or stream and optionally transcribe locally."""
+def encode_audio(source, speech_model=None, *, audio_memory=False):
+    """Encode a short mono PCM16 WAV with optional local transcript and band summary."""
     if isinstance(source, Path):
         source = str(source)
     with wave.open(source, "rb") as clip:
@@ -175,15 +175,28 @@ def encode_audio(source, speech_model=None):
         words = " ".join(part for part in parts if part)
         text = "Speech transcript: " + words if words else "Speech recognizer returned no words."
         encoder = "vosk:" + folder.name
+    if audio_memory:
+        from .audio_memory import encode_audio_memory
+
+        descriptor = encode_audio_memory(samples, rate)
+        if descriptor is not None:
+            features["audio_memory"] = descriptor
+            encoder += "+audio-memory-v1"
     return observation(text, modality="audio", features=features, encoder=encoder)
 
 
 def encode_episode(
-    image_source, audio_source, *, vision_model=None, speech_model=None, visual_memory=False
+    image_source,
+    audio_source,
+    *,
+    vision_model=None,
+    speech_model=None,
+    visual_memory=False,
+    audio_memory=False,
 ):
     """Combine an owner-paired frame and clip from one event into a single review draft."""
     visual = encode_image(image_source, vision_model, visual_memory=visual_memory)
-    audio = encode_audio(audio_source, speech_model)
+    audio = encode_audio(audio_source, speech_model, audio_memory=audio_memory)
     return observation(
         visual["description"] + "\n" + audio["description"],
         modality="episode",

@@ -61,19 +61,19 @@ def test_agency_uses_real_owner_transitions_and_shares_only_measurements(
 
     _script(
         monkeypatch,
-        "both",
+        correct[-8:],
         "changed",
         "changed",
         fix,
         "6",
         "no",
-        "both",
+        revoke[-8:],
         "same",
         "removed",
         change_permission,
         "7",
         "no",
-        "create",
+        "unsure",
         "unsure",
         "same",
         forget,
@@ -122,7 +122,7 @@ def test_agency_resumes_prediction_and_rating_without_inventing_elapsed_time(
         owner("edit", initial["targets"][0], "--description", "Sundial marker points east.")
         return "/pause"
 
-    _script(monkeypatch, "both", "changed", "changed", edit_and_pause)
+    _script(monkeypatch, initial["targets"][0][-8:], "changed", "changed", edit_and_pause)
     with pytest.raises(KeyboardInterrupt):
         runner.run(source, journal)
     trial = runner._session(journal)["trials"][0]
@@ -142,3 +142,37 @@ def test_agency_resumes_prediction_and_rating_without_inventing_elapsed_time(
     trials = runner._session(journal)["trials"]
     assert trials[0]["stage"] == "complete" and trials[0]["control_rating"] == 3
     assert all(row == {"stage": "complete", "skipped": True} for row in trials[1:])
+
+
+def test_agency_refuses_a_substituted_owner_vault(agency, tmp_path, monkeypatch):
+    runner, source, journal, initial, _ = agency
+    _script(
+        monkeypatch, "skip", "skip", initial["targets"][2][-8:], "removed", "removed", "/pause"
+    )
+    with pytest.raises(KeyboardInterrupt):
+        runner.run(source, journal)
+    with Vault.create(tmp_path / "unrelated.vault", PASSWORD) as other:
+        with pytest.raises(ValueError, match="original synthetic owner vault"):
+            runner.run(other, journal)
+    assert runner._session(journal)["trials"][2]["stage"] == "predicted"
+
+
+def test_completed_measurements_can_be_released_after_removing_the_owner_vault(
+    agency, tmp_path, monkeypatch
+):
+    runner, _, _, _, _ = agency
+    folder = tmp_path / "release-without-source"
+    runner.prepare(folder, PASSWORD)
+    source_path, journal_path = runner._paths(folder)
+    with (
+        Vault.open(source_path, PASSWORD) as source,
+        Vault.open(journal_path, PASSWORD) as journal,
+    ):
+        _script(monkeypatch, "skip", "skip", "skip")
+        runner.run(source, journal)
+    source_path.rename(tmp_path / "synthetic-source-removed.vault")
+    destination = tmp_path / "measurements.json"
+    monkeypatch.setattr(runner.getpass, "getpass", lambda _: PASSWORD)
+    _script(monkeypatch, "share")
+    assert runner.main(["release", str(folder), str(destination)]) == 0
+    assert all(row["skipped"] for row in json.loads(destination.read_text())["trials"])

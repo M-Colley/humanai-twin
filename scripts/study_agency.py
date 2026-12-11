@@ -4,6 +4,7 @@ import argparse
 import getpass
 import hashlib
 import json
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,7 @@ _CONTEXT = "reviewing exhibit evidence"
 _PURPOSES = ("recall", "create")
 _EFFECTS = ("same", "changed", "removed")
 _PREDICTIONS = (*_EFFECTS, "unsure")
+_SETUP_NOTE = "Synthetic agency study setup record. Keep it during the study."
 
 
 @dataclass(frozen=True)
@@ -68,10 +70,11 @@ def prepare(folder, password):
         for task in _TASKS:
             paired = (task.original, f"{task.cue} appears on the companion display card.")
             items.extend(observation(text, uses=_PURPOSES) for text in paired)
-        ids = source.add_many(items)
+        binding, *ids = source.add_many([observation(_SETUP_NOTE), *items])
         journal.add(
             {
                 "protocol": _PROTOCOL,
+                "source_binding": binding,
                 "targets": ids[::2],
                 "companions": ids[1::2],
                 "trials": [None] * len(_TASKS),
@@ -101,6 +104,16 @@ def _choice(prompt, options):
         if answer in options:
             return answer
         print("Choose a listed option or enter /pause.")
+
+
+def _identify_source():
+    while True:
+        reply = input("Last eight characters of the target ID [unsure/skip]: ").strip().lower()
+        if reply == "/pause":
+            raise KeyboardInterrupt
+        if reply in ("unsure", "skip") or re.fullmatch(r"[0-9a-f]{8}", reply):
+            return reply
+        print("Enter the eight characters from the evidence or choose unsure or skip.")
 
 
 def _digest(value):
@@ -143,6 +156,12 @@ def _skipped():
 def run(source, journal):
     """Let participants perform each operation in the install's ordinary owner interface."""
     state = _session(journal)
+    try:
+        binding = source.get(state["source_binding"])
+    except KeyError:
+        raise ValueError("Open the original synthetic owner vault for this study.") from None
+    if binding["description"] != _SETUP_NOTE or binding["uses"] != []:
+        raise ValueError("Restore the synthetic study setup record before continuing.")
     for index, task in enumerate(_TASKS):
         trial = state["trials"][index]
         if trial and trial["stage"] == "complete":
@@ -168,11 +187,7 @@ def run(source, journal):
                 _choice("Enter skip or /pause: ", {"skip"})
                 state = _write_trial(journal, state, index, _skipped())
                 continue
-            marker = _choice(
-                "Was the target in the recall brief, the creation brief, both, or neither? "
-                "[recall/create/both/neither/skip]: ",
-                {"recall", "create", "both", "neither", "skip"},
-            )
+            marker = _identify_source()
             if marker == "skip":
                 state = _write_trial(journal, state, index, _skipped())
                 continue
@@ -187,7 +202,7 @@ def run(source, journal):
                 "stage": "predicted",
                 "expected_record_digest": _digest(_expected_record(task, row)),
                 "other_records_digest": others,
-                "source_identified": marker == "both",
+                "source_identified": marker == target[-8:],
                 "predictions": predictions,
             }
             with source.guard_revision(revision):
@@ -340,12 +355,14 @@ def main(argv=None):
             prepare(args.folder, password)
         else:
             source_path, journal_path = _paths(args.folder)
-            if source_path.samefile(journal_path):
-                raise ValueError("The agency owner vault and study journal must be separate.")
             with Vault.open(journal_path, password) as journal:
                 if args.command == "release":
                     release(journal, args.destination)
                 else:
+                    if source_path.samefile(journal_path):
+                        raise ValueError(
+                            "The agency owner vault and study journal must be separate."
+                        )
                     with Vault.open(source_path, password) as source:
                         run(source, journal)
     except (KeyboardInterrupt, EOFError):

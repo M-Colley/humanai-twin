@@ -19,7 +19,7 @@ uv run --locked aitwin --vault agency-session/agency-owner.vault journey Sundial
 uv run --locked aitwin --vault agency-session/agency-owner.vault journey Sundial --context "reviewing exhibit evidence" --purpose create
 ```
 
-Report where the target appeared. Predict whether it will stay the same, change, or disappear from each brief. Use `unsure` for a prediction you cannot make. Then perform the requested action in the owner vault. For a command-line rehearsal, substitute the identifier from each task. Select one owner interface and keep it fixed during a participant session.
+Find the target description in the evidence and enter the last eight characters of its identifier. The journal records whether you found the correct source. Predict whether it will stay the same, change, or disappear from each brief. Use `unsure` for a prediction you cannot make. Then perform the requested action in the owner vault. For a command-line rehearsal, substitute the identifier from each task. Select one interface for the edits and keep it fixed during a participant session.
 
 ```sh
 uv run --locked aitwin --vault agency-session/agency-owner.vault edit TARGET_ID --description "Sundial marker points east."
@@ -27,7 +27,7 @@ uv run --locked aitwin --vault agency-session/agency-owner.vault edit TARGET_ID 
 uv run --locked aitwin --vault agency-session/agency-owner.vault forget TARGET_ID
 ```
 
-Enter `check` after the action. The runner repeats the cue against one authenticated snapshot using both purposes. It reports the target's observable effect and checks that the requested change occurred. Answer the control and disclosure questions, or skip either item. `/pause` preserves completed stages. Reopen the same folder with `run` to continue. If you pause or exit during an operation, the runner leaves that operation's elapsed time blank. Keep study folders private.
+Enter `check` after the action. The runner measures the time from saving the prediction to receiving `check`. This includes switching interfaces and checking the result. The runner repeats the cue against one authenticated snapshot using both purposes. It reports the target's observable effect and checks that the requested change occurred. Answer the control and disclosure questions, or skip either item. `/pause` preserves completed stages. Reopen the same folder with `run` to continue. If you pause or exit during an operation, the runner leaves that operation's elapsed time blank. Keep study folders private.
 
 ## Share structured measurements
 
@@ -37,7 +37,7 @@ The participant can review the exact packet before approving its export. The pac
 uv run --locked python scripts/study_agency.py release agency-session agency-measurements.json
 ```
 
-Report the number of presented, skipped, and completed operations. Report prediction accuracy separately for recall and creation, with uncertain and missing predictions counted separately. Keep the three operations separate when reporting completion time or control ratings. The fixed order serves as a pilot for this task sequence. The 1 to 7 control item still requires validation, and participant-reported disclosure describes the participant's expectation.
+Report the number of presented, skipped, and completed operations. Report prediction accuracy separately for recall and creation, with uncertain and missing predictions counted separately. Keep the three operations separate when reporting time to check or control ratings. The fixed order serves as a pilot for this task sequence. The 1 to 7 control item still requires validation, and participant-reported disclosure describes the participant's expectation.
 
 The automated rehearsal issues ordinary `aitwin edit` and `aitwin forget` commands against the synthetic vault. It verifies each permission transition, unchanged companion records, pause and resume, missing values, and participant approval of the exported fields.
 

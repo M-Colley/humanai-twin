@@ -127,6 +127,40 @@ def native_window(fixture):
     )
 
 
+def seek_diagnostic(fixture):
+    """Compare decoder histories for one packet from the pinned public recording."""
+    from projectaria_tools.core.data_provider import create_vrs_data_provider
+
+    target = 8
+    orders = {"cold": [target], "primed": [0, 2, target], "sequential": list(range(target + 1))}
+    decoded = {}
+    for label, order in orders.items():
+        provider = create_vrs_data_provider(str(fixture.resolve()))
+        assert provider is not None
+        mic = provider.get_stream_id_from_label("mic")
+        assert mic is not None and provider.get_num_data(mic) > target
+        for index in order:
+            chunk, metadata = provider.get_audio_data_by_index(mic, index)
+        pcm = np.asarray(chunk.data, dtype=np.int64)
+        times = np.asarray(metadata.capture_timestamps_ns, dtype=np.int64)
+        assert pcm.shape == (2560,) and times.shape == (320,) and chunk.max_amplitude == 32767
+        assert not metadata.audio_muted and np.all(np.diff(times) > 0)
+        decoded[label] = pcm, times
+
+    comparisons = {}
+    for left, right in (("cold", "primed"), ("cold", "sequential"), ("primed", "sequential")):
+        left_pcm, left_times = decoded[left]
+        right_pcm, right_times = decoded[right]
+        assert np.array_equal(left_times, right_times), "Read order changed capture timestamps."
+        delta = left_pcm - right_pcm
+        comparisons[f"{left}_vs_{right}"] = {
+            "pcm_values_changed": int(np.count_nonzero(delta)),
+            "max_absolute_delta_pcm16": int(np.abs(delta).max()),
+            "rms_delta_pcm16": float(np.sqrt(np.mean(np.square(delta)))),
+        }
+    return {"packet_index": target, "read_orders": orders, "comparisons": comparisons}
+
+
 def cli_review(vault, fixture, window, *, answers, uses, anchor=ANCHOR, summary=True):
     whole, fraction = divmod(window["rgb_offset_ns"], NS)
     command = [
@@ -313,6 +347,7 @@ def main():
         },
         "fixture_sha256": FIXTURE_SHA256,
         "native_window": window,
+        "seek_diagnostic": seek_diagnostic(args.fixture),
         "checks": checks,
     }
     receipt = json.dumps(report, indent=2)

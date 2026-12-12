@@ -112,6 +112,7 @@ class FieldSetupPanel(ttk.Frame):
         self._mode_disabled["audio"].append(visual_button)
         self._mode_disabled["image"].append(audio_button)
         self.bystander, _ = self._check(options, "Public stop control", default=True)
+        self.gaze_memory, self.gaze_memory_button = self._check(options, "Gaze appearance")
 
         buttons = ttk.Frame(self)
         buttons.grid(row=6, sticky="w", pady=(8, 0))
@@ -250,6 +251,12 @@ class FieldSetupPanel(ttk.Frame):
             else:
                 pane.grid_remove()
         mode = self._mode()
+        if changed and changed[0] == str(self.source):
+            self.gaze_memory.set(False)
+        if source == LOCAL:
+            self.gaze_memory_button.pack_forget()
+        else:
+            self.gaze_memory_button.pack(side="left", padx=(0, 8))
         hint = {
             LOCAL: (
                 "Only the selected camera will activate."
@@ -362,6 +369,8 @@ class FieldSetupPanel(ttk.Frame):
             arguments.append("--audio-memory")
         if self.visual_memory.get() and mode != "audio":
             arguments.append("--visual-memory")
+        if source != LOCAL and self.gaze_memory.get():
+            arguments.append("--aria-gaze-memory")
         return self._parser.parse_args(arguments)
 
     @staticmethod

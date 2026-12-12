@@ -610,6 +610,30 @@ def test_device_previews_use_bounded_synthetic_media(participant, monkeypatch):
     assert len(ui.vault.records()) == 1
 
 
+def test_library_removes_wearer_gaze_appearance_without_clearing_other_evidence(participant):
+    from aitwin.visual_memory import GAZE_VISUAL_MEMORY, encode_visual
+
+    ui = participant.session
+    full = encode_visual(Image.new("RGB", (8, 8), "green"))
+    gaze = encode_visual(Image.new("RGB", (8, 8), "blue"))
+    identifier = ui.vault.add(
+        desktop.capture.observation(
+            "Forest clearing",
+            uses=["recall"],
+            features={"visual_memory": full, GAZE_VISUAL_MEMORY: gaze},
+        )
+    )
+    ui._review_record(identifier)
+    assert "blue" in ui.audio_details.cget("text").lower()
+    assert GAZE_VISUAL_MEMORY not in ui.features.get("1.0", "end")
+    ui.remove_gaze_button.invoke()
+    assert not ui.audio_details.cget("text")
+    assert ui.vault.get(identifier)["features"][GAZE_VISUAL_MEMORY] == gaze
+    ui.save()
+    assert ui.vault.get(identifier)["features"] == {"visual_memory": full}
+    assert ui.vault.get(identifier)["uses"] == ["recall"]
+
+
 def test_file_preview_model_selection_and_cancel(participant, tmp_path, monkeypatch):
     ui = participant.session
     image = tmp_path / "local.png"

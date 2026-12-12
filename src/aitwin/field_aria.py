@@ -17,6 +17,7 @@ from . import aria, capture
 from .episodes import ReviewSkipped, ReviewSplit
 from .replay_policy import overlaps_block
 from .vault import ReplayOverlapError
+from .visual_memory import GAZE_VISUAL_MEMORY
 
 if TYPE_CHECKING:
     from .aria_clock import ClockAlignment
@@ -38,6 +39,7 @@ class AriaSource:
     alignment: ClockAlignment | None = None
     replay_stamp: tuple[tuple[int, int, int, int, int | None], ...] | None = None
     replay_blocks: tuple[tuple[int, int], ...] = ()
+    gaze_memory: bool = False
 
 
 def add_arguments(parser):
@@ -53,6 +55,9 @@ def add_arguments(parser):
         "--aria-rate", type=int, help="microphone sample rate in the selected profile"
     )
     parser.add_argument("--aria-replay-speed", type=float, choices=(0, 1))
+    parser.add_argument(
+        "--aria-gaze-memory", action="store_true", help="propose appearance around Aria gaze"
+    )
     clock = parser.add_mutually_exclusive_group()
     clock.add_argument("--aria-first-frame-at", help="known wall time with UTC offset")
     clock.add_argument(
@@ -77,7 +82,8 @@ def source_from_args(args):
         "aria_clock_alignment",
     )
     configured = tuple(getattr(args, name, None) for name in names)
-    if all(value is None for value in configured):
+    gaze_memory = getattr(args, "aria_gaze_memory", False)
+    if not gaze_memory and all(value is None for value in configured):
         return None
     replay, serial, profile, cert, channel, rate, speed, origin, device_ns, clock_path = (
         configured
@@ -140,6 +146,7 @@ def source_from_args(args):
         anchor,
         device_ns,
         alignment,
+        gaze_memory=gaze_memory,
     )
 
 
@@ -184,6 +191,7 @@ def _encode_pair(plan, pair, occurred_at, first_ns):
 def sample_slots(plan, emit, stop):
     """Select device-time slots and send only encoded observations to the supervisor."""
     from .aria_buffer import CallbackBuffer
+    from .aria_gaze import CallbackGaze
     from .aria_stream import open_source
 
     source = plan.aria
@@ -198,6 +206,7 @@ def sample_slots(plan, emit, stop):
         return "participant stopped"
     require_replay_source(source)
     buffer = CallbackBuffer(clip_seconds=plan.clip, channel=source.channel, rate=source.rate)
+    gaze = CallbackGaze(plan.clip) if source.gaze_memory else None
     try:
         with open_source(
             source,
@@ -205,16 +214,21 @@ def sample_slots(plan, emit, stop):
             on_audio=buffer.on_audio,
             stop=stop,
             status=lambda state: emit(("aria_status", state)),
+            gaze=gaze,
         ) as stream:
             try:
-                return _consume(plan, emit, stop, stream, buffer)
+                return _consume(plan, emit, stop, stream, buffer, gaze=gaze)
             finally:
                 buffer.close()
+                if gaze is not None:
+                    gaze.close()
     finally:
         buffer.close()
+        if gaze is not None:
+            gaze.close()
 
 
-def _consume(plan, emit, stop, stream, buffer):
+def _consume(plan, emit, stop, stream, buffer, *, gaze=None):
     source = plan.aria
     start = time.perf_counter()
     stop_at = start + plan.duration
@@ -280,7 +294,14 @@ def _consume(plan, emit, stop, stream, buffer):
                 emit(("slot", index, {"status": "missed", "reason": reason}))
                 return reason
             occurred_at, timing_features = estimate.occurred_at, estimate.features()
+        descriptor = None
+        if gaze is not None:
+            descriptor = gaze.describe(pair.rgb, pair.rgb_ns, pair.audio_last_ns, stop, stop_at)
+        if stop.is_set():
+            break
         draft = _encode_pair(plan, pair, occurred_at, first_ns)
+        if descriptor is not None:
+            draft["features"][GAZE_VISUAL_MEMORY] = descriptor
         draft["features"].update(timing_features)
         if stop.is_set():
             break

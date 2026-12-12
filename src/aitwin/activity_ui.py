@@ -16,7 +16,7 @@ from .images import save_generated_png
 from .journey import export, image_prompt
 from .preferences import comparison, context_name, reset_preferences
 from .sensory_cue_ui import MediaCuePicker
-from .visual_memory import creation_sources, descriptor_from, render_visual
+from .visual_memory import appearance_from, creation_sources, render_visual
 from .workflow import LiveTwin
 
 _SIZE = 512
@@ -35,10 +35,10 @@ def _generation_input(twin, brief):
     selection = creation_sources(selected, ids, brief["weights"])
     records = []
     for record, _ in selection:
-        descriptor = descriptor_from(record)
+        descriptor, feature = appearance_from(record)
         features = {}
         if descriptor is not None:
-            features["visual_memory"] = {
+            features[feature] = {
                 key: descriptor[key] for key in ("version", "colors", "spectrum", "trend")
             }
         records.append(
@@ -337,6 +337,9 @@ class ActivityPanel(ttk.Frame):
                         f"{gap} s {direction} {event['anchor_id']}: "
                         f"{neighbor['description']} [{neighbor['id']}]"
                     )
+        for evidence in result["evidence"]:
+            if scope := evidence.get("appearance_scope"):
+                lines.append(f"{scope.capitalize()} [{evidence['id']}]")
         for hit in result["ranking"]:
             scores = hit.get("cue_similarity", {})
             if scores:
@@ -358,6 +361,8 @@ class ActivityPanel(ttk.Frame):
             label = f"{item['description'][:170]}\n{item['occurred_at']}\n{uid}"
             if item.get("sound"):
                 label = f"{label}\n{item['sound']}"
+            if item.get("appearance_scope"):
+                label = f"{label}\n{item['appearance']}"
             image = None
             if create and item["visual"]:
                 image, _ = render_visual([twin.records[uid]], [uid], size=84)

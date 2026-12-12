@@ -14,11 +14,13 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .aria_gaze import LOOKAHEAD_NS, RecordedGaze
 from .aria_range import coverage_microseconds, replay_key
 from .capture import MAX_PIXELS, USES, encode_episode, encode_image
 from .episodes import ReviewSkipped, ReviewSplit, review
 from .replay_policy import overlaps_block
 from .vault import ReplayOverlapError
+from .visual_memory import GAZE_VISUAL_MEMORY
 
 _SOURCE_DOMAIN = b"aitwin/aria-vrs/device-clock/v1\x00"
 _SOURCE_CHANGED = (
@@ -189,6 +191,7 @@ def frame_drafts(
     audio_channel=0,
     speech_model=None,
     audio_memory=False,
+    gaze_memory=False,
     _alignment=None,
     _replay_blocks=(),
 ):
@@ -230,6 +233,7 @@ def frame_drafts(
     if stream is None or provider.get_num_data(stream) < 1:
         raise ValueError("The recording needs a nonempty camera-rgb stream.")
     mic = _Microphone(provider, device_time, after, audio_channel) if audio_seconds else None
+    gaze = RecordedGaze(provider, device_time, after) if gaze_memory else None
     first = provider.get_first_time_ns(stream, device_time)
     last = provider.get_last_time_ns(stream, device_time)
     step = round(interval_seconds * 1_000_000_000)
@@ -244,7 +248,8 @@ def frame_drafts(
         delta = actual - first
         target = actual + step
         clip, coverage = mic.clip(actual, audio_seconds, first) if mic else (None, {})
-        if overlaps_block(_replay_blocks, delta, coverage.get("audio_last_offset_ns", delta)):
+        source_end = coverage.get("audio_last_offset_ns", delta)
+        if overlaps_block(_replay_blocks, delta, source_end):
             if clip is not None:
                 clip.close()
             del image, metadata
@@ -270,10 +275,17 @@ def frame_drafts(
                     visual_memory=visual_memory,
                     audio_memory=audio_memory,
                 )
+            if gaze is not None:
+                gaze_end = actual + min(step - 1, LOOKAHEAD_NS)
+                if not overlaps_block(_replay_blocks, delta, gaze_end - first):
+                    descriptor = gaze.describe(pixels, actual, gaze_end)
+                    if descriptor is not None:
+                        draft["features"][GAZE_VISUAL_MEMORY] = descriptor
+                        source_end = max(source_end, gaze_end - first)
         if _alignment is None:
             occurred_at = origin + timedelta(microseconds=delta // 1000)
         else:
-            estimate = _alignment.estimate(delta, coverage.get("audio_last_offset_ns", delta))
+            estimate = _alignment.estimate(delta, source_end)
             occurred_at = estimate.occurred_at
             coverage.update(estimate.features())
         draft["features"].update(coverage)
@@ -332,6 +344,11 @@ def add_arguments(parser):
         "--visual-memory", action="store_true", help="propose a compact appearance descriptor"
     )
     parser.add_argument(
+        "--gaze-memory",
+        action="store_true",
+        help="propose appearance around an on-device Gen 2 gaze estimate if available",
+    )
+    parser.add_argument(
         "--use",
         action="append",
         choices=USES,
@@ -388,6 +405,9 @@ def review_import(args, vault):
         alignment.require_source(identity)
     capture_slots, slots_by_rgb = {}, {}
     counts = {"added": 0, "already_present": 0, "overlap_skipped": 0, "replay_blocked": 0}
+    gaze_memory = getattr(args, "gaze_memory", False)
+    if gaze_memory:
+        counts["gaze_proposed"] = 0
     drafts = frame_drafts(
         source,
         first_frame_at=args.first_frame_at,
@@ -400,6 +420,7 @@ def review_import(args, vault):
         audio_channel=args.audio_channel,
         speech_model=args.speech_model,
         audio_memory=args.audio_memory,
+        gaze_memory=gaze_memory,
         _alignment=alignment,
         _replay_blocks=blocks,
     )
@@ -426,6 +447,11 @@ def review_import(args, vault):
                 or rgb <= previous_rgb
             ):
                 raise ValueError("The recording returned inconsistent Aria capture offsets.")
+            if gaze_memory and GAZE_VISUAL_MEMORY in features:
+                end = max(
+                    end, rgb + min(round(args.interval_seconds * 1_000_000_000) - 1, LOOKAHEAD_NS)
+                )
+                counts["gaze_proposed"] += 1
             capture_slots[slot] = (rgb, end)
             slots_by_rgb[rgb] = slot
             previous_rgb = rgb
@@ -473,6 +499,9 @@ def review_import(args, vault):
             counts["overlap_skipped"] += 1
             return ReviewSkipped(
                 "This sample crosses a previously approved Aria range. Use a shorter or disabled "
+                "audio window, turn off gaze sampling, or use a later offset to review unused material."
+                if gaze_memory
+                else "This sample crosses a previously approved Aria range. Use a shorter or disabled "
                 "audio window, or a later offset, to review unused material."
             )
         if not created:

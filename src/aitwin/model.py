@@ -16,7 +16,7 @@ from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
 from .history import is_preference_event
 from .images import save_generated_png
 from .semantic import DocumentEmbeddings, MiniLMEncoder, document_text
-from .sensory_cue import _VECTORS, SensoryCue, _snapshot_descriptors, _strength
+from .sensory_cue import SensoryCue, _snapshot_descriptors, _snapshot_vector, _strength
 
 _IGNORED = ENGLISH_STOP_WORDS | {
     "generate",
@@ -98,11 +98,8 @@ class _Index:
         if descriptors is None:
             return None
         vector = descriptors.get(channel)
-        if isinstance(vector, dict):
-            try:
-                vector = _VECTORS[channel](vector)
-            except ValueError:
-                vector = None
+        if isinstance(vector, (dict, tuple)):
+            vector = _snapshot_vector(channel, vector)
             descriptors[channel] = vector
         return vector
 

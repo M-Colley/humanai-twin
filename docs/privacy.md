@@ -21,6 +21,8 @@ During a live desktop session, an owner can mark a reaction on the private scree
 
 An image or sound search cue becomes an in-memory summary. The vault supplies the approved observations for matching. Clearing the cue or locking the desktop releases the summary. The source file stays at its original location. [Image and sound cues](sensory-cues.md)
 
+An optional Aria gaze estimate and RGB frame can produce color and texture statistics of the estimated gaze region. The application keeps the estimate and crop in memory during encoding. Approval can retain the statistics alongside whole-frame features. The owner can remove the gaze region independently in review or after saving it. The original recording stays at its source. [Gaze-guided appearance](gaze-memory.md)
+
 ## Copy a vault under a new passphrase
 
 Use the desktop action **Copy with a new passphrase** or run the following command. Open your current vault, then enter and repeat the passphrase for the new file. Choose a different passphrase when replacing an exposed one.

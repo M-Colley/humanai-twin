@@ -102,6 +102,9 @@ jobs:
           curl --fail --silent --show-error --location --retry 3 --output "$gen2_fixture" "$gen2_url"
           uv run --no-sync python scripts/verify_aria_callbacks.py --fixture "$gen2_fixture"
           AITWIN_ARIA_CALLBACK_VRS="$gen2_fixture" xvfb-run -a uv run --no-sync pytest -q tests/test_desktop_field_native.py
+      - name: Verify native gaze-guided appearance and replay withdrawal
+        run: |
+          uv run --no-sync python scripts/verify_aria_gaze.py --fixture "$RUNNER_TEMP/aria_gen2_unit_test_sequence_with_bluetooth.vrs"
 
   pretrained:
     runs-on: ubuntu-latest

@@ -678,7 +678,8 @@ def replay_plan(plan, replay_identity, blocks):
 def public_sensor_mode(plan):
     if plan.aria is None:
         return plan.mode
-    return "aria_replay" if plan.aria.replay is not None else "aria"
+    mode = "aria_replay" if plan.aria.replay is not None else "aria"
+    return mode + "_gaze" if plan.aria.gaze_memory else mode
 
 
 def review_session(args, vault):
@@ -710,6 +711,10 @@ def _run_session(args, vault, plan, count, control=None):
             )
             print(
                 "HumanAI receives RGB and microphone callbacks. Confirm consent for the sensors in this profile."
+            )
+        if plan.aria.gaze_memory:
+            print(
+                "The session also uses eye gaze estimates to propose appearance near where the wearer looked."
             )
     elif plan.mode != "audio":
         print(f"Camera {plan.camera} will be active during the session.")

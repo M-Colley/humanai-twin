@@ -2,8 +2,10 @@ import gc
 from copy import deepcopy
 
 import pytest
+from PIL import Image
 
 from aitwin import capture
+from aitwin.visual_memory import GAZE_VISUAL_MEMORY, encode_visual
 
 tk = pytest.importorskip("tkinter")
 field_review_ui = pytest.importorskip("aitwin.field_review_ui")
@@ -111,6 +113,37 @@ def test_split_carries_current_permissions_and_redaction(review):
     assert reviewed["uses"] == ["create"]
     assert reviewed["features"] == capture.capture_timing(draft["features"])
     assert panel.split_sample.get() == "" and _contents(panel.source) == ""
+
+
+def test_gaze_region_summary_and_selective_removal_in_field_review(review):
+    panel, _, decisions = review
+    draft = _draft()
+    draft["features"][GAZE_VISUAL_MEMORY] = encode_visual(Image.new("RGB", (8, 8), "blue"))
+    glance_checks = []
+
+    def disclose(render):
+        glance_checks.append(True)
+        render()
+        return True
+
+    panel.present(draft, disclose=disclose)
+    assert "Wearer gaze region appearance" in panel.sound.cget("text")
+    assert "blue" in panel.sound.cget("text").lower()
+    assert GAZE_VISUAL_MEMORY not in _contents(panel.features)
+    panel.remove_gaze_button.invoke()
+    assert glance_checks == [True]
+    assert "Wearer gaze region appearance" not in panel.sound.cget("text")
+    assert "160 to 320 Hz" in panel.sound.cget("text")
+    assert panel.remove_gaze_button.instate(["disabled"])
+    panel.save_button.invoke()
+
+    [(action, saved)] = decisions
+    assert action == "save" and saved["uses"] == []
+    assert GAZE_VISUAL_MEMORY in draft["features"]
+    assert GAZE_VISUAL_MEMORY not in saved["features"]
+    assert saved["features"]["audio_memory"] == draft["features"]["audio_memory"]
+    assert saved["features"]["aria_coverage_us"] == draft["features"]["aria_coverage_us"]
+    assert not panel.sound.cget("text")
 
 
 def test_veto_clears_private_state_and_disables_all_decisions(review):

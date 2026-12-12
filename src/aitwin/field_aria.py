@@ -302,7 +302,14 @@ def prepare_replay(source, vault):
         return None
     if vault.format_version < 2:
         raise ValueError("Aria replay needs a version 2 vault. Use migrate to make a copy first.")
-    identity, stamp = aria._source_identity(source.replay)
+    return identify_replay(source)
+
+
+def identify_replay(source, *, check=None):
+    """Authenticate the local source without accessing the owner's vault."""
+    if source is None or source.replay is None:
+        return None
+    identity, stamp = aria._source_identity(source.replay, check=check)
     if source.alignment is not None:
         source.alignment.require_source(identity)
     return identity, stamp
@@ -313,7 +320,7 @@ def require_replay_source(source):
         aria._require_same_source(source.replay, source.replay_stamp)
 
 
-def review_options(source, vault, report, replay_identity, *, grouped=False):
+def review_options(source, vault, report, replay_identity, *, grouped=False, notify=print):
     """Prepare and save the selected capture span through Aria review."""
     slots = report["slots"]
     by_offset = {
@@ -369,8 +376,8 @@ def review_options(source, vault, report, replay_identity, *, grouped=False):
                     tuple(sorted(cuts)), "This episode crosses previously approved Aria ranges."
                 )
             return ReviewSkipped("The clip crosses a previously approved Aria range.")
-        if not stored:
-            print(f"Earlier approval for this range is stored at {uid}.")
+        if not stored and notify is not None:
+            notify(f"Earlier approval for this range is stored at {uid}.")
         return uid
 
     options = {"save": save, "prepare": prepare if source.alignment is not None else None}

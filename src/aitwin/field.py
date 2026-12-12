@@ -371,12 +371,15 @@ def _join_aria(process, receiver, report, timeout):
     process.join(max(0.0, deadline - time.perf_counter()))
 
 
-def _collect_attempt(plan, worker, progress, vetoed, window=None):
+def _collect_attempt(plan, worker, progress, vetoed, window=None, *, stopped=None):
     offsets = plan.offsets()
     report = _capture_report(offsets)
     drafts = []
     if vetoed is not None and vetoed():
         _retract(report)
+        return drafts, report, None
+    if stopped is not None and stopped():
+        report["reason"] = "participant stopped"
         return drafts, report, None
     context = mp.get_context("spawn")
     receiver, sender = context.Pipe(duplex=False)
@@ -399,6 +402,9 @@ def _collect_attempt(plan, worker, progress, vetoed, window=None):
         while True:
             if vetoed is not None and vetoed():
                 break
+            if stopped is not None and stopped():
+                report["reason"] = "participant stopped"
+                break
             try:
                 event = receiver.recv() if receiver.poll(0.05) else None
             except (EOFError, OSError):
@@ -406,6 +412,11 @@ def _collect_attempt(plan, worker, progress, vetoed, window=None):
                 break
             if event is not None:
                 kind = event[0]
+                if kind == "aria_status":
+                    report["aria_source_status"] = event[1]
+                if stopped is not None and stopped():
+                    report["reason"] = "participant stopped"
+                    break
                 if kind == "ready":
                     deadline = event[1] + plan.duration + 0.25
                     report["ready"] = True
@@ -415,9 +426,7 @@ def _collect_attempt(plan, worker, progress, vetoed, window=None):
                     report["reason"] = event[1]
                     failure = event[2] if len(event) > 2 else None
                     break
-                elif kind == "aria_status":
-                    report["aria_source_status"] = event[1]
-                else:
+                elif kind != "aria_status":
                     _, index, timing, *payload = event
                     report["slots"][index].update(timing)
                     drafts.extend(payload)
@@ -484,10 +493,10 @@ def _collect_attempt(plan, worker, progress, vetoed, window=None):
     return drafts, report, failure
 
 
-def collect(plan, *, worker=_worker, progress=None, vetoed=None, reconnect=None):
+def collect(plan, *, worker=_worker, progress=None, vetoed=None, reconnect=None, stopped=None):
     """Collect drafts in memory, with owner-confirmed recovery on the original clock."""
     if not plan.recover:
-        drafts, report, _ = _collect_attempt(plan, worker, progress, vetoed)
+        drafts, report, _ = _collect_attempt(plan, worker, progress, vetoed, stopped=stopped)
         return drafts, report
     if reconnect is None:
         raise ValueError("Device recovery requires a reconnection prompt.")
@@ -501,7 +510,9 @@ def collect(plan, *, worker=_worker, progress=None, vetoed=None, reconnect=None)
     first_slot = 0
     while first_slot < len(offsets):
         window = CaptureWindow(start, origin, first_slot)
-        pending, result, failure = _collect_attempt(plan, worker, progress, vetoed, window)
+        pending, result, failure = _collect_attempt(
+            plan, worker, progress, vetoed, window, stopped=stopped
+        )
         drafts.extend(pending)
         for index, slot in enumerate(result["slots"]):
             if slot["status"] != "unattempted":
@@ -518,13 +529,20 @@ def collect(plan, *, worker=_worker, progress=None, vetoed=None, reconnect=None)
         )
         if result["reason"] == "bystander veto" or not failure:
             break
+        if stopped is not None and stopped():
+            report["reason"] = "participant stopped"
+            break
         if start + offsets[-1] <= time.perf_counter():
             break
         try:
             if vetoed is not None and vetoed():
                 break
             if not reconnect(failure):
-                report["reason"] = "reconnection declined"
+                report["reason"] = (
+                    "participant stopped"
+                    if stopped is not None and stopped()
+                    else "reconnection declined"
+                )
                 break
         except (EOFError, KeyboardInterrupt):
             report["reason"] = "participant stopped"
@@ -594,7 +612,8 @@ def add_arguments(parser):
     field_aria.add_arguments(parser)
 
 
-def review_session(args, vault):
+def session_plan(args):
+    """Validate a session specification shared by the desktop and command line."""
     if args.episode_text_model is not None and not args.episodes:
         raise ValueError("--episode-text-model requires --episodes.")
     plan = SessionPlan(
@@ -611,14 +630,29 @@ def review_session(args, vault):
         audio_memory=args.audio_memory,
         aria=field_aria.source_from_args(args),
     )
+    plan.offsets()
+    return plan
+
+
+def replay_plan(plan, replay_identity, blocks):
+    """Attach the source stamp and authorized replay policy to the capture worker's plan."""
+    _, stamp = replay_identity
+    return replace(plan, aria=replace(plan.aria, replay_stamp=stamp, replay_blocks=blocks))
+
+
+def public_sensor_mode(plan):
+    if plan.aria is None:
+        return plan.mode
+    return "aria_replay" if plan.aria.replay is not None else "aria"
+
+
+def review_session(args, vault):
+    plan = session_plan(args)
     count = len(plan.offsets())
     if getattr(args, "bystander_control", False):
         from .field_control import BystanderControl, FieldVeto
 
-        mode = plan.mode
-        if plan.aria is not None:
-            mode = "aria_replay" if plan.aria.replay is not None else "aria"
-        with BystanderControl(mode=mode) as control:
+        with BystanderControl(mode=public_sensor_mode(plan)) as control:
             try:
                 control.set_phase("ready")
                 return _run_session(args, vault, plan, count, control)
@@ -660,11 +694,8 @@ def _run_session(args, vault, plan, count, control=None):
         return {"reason": "start declined", "saved_ids": []}
     replay_identity = field_aria.prepare_replay(plan.aria, vault) if plan.aria else None
     if replay_identity is not None:
-        identity, stamp = replay_identity
-        source = replace(
-            plan.aria, replay_stamp=stamp, replay_blocks=vault.replay_block_ranges(identity.hex())
-        )
-        plan = replace(plan, aria=source)
+        identity, _ = replay_identity
+        plan = replay_plan(plan, replay_identity, vault.replay_block_ranges(identity.hex()))
     options = {}
     if plan.recover:
         options["reconnect"] = lambda failure: _confirm_reconnection(plan, failure, control)

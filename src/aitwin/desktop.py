@@ -17,6 +17,7 @@ from .model import PersonalModel, generate_scene
 from .vault import Vault, VaultError, _same_snapshot
 
 LIBRARY_PAGE_SIZE = 100
+_FIELD_RETIRING = "Stopping the field session and releasing its devices."
 
 
 def _text(parent, *, height, readonly=False):
@@ -77,6 +78,8 @@ class Desktop:
         self.root = root
         self.path = tk.StringVar(root, value=str(Path(path).expanduser()))
         self.password = tk.StringVar(root)
+        self.field_alert = tk.StringVar(root)
+        self._retired_field_job = None
         self.session = None
         self.gate = None
         root.title("AI Twin")
@@ -114,6 +117,9 @@ class Desktop:
             ttk.Button(
                 buttons, text=text, command=_action(panel, lambda c=create: self.unlock(c))
             ).pack(side="left", padx=(0, 6))
+        ttk.Label(panel, textvariable=self.field_alert, wraplength=530).grid(
+            row=6, column=0, columnspan=2, sticky="w"
+        )
         entry.bind("<Return>", lambda _: _action(panel, lambda: self.unlock(False))())
         entry.focus_set()
 
@@ -145,13 +151,39 @@ class Desktop:
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         vault = (Vault.create if create else Vault.open)(path, password)
         try:
-            self.session = Workspace(self.root, vault, path, self.lock)
+            self.session = Workspace(
+                self.root, vault, path, self.lock, self._reserve_field, self._retire_field
+            )
         except BaseException:
             vault.close()
             raise
         self.gate.destroy()
         self.gate = None
         self.session.grid(sticky="nsew")
+        self.session.status.set(self.field_alert.get())
+
+    def _reserve_field(self):
+        if self._retired_field_job is not None:
+            raise ValueError("Wait for the previous field session to release its devices.")
+        self.field_alert.set("")
+
+    def _retire_field(self, job):
+        self._retired_field_job = job
+        self.field_alert.set(_FIELD_RETIRING)
+        self.root.after(60, self._check_retired_field)
+
+    def _check_retired_field(self):
+        job = self._retired_field_job
+        if not job.finished:
+            self.root.after(60, self._check_retired_field)
+            return
+        self._retired_field_job = None
+        message = (
+            "Check the glasses and stop any active stream." if job.shutdown_unconfirmed else ""
+        )
+        self.field_alert.set(message)
+        if self.session is not None and (message or self.session.status.get() == _FIELD_RETIRING):
+            self.session.status.set(message)
 
     def lock(self):
         if self.session is not None:
@@ -169,7 +201,7 @@ class Desktop:
 
 
 class Workspace(ttk.Frame):
-    def __init__(self, root, vault, path, lock):
+    def __init__(self, root, vault, path, lock, reserve_field, retire_field):
         super().__init__(root, padding=10)
         self.vault = vault
         self._lock_vault = lock
@@ -212,9 +244,20 @@ class Workspace(ttk.Frame):
         self._build_library()
         self._build_search()
         from .activity_ui import ActivityPanel
+        from .field_session_ui import FieldSessionPane
 
         self.activity = ActivityPanel(self.tabs, vault, self.status, self.refresh)
         self.tabs.add(self.activity, text="Personal activity")
+        self.field_session = FieldSessionPane(
+            self.tabs,
+            vault,
+            self.status,
+            self.refresh,
+            reserve=reserve_field,
+            retire=retire_field,
+            models=lambda: self.models,
+        )
+        self.tabs.add(self.field_session, text="Field session")
         self.load_draft({})
         self.refresh()
         self.poll = self.after(1500, self._check_library)
@@ -588,6 +631,7 @@ class Workspace(ttk.Frame):
         revision_changed = revision != self.library_revision
         if revision_changed:
             self._close_preference_detail()
+            self.field_session.revalidate()
         if offset is None or revision_changed:
             self.clear_results()
             self.activity.reset()
@@ -842,6 +886,7 @@ class Workspace(ttk.Frame):
 
     def end(self):
         self.after_cancel(self.poll)
+        self.field_session.close()
         self._close_preference_detail()
         self.activity.close()
         self.withdrawal.invalidate()

@@ -8,6 +8,8 @@ Albrecht Schmidt's AI-Twin vision motivates the project. This repository is an i
 
 A participant can sample a walk, group synchronized observations into episodes, correct a caption, report a reaction and approve specific uses. Later they can ask what happened around an event, compare two sources for a named activity, and generate a new image from the resulting mixture of memories. Changing a source removes the decisions that depended on it. An export checks consent again after inference. The desktop app and the `journey` command use the same activity model. [Walkthrough and example manifest](docs/journey.md)
 
+Start recall with a local photo or sound when it is difficult to describe an experience in words. Image and sound cues can also select approved evidence for creation. [Search with media](docs/sensory-cues.md)
+
 Run the controlled two-day experiment from a checkout with `uv run --locked python scripts/evaluate_workflow.py --check`. Six synthetic owners encounter the same visual patterns and teach opposing choices. New recordings arrive the next day. The script measures transfer, renders the outputs, withdraws a lesson and checks the regenerated pixels. It creates its own PNG and WAV inputs and closes and reopens real encrypted vaults. [Experiment, results and interpretation](docs/workflow-evaluation.md)
 
 Run a matched authoring study with two timed briefs, editable prompts, owner-selected final images and blind judging. Owners release only the final images they approve. Study staff assemble judge packets without opening the owner vaults. [Authoring protocol and rehearsal](docs/study-authoring.md)

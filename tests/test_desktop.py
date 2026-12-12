@@ -154,6 +154,48 @@ def test_changing_knowledge_cutoff_inside_save_dialog_requires_a_new_brief(
     assert path.is_file()
 
 
+def test_workspace_media_cue_recall_and_stale_export(participant, tmp_path, monkeypatch):
+    ui = participant.session
+    choices = []
+    for color in ("darkgreen", "gold"):
+        source = tmp_path / f"private-cue-{color}.png"
+        Image.new("RGB", (28, 28), color).save(source)
+        record = desktop.capture.encode_image(source, visual_memory=True)
+        record.update(description="Forest stream with a stone bank", uses=["recall", "create"])
+        choices.append((source, ui.vault.add(record)))
+    cue_path = choices[1][0]
+    monkeypatch.setattr(desktop.filedialog, "askopenfilename", lambda **_: str(cue_path))
+    ui.cue_picker.choose("image")
+    cue_path.rename(tmp_path / "moved-cue.png")
+    assert not ui.query.get()
+    ui.run_query(False)
+    visible = ui.results.get("1.0", "end")
+    assert choices[1][1] in visible and choices[0][1] not in visible
+    assert "Image similarity" in visible and "private-cue" not in visible
+
+    ui.query.set("forest stream")
+    ui.run_query(True)
+    assert ui.displayed_brief["evidence_ids"] == [choices[1][1]]
+    output = tmp_path / "approved.png"
+
+    def change_cue(**kwargs):
+        nonlocal cue_path
+        cue_path = choices[0][0]
+        ui.cue_picker.choose("image")
+        return str(output)
+
+    monkeypatch.setattr(desktop.filedialog, "asksaveasfilename", change_cue)
+    ui.export()
+    assert not output.exists() and ui.export_button.instate(["disabled"])
+    ui.run_query(True)
+    assert ui.displayed_brief["evidence_ids"] == [choices[0][1]]
+    monkeypatch.setattr(desktop.filedialog, "asksaveasfilename", lambda **_: str(output))
+    ui.export()
+    assert output.is_file()
+    participant.lock()
+    assert ui.cue_picker.cue is None
+
+
 def test_library_applies_interval_protection_and_refreshes_other_views(participant):
     ui = participant.session
     source = "a" * 64

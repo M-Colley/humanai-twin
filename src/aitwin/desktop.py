@@ -474,6 +474,8 @@ class Workspace(ttk.Frame):
             self.refresh((page - 1) * LIBRARY_PAGE_SIZE)
 
     def _build_search(self):
+        from .sensory_cue_ui import MediaCuePicker
+
         pane = self.search
         pane.columnconfigure(0, weight=1)
         pane.rowconfigure(4, weight=1)
@@ -488,6 +490,8 @@ class Workspace(ttk.Frame):
         self._button(actions, "Create brief", lambda: self.run_query(True))
         self.export_button = self._button(actions, "Save scene PNG…", self.export)
         self._button(actions, "Knowledge cutoff…", self.choose_knowledge_cutoff)
+        self.cue_picker = MediaCuePicker(actions, self.clear_results)
+        self.cue_picker.pack(side="left")
         self.cutoff_label = ttk.Label(pane)
         self.cutoff_label.grid(row=3, sticky="w", pady=(0, 6))
         self.cutoff_label.grid_remove()
@@ -878,11 +882,12 @@ class Workspace(ttk.Frame):
     def run_query(self, create):
         self.clear_results()
         query = self.query.get()
+        cue = self.cue_picker.cue
         revision, rows = self._evidence()
         model = PersonalModel(rows)
         exportable = False
         if create:
-            brief = model.brief(query)
+            brief = model.brief(query, cue=cue) if cue is not None else model.brief(query)
             lines = [brief["text"]]
             for control, uid in brief["scene"]["sources"].items():
                 lines.append(f"{control} = {brief['scene']['controls'][control]} [{uid}]")
@@ -892,9 +897,19 @@ class Workspace(ttk.Frame):
             exportable = has_subjects and bool(brief["scene"]["controls"])
             if has_subjects and not exportable:
                 lines.append("Add a scene tag or a captured palette to personalize a PNG.")
+            elif cue is not None and brief["evidence_ids"] and not has_subjects:
+                lines.append("Enter a scene cue about a forest or stream to export a PNG.")
         else:
-            hits = model.recall(query)
-            lines = [f"[{hit['id']}] {hit['description']}" for hit in hits]
+            hits = model.recall(query, cue=cue) if cue is not None else model.recall(query)
+            lines = []
+            for hit in hits:
+                lines.append(f"[{hit['id']}] {hit['description']}")
+                if similarity := hit.get("cue_similarity"):
+                    labels = {"image": "Image", "audio": "Sound"}
+                    lines[-1] += "\n" + "  ·  ".join(
+                        f"{labels[channel]} similarity {score:.2f}"
+                        for channel, score in similarity.items()
+                    )
             if not lines:
                 lines = ["No eligible personal evidence matched."]
         with self.vault.guard_revision(revision):
@@ -906,6 +921,7 @@ class Workspace(ttk.Frame):
 
     def export(self):
         query, cutoff, reviewed = self.brief_query, self.known_before, self.displayed_brief
+        cue = self.cue_picker.cue
         if query is None or query != self.query.get():
             raise ValueError("Create a brief for the current query first.")
         path = filedialog.asksaveasfilename(
@@ -917,14 +933,19 @@ class Workspace(ttk.Frame):
         )
         if not path or not _exists(self):
             return
-        if query != self.query.get() or cutoff != self.known_before:
+        if (
+            query != self.query.get()
+            or cutoff != self.known_before
+            or cue is not self.cue_picker.cue
+        ):
             self.status.set("The cue or knowledge cutoff changed. Review a new brief.")
             return
         if self.displayed_brief is not reviewed:
             self.status.set("The previous brief was cleared. Review a new brief.")
             return
         token, rows = self._evidence()
-        brief = PersonalModel(rows).brief(query)
+        model = PersonalModel(rows)
+        brief = model.brief(query, cue=cue) if cue is not None else model.brief(query)
         if brief != reviewed:
             self.run_query(True)
             self.status.set("The sources changed. Review the updated brief before saving.")
@@ -944,6 +965,7 @@ class Workspace(ttk.Frame):
         self.vault.close()
         self.query.trace_remove("write", self.trace)
         self.query.set("")
+        self.cue_picker.clear(notify=False)
         self.known_before = None
         self.cutoff_label.configure(text="")
         self.clear_results()

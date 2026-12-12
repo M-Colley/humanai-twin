@@ -9,6 +9,7 @@ from .episodes import ReviewSplit, review
 from .images import save_generated_png
 from .preferences import comparison, instant
 from .replay_policy import overlaps_block
+from .sensory_cue import SensoryCue
 from .vault import ReplayOverlapError
 from .workflow import LiveTwin
 
@@ -183,6 +184,14 @@ def review_manifest(
     return {**result, **counts}
 
 
+def image_prompt(brief):
+    """Give neural generation a neutral request for a media-only creation brief."""
+    query = brief.get("query")
+    if isinstance(query, str) and not query.strip() and brief.get("cue_modalities"):
+        return "Create a scene grounded in the selected experiences."
+    return query
+
+
 def export(live, brief, path, *, seed=0, size=512, neural_model=None, device="cpu"):
     """Publish only if the vault revision still matches after the full inference time."""
     twin = live.current()
@@ -198,7 +207,7 @@ def export(live, brief, path, *, seed=0, size=512, neural_model=None, device="cp
         from .neural import generate_neural
 
         image, trace = generate_neural(
-            brief,
+            {**brief, "query": image_prompt(brief)},
             list(twin.records.values()),
             neural_model,
             weights=brief["weights"],
@@ -222,11 +231,17 @@ def export(live, brief, path, *, seed=0, size=512, neural_model=None, device="cp
         trace["preference_reset"] = brief["preference_reset"]
     if known_before is not None:
         trace["known_before"] = known_before
+    if "cue_modalities" in brief:
+        trace["cue_modalities"] = brief["cue_modalities"]
     return trace
 
 
 def add_arguments(parser):
     parser.add_argument("query", nargs="?", help="describe the intended task")
+    parser.add_argument("--cue-image", type=Path, help="local image used as a private cue")
+    parser.add_argument(
+        "--cue-audio", type=Path, help="local mono PCM16 WAV used as a private cue"
+    )
     parser.add_argument(
         "--context", required=True, help="activity in which this feedback applies"
     )
@@ -295,6 +310,9 @@ def run(args, vault):
         raise ValueError("Choose an output path for local neural generation.")
     if args.output and args.output.exists():
         raise FileExistsError(args.output)
+    image = getattr(args, "cue_image", None)
+    audio = getattr(args, "cue_audio", None)
+    cue = SensoryCue.from_files(image=image, audio=audio) if image or audio else None
     report = {}
     if args.manifest:
         report["review"] = review_manifest(
@@ -311,7 +329,7 @@ def run(args, vault):
         )
         if report["review"]["quit"]:
             return report
-    query = args.query or input("What would you like help with? ")
+    query = args.query or ("" if cue is not None else input("What would you like help with? "))
     live = LiveTwin(
         vault, before=args.before, known_before=known_before, semantic_model=args.semantic_model
     )
@@ -326,6 +344,7 @@ def run(args, vault):
             require_guide=bool(args.klein_model),
             around_seconds=args.around_seconds,
             repeat_within_seconds=repeat_within,
+            cue=cue,
         )
 
     brief = suggest()

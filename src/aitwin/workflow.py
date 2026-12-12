@@ -70,10 +70,14 @@ class Twin:
         around_seconds=None,
         repeat_within_seconds=None,
         owner_feedback=True,
+        cue=None,
         _evaluated_at=None,
     ):
+        """Build a brief from permitted evidence matching the supplied text and media."""
         if type(limit) is not int or not 1 <= limit <= 64:
             raise ValueError("Choose between 1 and 64 sources.")
+        if cue is not None and query is None:
+            query = ""
         context = context_name(context)
         if around_seconds is not None and purpose != "recall":
             raise ValueError("Temporal context requires recall permission.")
@@ -92,7 +96,7 @@ class Twin:
             else None
         )
         eligible = self.model.iter_candidates(
-            query, purpose, allowed_ids=ids, use_reactions=owner_feedback
+            query, purpose, allowed_ids=ids, use_reactions=owner_feedback, cue=cue
         )
         excluded = []
         if purpose == "create":
@@ -110,6 +114,7 @@ class Twin:
                         limit=limit,
                         allowed_ids=denied,
                         use_reactions=owner_feedback,
+                        cue=cue,
                     )
                 ]
         evaluated_at = self._feedback_before or _evaluated_at or instant()
@@ -139,6 +144,8 @@ class Twin:
         result["purpose"] = purpose
         result["revision"] = self.revision
         result["context"] = context
+        if cue is not None:
+            result["cue_modalities"] = list(cue.modalities)
         if self.known_before is not None:
             result["known_before"] = self.known_before.isoformat()
         if active_reset is not None:
@@ -157,6 +164,12 @@ class Twin:
             }
             for row in selected
         ]
+        if cue is not None:
+            for row, details in zip(selected, result["ranking"], strict=True):
+                # The learned-order branch for nearby grouping may rebuild its hit rows.
+                similarities = row.get("cue_similarity") or cue.similarities(sources[row["id"]])
+                if similarities is not None:
+                    details["cue_similarity"] = similarities
         # Normalize across selected observations. A choice can change mixture weights without
         # removing a relevant, permitted source from the result.
         masses = {
@@ -202,10 +215,11 @@ def paired_creation(
     require_guide=False,
     before=None,
     known_before=None,
+    cue=None,
 ):
     """Compare learned and feedback-free creation from one authenticated owner snapshot.
 
-    Both briefs use the same retrieval index, query, evidence limit and guide rules.
+    Both briefs use the same retrieval index, query and media cue, evidence limit and guide rules.
     An optional knowledge cutoff restricts the current retained versions for both briefs.
     The returned records are the union of their selected observations. Compare the
     revision with the current vault before exporting either arm.
@@ -232,7 +246,11 @@ def paired_creation(
         _revision=revision,
     )
     options = dict(
-        limit=limit, visual=visual, require_guide=require_guide, _evaluated_at=evaluated_at
+        limit=limit,
+        visual=visual,
+        require_guide=require_guide,
+        cue=cue,
+        _evaluated_at=evaluated_at,
     )
     baseline = twin.assist(query, context, owner_feedback=False, **options)
     personal = twin.assist(query, context, **options)
@@ -248,6 +266,8 @@ def paired_creation(
         result["before"] = event_stop.isoformat()
     if cutoff is not None:
         result["known_before"] = cutoff.isoformat()
+    if cue is not None:
+        result["cue_modalities"] = list(cue.modalities)
     return result
 
 

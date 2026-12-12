@@ -10,12 +10,18 @@ from pathlib import Path
 from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
 from .images import generated_png_bytes, write_new_files
+from .journey import image_prompt
+from .sensory_cue import SensoryCue
 from .visual_memory import render_visual
 from .workflow import paired_creation
 
 
 def add_arguments(parser):
     parser.add_argument("query", nargs="?", help="creation cue shared by both images")
+    parser.add_argument("--cue-image", type=Path, help="local image used as a private cue")
+    parser.add_argument(
+        "--cue-audio", type=Path, help="local mono PCM16 WAV used as a private cue"
+    )
     parser.add_argument("--context", required=True, help="activity in which the choices apply")
     parser.add_argument("--output", type=Path, required=True, help="new participant ZIP file")
     parser.add_argument("--key-file", type=Path, help="new private facilitator JSON file")
@@ -52,10 +58,19 @@ def run(args, vault):
     for destination in (args.output, key_file):
         if destination is not None and os.path.lexists(destination):
             raise FileExistsError(destination)
+    image_path = getattr(args, "cue_image", None)
+    audio_path = getattr(args, "cue_audio", None)
+    cue = (
+        SensoryCue.from_files(image=image_path, audio=audio_path)
+        if image_path or audio_path
+        else None
+    )
     query = args.query
-    if query is None:
+    if query is None and cue is None:
         print("Creation cue: ", file=sys.stderr, end="", flush=True)
         query = input()
+    if query is None:
+        query = ""
     neural = args.neural_model is not None
     pair = paired_creation(
         vault,
@@ -67,6 +82,7 @@ def run(args, vault):
         require_guide=neural,
         before=getattr(args, "before", None),
         known_before=getattr(args, "known_before", None),
+        cue=cue,
     )
     if not pair["baseline"]["evidence_ids"] or not pair["personal"]["evidence_ids"]:
         raise ValueError("Both images need eligible personal evidence for this cue.")
@@ -89,7 +105,9 @@ def run(args, vault):
                         pair["records"], brief["evidence_ids"], **settings
                     )
                 else:
-                    image, trace = renderer.generate(brief, pair["records"], **settings)
+                    image, trace = renderer.generate(
+                        {**brief, "query": image_prompt(brief)}, pair["records"], **settings
+                    )
                 try:
                     if image.size != (args.size, args.size):
                         raise ValueError("The renderer returned an unexpected image size.")
@@ -103,7 +121,10 @@ def run(args, vault):
                     "sha256": hashlib.sha256(png).hexdigest(),
                     "evidence_ids": brief["evidence_ids"],
                     "weights": brief["weights"],
-                    "ranking": brief["ranking"],
+                    "ranking": [
+                        {k: v for k, v in row.items() if k != "cue_similarity"}
+                        for row in brief["ranking"]
+                    ],
                     "generation": trace,
                 }
                 if "preference_reset" in brief:
@@ -123,7 +144,7 @@ def run(args, vault):
         "retrieval": "hybrid MiniLM and TF-IDF" if args.semantic_model is not None else "TF-IDF",
         "images": key,
     }
-    for filter_name in ("before", "known_before"):
+    for filter_name in ("before", "known_before", "cue_modalities"):
         if filter_name in pair:
             result[filter_name] = pair[filter_name]
     outputs = []

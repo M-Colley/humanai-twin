@@ -16,6 +16,7 @@ from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
 from .history import is_preference_event
 from .images import save_generated_png
 from .semantic import DocumentEmbeddings, MiniLMEncoder, document_text
+from .sensory_cue import _VECTORS, SensoryCue, _snapshot_descriptors, _strength
 
 _IGNORED = ENGLISH_STOP_WORDS | {
     "generate",
@@ -53,8 +54,10 @@ def _tokens(text):
     return [_ALIASES.get(w, w) for w in words if len(w) > 1 and w not in _IGNORED]
 
 
-def _limit(query, limit):
-    if not isinstance(query, str) or not query.strip():
+def _limit(query, limit, cue=None):
+    if cue is not None and not isinstance(cue, SensoryCue):
+        raise ValueError("Use a supported sensory cue.")
+    if not isinstance(query, str) or (cue is None and not query.strip()):
         raise ValueError("A query requires text.")
     if type(limit) is not int or limit < 1:
         raise ValueError("The limit must be a positive integer.")
@@ -63,8 +66,9 @@ def _limit(query, limit):
 class _Index:
     """Lexical retrieval with an owner-specific signed relevance feedback profile."""
 
-    def __init__(self, records, semantic, threshold, preference_weight, document_cache=None):
+    def __init__(self, records, semantic, threshold, preference_weight, document_cache, senses):
         self.records = records
+        self._senses = senses
         self.matrix = None
         self.semantic = semantic
         self.threshold = threshold
@@ -89,39 +93,69 @@ class _Index:
         profile = self.matrix.T @ weights
         self.preference = self.matrix @ profile
 
-    def _score(self, query, *, use_reactions=True):
-        if not self.records or not _tokens(query):
+    def _sense_vector(self, index, channel):
+        descriptors = self._senses.get(self.records[index]["id"])
+        if descriptors is None:
+            return None
+        vector = descriptors.get(channel)
+        if isinstance(vector, dict):
+            try:
+                vector = _VECTORS[channel](vector)
+            except ValueError:
+                vector = None
+            descriptors[channel] = vector
+        return vector
+
+    def _score(self, query, *, cue=None, allowed_ids=None, use_reactions=True):
+        has_text = bool(query.strip())
+        if not self.records or (has_text and not _tokens(query)):
             return
         lexical = np.zeros(len(self.records))
         query_terms = set()
-        if self.matrix is not None:
+        if has_text and self.matrix is not None:
             probe = self.encoder.transform([query])
             lexical = (self.matrix @ probe.T).toarray().ravel()
             query_terms = set(probe.indices)
         semantic_similarity = None
         relevance, supported = lexical, lexical > 0
-        if self.dense is not None:
+        if has_text and self.dense is not None:
             semantic_similarity = self.dense @ self.semantic.encode([query])[0]
             relevance = 0.65 * lexical + 0.35 * semantic_similarity
             supported = semantic_similarity >= self.threshold
+        sensory_hits = {}
+        if cue is not None:
+            indices = np.flatnonzero(supported) if has_text else range(len(self.records))
+            fused = np.zeros(len(self.records))
+            supported = np.zeros(len(self.records), dtype=bool)
+            for i in indices:
+                if allowed_ids is not None and self.records[i]["id"] not in allowed_ids:
+                    continue
+                similarities = cue._match(lambda channel: self._sense_vector(i, channel))
+                if similarities is None:
+                    continue
+                text = float(np.clip(relevance[i], 0.0, 1.0)) if has_text else 0.0
+                fused[i] = (text + _strength(similarities)) / (has_text + len(similarities))
+                supported[i] = True
+                sensory_hits[i] = similarities
+            relevance = fused
         scores = (
             relevance * (1 + self.preference_weight * self.preference)
             if use_reactions
             else relevance
         )
-        return scores, supported, lexical, semantic_similarity, query_terms
+        return scores, supported, lexical, semantic_similarity, query_terms, sensory_hits
 
-    def ranked(self, query, *, allowed_ids=None, use_reactions=True):
-        result = self._score(query, use_reactions=use_reactions)
+    def ranked(self, query, *, cue=None, allowed_ids=None, use_reactions=True):
+        result = self._score(query, cue=cue, allowed_ids=allowed_ids, use_reactions=use_reactions)
         if result is None:
             return
-        scores, supported, lexical, semantic_similarity, query_terms = result
+        scores, supported, lexical, semantic_similarity, query_terms, sensory_hits = result
         eligible = np.flatnonzero(supported)
         if allowed_ids is not None:
             eligible = (i for i in eligible if self.records[i]["id"] in allowed_ids)
         ranked = sorted(eligible, key=lambda i: (-scores[i], self.records[i]["id"]))
         for i in ranked:
-            yield {
+            row = {
                 **deepcopy(self.records[i]),
                 "score": float(scores[i]),
                 "lexical_similarity": float(lexical[i]),
@@ -135,13 +169,16 @@ class _Index:
                 if query_terms
                 else [],
             }
+            if cue is not None:
+                row["cue_similarity"] = sensory_hits[i]
+            yield row
 
-    def brief_sources(self, query, limit):
+    def brief_sources(self, query, limit, *, cue=None):
         """Select evidence and exclusion IDs from the same scores before copying any rows."""
-        result = self._score(query)
+        result = self._score(query, cue=cue)
         if result is None:
-            return [], []
-        scores, supported, *_ = result
+            return [], [], {}
+        scores, supported, *_, sensory_hits = result
 
         def best(mask):
             return nsmallest(
@@ -150,9 +187,13 @@ class _Index:
                 key=lambda i: (-scores[i], self.records[i]["id"]),
             )
 
-        selected = [deepcopy(self.records[i]) for i in best(~self.negative)]
+        indices = best(~self.negative)
+        selected = [deepcopy(self.records[i]) for i in indices]
         excluded = [self.records[i]["id"] for i in best(self.negative)]
-        return selected, excluded
+        similarities = {
+            self.records[i]["id"]: sensory_hits[i] for i in indices if i in sensory_hits
+        }
+        return selected, excluded, similarities
 
 
 class PersonalModel:
@@ -178,6 +219,7 @@ class PersonalModel:
             semantic = MiniLMEncoder(semantic)
         excluded = set(excluded_ids)
         eligible = {"recall": [], "create": []}
+        senses = {}
         seen = set()
         for record in records:
             if is_preference_event(record):
@@ -216,13 +258,20 @@ class PersonalModel:
                 "occurred_at": record.get("occurred_at"),
                 "palette": valid_colors[:4],
             }
+            if descriptors := _snapshot_descriptors(record):
+                senses[record_id] = descriptors
             for purpose in set(uses):
                 eligible[purpose].append(evidence)
         if semantic is not None:
             _document_cache = _document_cache or DocumentEmbeddings()
             _document_cache.prepare(chain.from_iterable(eligible.values()), semantic, _revision)
         self._recall = _Index(
-            eligible["recall"], semantic, semantic_threshold, preference_weight, _document_cache
+            eligible["recall"],
+            semantic,
+            semantic_threshold,
+            preference_weight,
+            _document_cache,
+            senses,
         )
         self._create = (
             self._recall
@@ -233,39 +282,47 @@ class PersonalModel:
                 semantic_threshold,
                 preference_weight,
                 _document_cache,
+                senses,
             )
         )
 
-    def recall(self, query, limit=5):
+    def recall(self, query="", limit=5, *, cue=None):
         """Rank purpose-permitted episodes that pass the configured relevance gate."""
-        _limit(query, limit)
-        return list(islice(self._recall.ranked(query), limit))
+        _limit(query, limit, cue)
+        return list(islice(self._recall.ranked(query, cue=cue), limit))
 
-    def candidates(self, query, purpose, limit=32, *, allowed_ids=None, use_reactions=True):
+    def candidates(
+        self, query, purpose, limit=32, *, cue=None, allowed_ids=None, use_reactions=True
+    ):
         """Return relevant source records in base ranking order for a personal activity."""
-        _limit(query, limit)
+        _limit(query, limit, cue)
         return list(
             islice(
                 self.iter_candidates(
-                    query, purpose, allowed_ids=allowed_ids, use_reactions=use_reactions
+                    query, purpose, cue=cue, allowed_ids=allowed_ids, use_reactions=use_reactions
                 ),
                 limit,
             )
         )
 
-    def iter_candidates(self, query, purpose, *, allowed_ids=None, use_reactions=True):
+    def iter_candidates(self, query, purpose, *, cue=None, allowed_ids=None, use_reactions=True):
         """Yield every matching, permitted source in descending base-score and ID tie order."""
-        _limit(query, 1)
+        _limit(query, 1, cue)
         if purpose not in {"recall", "create"}:
             raise ValueError("Choose recall or create.")
         index = self._recall if purpose == "recall" else self._create
-        return index.ranked(query, allowed_ids=allowed_ids, use_reactions=use_reactions)
+        return index.ranked(query, cue=cue, allowed_ids=allowed_ids, use_reactions=use_reactions)
 
-    def brief(self, query, limit=5):
+    def brief(self, query="", limit=5, *, cue=None):
         """Quote relevant observations and identify the basis of visual choices."""
-        _limit(query, limit)
-        selected, excluded = self._create.brief_sources(query, limit)
-        return grounded_brief(query, selected, excluded)
+        _limit(query, limit, cue)
+        selected, excluded, similarities = self._create.brief_sources(query, limit, cue=cue)
+        result = grounded_brief(query, selected, excluded)
+        if cue is not None:
+            result["cue_modalities"] = list(cue.modalities)
+            for evidence in result["evidence"]:
+                evidence["cue_similarity"] = similarities[evidence["id"]]
+        return result
 
 
 def grounded_brief(query, selected, excluded=()):

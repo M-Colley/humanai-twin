@@ -40,6 +40,47 @@ class _Buffer:
         return next(self.pairs, None)
 
 
+def test_reaction_windows_follow_live_host_receipts_and_skip_replay(tmp_path, monkeypatch):
+    host_s = 100.0
+    monkeypatch.setattr(field_aria.time, "perf_counter", lambda: host_s)
+    first, second = _paired(0), _paired(200_000_000)
+    first.rgb_received_host_s, second.rgb_received_host_s = 100.025, 100.24
+    stream = SimpleNamespace(first_rgb_ns=_FRAME, finished=lambda: True)
+
+    def run(source, second_completion=100.37):
+        nonlocal host_s
+        host_s = 100.0
+        buffer = _Buffer(first, second)
+        buffer.first_rgb_host_s = 100.02
+        sample = buffer.sample
+        completions = iter((100.17, second_completion, 100.58))
+
+        def consume(*args, **kwargs):
+            nonlocal host_s
+            host_s = next(completions)
+            return sample(*args, **kwargs)
+
+        buffer.sample = consume
+        plan = field.SessionPlan("paired", 0.6, 0.2, 0.15, aria=source)
+        events = []
+        field_aria._consume(plan, events.append, threading.Event(), stream, buffer)
+        return [event[2] for event in events if event[0] in {"draft", "slot"}]
+
+    live = field_aria.AriaSource(serial="fixture", rate=16000)
+    live_timing = run(live)
+    assert [row["_reaction_window"] for row in live_timing if row["status"] == "completed"] == [
+        pytest.approx((100.025, 100.22)),
+        pytest.approx((100.24, 100.42)),
+    ]
+    assert any(row["status"] == "missed" and "_reaction_window" not in row for row in live_timing)
+    late_pair = [
+        row for row in run(live, second_completion=100.45) if row["status"] == "completed"
+    ]
+    assert len(late_pair) == 2 and "_reaction_window" not in late_pair[1]
+    replay = field_aria.AriaSource(replay=tmp_path / "synthetic.vrs", rate=16000, anchor=_ANCHOR)
+    assert all("_reaction_window" not in row for row in run(replay))
+
+
 def _inputs(*flags):
     parser = argparse.ArgumentParser()
     field.add_arguments(parser)

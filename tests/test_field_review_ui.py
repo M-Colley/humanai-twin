@@ -182,3 +182,32 @@ def test_selecting_split_source_rechecks_authority_before_disclosure(review):
     panel._select_source()
     assert _contents(panel.source) == _contents(panel.description) == ""
     assert status.get() == "Recording protection changed." and events == []
+
+
+@pytest.mark.parametrize("change", [None, "negative", "unspecified", "clear_features"])
+def test_live_reaction_requires_review_and_drops_timing_if_changed(review, change):
+    panel, _, events = review
+    mark = {"value": "positive", "slot": 2, "offset_ms": 250}
+    draft = capture.observation(
+        "Wooded stream", reaction="positive", features={"field_reaction": mark}
+    )
+    panel.present(draft, slots=(2,), notice="Synthetic host time notice")
+    assert not events and not any(flag.get() for flag in panel.permissions.values())
+    assert panel.reaction.get() == "positive"
+    assert "Synthetic host time notice" in panel.notice.get()
+    assert "Marked during capture for sample 3, 0.250 s" in panel.notice.get()
+    assert panel.split_button.instate(["disabled"])
+
+    if change == "clear_features":
+        panel.clear_features_button.invoke()
+        assert panel.notice.get() == "Synthetic host time notice"
+    elif change is not None:
+        panel.reaction.set(change)
+        assert "Saving the changed reaction clears its capture timing." in panel.notice.get()
+    panel.save_button.invoke()
+
+    [(action, saved)] = events
+    assert action == "save" and saved["uses"] == []
+    assert saved["reaction"] == ("positive" if change in (None, "clear_features") else change)
+    assert saved["features"] == ({"field_reaction": mark} if change is None else {})
+    assert draft["features"] == {"field_reaction": mark} and not panel.notice.get()

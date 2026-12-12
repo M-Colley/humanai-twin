@@ -22,6 +22,7 @@ class FieldReviewPanel(ttk.Frame):
         self._disclose = None
         self._split_options = {}
         self._source_descriptions = {}
+        self._source_notice = ""
         self.details = tk.StringVar(self)
         self.notice = tk.StringVar(self)
         self.reaction = tk.StringVar(self)
@@ -104,6 +105,7 @@ class FieldReviewPanel(ttk.Frame):
             actions, text="Discard remaining", command=lambda: self._decide("discard_remaining")
         )
         self.finish_button.pack(side="left")
+        self._reaction_trace = self.reaction.trace_add("write", self._show_notice)
         self.clear()
 
     def _set_editable(self, enabled):
@@ -136,7 +138,7 @@ class FieldReviewPanel(ttk.Frame):
                 part for part in (sequence, draft["modality"], draft["occurred_at"]) if part
             )
         )
-        self.notice.set(notice or "")
+        self._source_notice = notice or ""
         self.description.insert("1.0", draft["description"])
         self.tags.insert("1.0", "\n".join(draft["tags"]))
         self.reaction.set(draft["reaction"])
@@ -162,6 +164,7 @@ class FieldReviewPanel(ttk.Frame):
         self._disclose = None
         self._split_options.clear()
         self._source_descriptions.clear()
+        self._source_notice = ""
         for label in (self.details, self.notice, self.reaction, self.split_sample):
             label.set("")
         for flag in self.permissions.values():
@@ -180,7 +183,23 @@ class FieldReviewPanel(ttk.Frame):
     def destroy(self):
         if _exists(self):
             self.clear()
+            self.reaction.trace_remove("write", self._reaction_trace)
         super().destroy()
+
+    def _show_notice(self, *_args):
+        lines = [self._source_notice] if self._source_notice else []
+        if self._draft is not None:
+            mark = capture.field_reaction(self._draft["features"], self._draft["reaction"])
+            if mark is not None:
+                if self.reaction.get() == mark["value"]:
+                    seconds = mark["offset_ms"] / 1000
+                    lines.append(
+                        f"Marked during capture for sample {mark['slot'] + 1}, "
+                        f"{seconds:.3f} s after its host window opened."
+                    )
+                else:
+                    lines.append("Saving the changed reaction clears its capture timing.")
+        self.notice.set("\n".join(lines))
 
     def _show_features(self):
         values = self._draft["features"] if self._draft is not None else {}
@@ -223,6 +242,7 @@ class FieldReviewPanel(ttk.Frame):
         if self._draft is not None:
             self._draft["features"] = capture.capture_timing(self._draft["features"])
             self._show_features()
+            self._show_notice()
 
     def remove_sound(self):
         if self._draft is not None:
@@ -255,6 +275,7 @@ class FieldReviewPanel(ttk.Frame):
                     if tag.strip()
                 ],
                 uses=self._uses(),
+                features=draft["features"],
             )
         except ValueError as exc:
             self.status.set(str(exc))
@@ -262,7 +283,7 @@ class FieldReviewPanel(ttk.Frame):
         episode = draft["features"].get("episode")
         if episode is not None and edited["description"] != draft["description"]:
             episode["description_line_slots"] = []
-        for field in ("description", "reaction", "tags", "uses"):
+        for field in ("description", "reaction", "tags", "uses", "features"):
             draft[field] = edited[field]
         self._decide("save", draft)
 

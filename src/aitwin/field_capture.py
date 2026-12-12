@@ -3,9 +3,11 @@
 from collections import deque
 from contextlib import nullcontext
 from threading import Event, Lock, Thread
+from time import perf_counter
 
 from . import field, field_aria
 from .field_control import BystanderControl, FieldVeto
+from .field_reactions import FieldReactions
 
 
 class _Closed(Exception):
@@ -28,6 +30,9 @@ class FieldCapture:
         self._authorized = Event()
         self._reconnection = Event()
         self._blocks = ()
+        self._reactions = FieldReactions()
+        self._reaction_lock = Lock()
+        self._reaction_available = False
         self.shutdown_unconfirmed = False
         self._thread = Thread(target=self._run, name="field-capture")
         self._thread.start()
@@ -52,6 +57,7 @@ class FieldCapture:
     def stop(self):
         """End acquisition and retain drafts already accepted by the collector."""
         self._stop.set()
+        self._set_reaction_available(False)
 
     def reconnect(self):
         self._reconnection.set()
@@ -61,6 +67,54 @@ class FieldCapture:
         with self._message_lock:
             self._done.set()
             self._messages.clear()
+        self._clear_reactions()
+
+    def mark_reaction(self, value):
+        """Keep an owner mark in memory while the live worker accepts field input."""
+        pressed = perf_counter()
+
+        def admit():
+            with self._reaction_lock:
+                if self._done.is_set() or self._stop.is_set() or not self._reaction_available:
+                    return False
+                return self._reactions.add(value, pressed)
+
+        if not self._monitoring or self._done.is_set():
+            return False
+        return self.guard(admit)
+
+    def _set_reaction_available(self, available):
+        with self._reaction_lock:
+            available = available and not self._stop.is_set() and not self._done.is_set()
+            if available == self._reaction_available:
+                return
+            self._reaction_available = available
+        self._emit("reaction_available", available)
+
+    def _clear_reactions(self):
+        with self._reaction_lock:
+            self._reaction_available = False
+            self._reactions.clear()
+
+    def _attach_reactions(self, drafts, report, windows):
+        completed = []
+        for index, slot in enumerate(report["slots"]):
+            timing = slot.copy()
+            if index in windows:
+                timing["reaction_open_host_s"], timing["reaction_close_host_s"] = windows[index]
+            completed.append(timing)
+        with self._reaction_lock:
+            marks = self._reactions.finish(completed)
+            unmatched = self._reactions.unmatched
+            self._reactions.clear()
+        if not marks and not unmatched:
+            return
+        slots = (index for index, row in enumerate(completed) if row["status"] == "completed")
+        for index, draft in zip(slots, drafts, strict=True):
+            if mark := marks.get(index):
+                draft["reaction"] = mark["value"]
+                draft["features"]["field_reaction"] = mark
+        report["reaction_marks"] = {"matched": len(marks), "unmatched": unmatched}
 
     def _emit(self, kind, data=None):
         with self._message_lock:
@@ -124,12 +178,19 @@ class FieldCapture:
         self._wait(self._begin)
         self._phase("capturing")
         self._emit("capturing")
+        windows = {}
+        reactions = (
+            dict(capture_active=self._set_reaction_available, reaction_windows=windows)
+            if replay is None
+            else {}
+        )
         drafts, report = field.collect(
             plan,
             progress=self._progress,
             vetoed=self._vetoed,
             stopped=self._stop.is_set,
             reconnect=self._offer_reconnection if plan.recover else None,
+            **reactions,
         )
         self.shutdown_unconfirmed = report.get("aria_source_status") == "live_stop_unconfirmed"
         self._check()
@@ -137,6 +198,8 @@ class FieldCapture:
             raise RuntimeError("Check the glasses and stop any active stream.")
         if plan.aria is not None:
             field_aria.require_replay_source(plan.aria)
+        if replay is None:
+            self._attach_reactions(drafts, report, windows)
         self._phase("review")
         self._emit("review", (plan, replay, drafts, report))
         # Only the owner review owns this data after publication.
@@ -158,6 +221,7 @@ class FieldCapture:
                     self._capture()
                 finally:
                     self._monitoring = False
+                    self._clear_reactions()
         except _Closed:
             pass
         except FieldVeto:

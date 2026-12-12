@@ -223,6 +223,7 @@ def _consume(plan, emit, stop, stream, buffer):
     if initial is None:
         return "Aria source supplied no RGB frame"
     first_ns, arrival = initial
+    first_host_s = getattr(buffer, "first_rgb_host_s", None) if source.replay is None else None
     if source.replay is not None:
         first_ns = stream.first_rgb_ns
         origin, clock_ns = source.anchor, first_ns
@@ -238,10 +239,11 @@ def _consume(plan, emit, stop, stream, buffer):
         target = first_ns + round(offset * _NS)
         end = first_ns + round(min(offset + plan.interval, plan.duration) * _NS)
         emit(("slot", index, {"status": "started"}))
-        pair = pending
+        pair, ready_host_s = pending if pending is not None else (None, None)
         pending = None
         if pair is None or pair.rgb_ns < target:
             pair = buffer.sample(stop, stop_at, not_before=target, finished=stream.finished)
+            ready_host_s = time.perf_counter()
         if pair is None:
             reason = (
                 "Aria source ended before a complete pair"
@@ -252,7 +254,7 @@ def _consume(plan, emit, stop, stream, buffer):
             return reason
         if pair.audio_last_ns >= end:
             if pair.rgb_ns >= end:
-                pending = pair
+                pending = (pair, ready_host_s)
             emit(
                 (
                     "slot",
@@ -292,6 +294,11 @@ def _consume(plan, emit, stop, stream, buffer):
             "aria_clip_end_us": clip_end,
             "encoded_s": time.perf_counter() - start,
         }
+        if first_host_s is not None and pair.rgb_received_host_s is not None:
+            window_start = max(first_host_s + offset, pair.rgb_received_host_s)
+            window_end = min(stop_at, first_host_s + min(offset + plan.interval, plan.duration))
+            if window_start < window_end and ready_host_s < window_end:
+                timing["_reaction_window"] = (window_start, window_end)
         emit(("draft", index, timing, draft))
         del pair, draft
     return "participant stopped" if stop.is_set() else "finished schedule"

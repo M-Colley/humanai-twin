@@ -11,7 +11,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 
-REACTIONS = ("unspecified", "positive", "neutral", "negative")
+from .field_reactions import LIVE_REACTIONS
+
+REACTIONS = ("unspecified", *LIVE_REACTIONS)
 USES = ("recall", "create")
 MAX_PIXELS = 32_000_000
 MAX_SECONDS = 120
@@ -24,6 +26,24 @@ def capture_timing(features):
         for name in ("aria_coverage_us", "aria_wall_time_basis", "aria_wall_time_uncertainty_us")
         if name in features
     }
+
+
+def field_reaction(features, reaction):
+    """Return capture reaction timing while the draft carries the same owner rating."""
+    if "field_reaction" not in features:
+        return None
+    mark = features["field_reaction"]
+    if (
+        not isinstance(mark, dict)
+        or mark.keys() != {"value", "slot", "offset_ms"}
+        or mark["value"] not in LIVE_REACTIONS
+        or type(mark["slot"]) is not int
+        or not 0 <= mark["slot"] < 120
+        or type(mark["offset_ms"]) is not int
+        or not 0 <= mark["offset_ms"] <= 3_600_000
+    ):
+        raise ValueError("Invalid capture reaction mark.")
+    return dict(mark) if mark["value"] == reaction else None
 
 
 def observation(
@@ -55,6 +75,13 @@ def observation(
     stamp = datetime.fromisoformat(occurred_at) if occurred_at else datetime.now(UTC)
     if stamp.utcoffset() is None:
         raise ValueError("Include the time zone offset.")
+    features = dict(features or {})
+    if "field_reaction" in features:
+        mark = field_reaction(features, reaction)
+        if mark is None:
+            del features["field_reaction"]
+        else:
+            features["field_reaction"] = mark
     return {
         "schema_version": 1,
         "occurred_at": stamp.astimezone(UTC).isoformat(),
@@ -63,7 +90,7 @@ def observation(
         "reaction": reaction,
         "tags": list(dict.fromkeys(t.strip() for t in tags)),
         "uses": [use for use in USES if use in uses],
-        "features": dict(features or {}),
+        "features": features,
         "encoder": encoder,
     }
 

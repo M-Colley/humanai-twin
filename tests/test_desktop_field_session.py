@@ -2,9 +2,11 @@ import gc
 import time
 
 import pytest
+from PIL import Image
 
 from aitwin import capture, field, field_capture
 from aitwin.field_control import BystanderControl
+from aitwin.model import PersonalModel, grounded_brief
 from aitwin.vault import Vault
 
 tk = pytest.importorskip("tkinter")
@@ -24,7 +26,9 @@ def _camera_worker(plan, sender, stop):
     with sender:
         sender.send(("ready", time.perf_counter()))
         for index in (0, 1):
-            sender.send(("draft", index, {"status": "completed"}, _sample(index)))
+            nominal = 10_000.0 + index * 5
+            timing = {"status": "completed", "_reaction_window": (nominal, nominal + 5)}
+            sender.send(("draft", index, timing, _sample(index)))
         sender.send(("slot", 2, {"status": "started"}))
         stop.wait(plan.duration)
         # The driver can deliver an encoded sample during cooperative shutdown.
@@ -180,15 +184,148 @@ def test_desktop_stops_capture_and_saves_only_the_owner_approved_draft(participa
     assert "Owner's account of the walk" in _contents(app.session.results)
 
 
+def test_live_reactions_wait_for_owner_review_and_only_save_with_their_samples(
+    participant, camera, monkeypatch
+):
+    app, path = participant
+    clock = 10_000.25
+    monkeypatch.setattr(field_capture, "perf_counter", lambda: clock)
+    app.root.attributes("-alpha", 0.0)
+    app.root.deiconify()
+    pane = _prepare(app, grouped=True)
+    assert not pane.mark_reaction("positive")
+    _start(app, pane)
+    buttons = pane.setup.reaction_buttons
+    assert buttons["positive"].winfo_viewable() and buttons["positive"].instate(["!disabled"])
+    buttons["negative"].invoke()
+    clock = 10_000.75
+    buttons["positive"].invoke()
+    clock = 10_005.5
+    buttons["negative"].invoke()
+    clock = 10_010.25
+    buttons["neutral"].invoke()
+    assert not app.session.vault.records()
+    pane.setup.stop_button.invoke()
+    assert not pane.mark_reaction("neutral")
+    review = pane.review
+    _wait(app.root, lambda: review.save_button.instate(["!disabled"]), "review of live marks")
+    assert review.details.get().startswith("Sample 1")
+    assert review.reaction.get() == "positive"
+    assert not any(flag.get() for flag in review.permissions.values())
+    assert "Unmatched marks discarded 1." in app.session.status.get()
+    review.permissions["recall"].set(True)
+    review.save_button.invoke()
+    assert review.details.get().startswith("Sample 2") and review.reaction.get() == "negative"
+    review.discard_button.invoke()
+    _wait(app.root, lambda: pane.job is None, "after discarding the negative mark")
+    with Vault.open(path, "owner") as reopened:
+        (saved,) = reopened.records()
+        assert saved["reaction"] == "positive" and saved["uses"] == ["recall"]
+        assert saved["features"]["field_reaction"] == {
+            "value": "positive",
+            "slot": 0,
+            "offset_ms": 750,
+        }
+        assert "reaction_open_host_s" not in str(saved) and "10000." not in str(saved)
+
+
+def test_approved_live_reactions_reach_personal_generation_and_withdrawal(
+    participant, camera, tmp_path, monkeypatch
+):
+    app, _ = participant
+    clock = 10_000.5
+    monkeypatch.setattr(field_capture, "perf_counter", lambda: clock)
+    pane = _prepare(app)
+    _start(app, pane)
+    assert pane.mark_reaction("positive")
+    clock = 10_005.5
+    assert pane.mark_reaction("negative")
+    pane.setup.stop_button.invoke()
+    review = pane.review
+    _wait(app.root, lambda: review.save_button.instate(["!disabled"]), "private review")
+    for description in ("Birch forest stream", "Pine forest stream"):
+        review.description.delete("1.0", "end")
+        review.description.insert("1.0", description)
+        review.permissions["create"].set(True)
+        review.save_button.invoke()
+    _wait(app.root, lambda: pane.job is None, "session after review")
+
+    ui = app.session
+    selected, excluded = ui.vault.records()
+    assert (selected["reaction"], excluded["reaction"]) == ("positive", "negative")
+    ui.tabs.select(ui.search)
+    ui.query.set("forest stream")
+    ui.run_query(True)
+    assert ui.displayed_brief["evidence_ids"] == [selected["id"]]
+    assert ui.displayed_brief["exclusions"][0]["id"] == excluded["id"]
+    path = tmp_path / "owner-approved-stream.png"
+    monkeypatch.setattr(desktop.filedialog, "asksaveasfilename", lambda **_: str(path))
+    ui.export()
+    with Image.open(path) as image:
+        assert image.format == "PNG" and image.size == (768, 512)
+
+    ui.vault.withdraw([selected["id"]], revision=ui.vault.revision(), use="create")
+    ui.refresh()
+    ui.run_query(True)
+    assert ui.displayed_brief is None and ui.export_button.instate(["disabled"])
+
+
+@pytest.mark.parametrize("preferred", ["birch", "pine"])
+def test_live_reaction_transfers_to_a_later_unrated_encounter(
+    participant, camera, monkeypatch, preferred
+):
+    app, _ = participant
+    clock = 10_000.5
+    monkeypatch.setattr(field_capture, "perf_counter", lambda: clock)
+    pane = _prepare(app)
+    _start(app, pane)
+    assert pane.mark_reaction("positive" if preferred == "birch" else "negative")
+    clock = 10_005.5
+    assert pane.mark_reaction("positive" if preferred == "pine" else "negative")
+    pane.setup.stop_button.invoke()
+    review = pane.review
+    _wait(app.root, lambda: review.save_button.instate(["!disabled"]), "private review")
+    for tree in ("birch", "pine"):
+        review.description.delete("1.0", "end")
+        review.description.insert("1.0", f"{tree} forest stream")
+        review.permissions["create"].set(True)
+        review.save_button.invoke()
+    _wait(app.root, lambda: pane.job is None, "completed approval")
+
+    vault = app.session.vault
+    later = {
+        vault.add(
+            capture.observation(
+                f"{tree} forest stream",
+                tags=[tree],
+                uses=["create"],
+                occurred_at="2026-01-02T12:00:00Z",
+            )
+        ): tree
+        for tree in ("birch", "pine")
+    }
+    model = PersonalModel(vault.records())
+    cue = "forest stream"
+    baseline = model.candidates(cue, "create", allowed_ids=set(later), use_reactions=False)
+    ranked = model.candidates(cue, "create", allowed_ids=set(later))
+    assert baseline[0]["score"] == pytest.approx(baseline[1]["score"])
+    assert ranked[0]["score"] > ranked[1]["score"]
+    assert later[ranked[0]["id"]] == preferred
+    assert grounded_brief(cue, ranked[:1])["scene"]["controls"]["tree"] == preferred
+
+
 def test_public_stop_blocks_save_before_desktop_observes_veto(participant, camera, monkeypatch):
     app, path = participant
     control = _PublicStop("image")
     monkeypatch.setattr(field_capture, "BystanderControl", lambda _mode: control)
+    monkeypatch.setattr(field_capture, "perf_counter", lambda: 10_000.25)
     pane = _prepare(app, bystander=True)
     _start(app, pane)
+    assert pane.mark_reaction("negative")
     pane.setup.stop_button.invoke()
     _wait(app.root, lambda: pane.review.save_button.instate(["!disabled"]), "private review")
     assert _contents(pane.review.description) == _sample(0)["description"]
+    assert pane.review.reaction.get() == "negative"
     pane.review.permissions["recall"].set(True)
 
     control.press()

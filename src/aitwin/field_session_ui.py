@@ -39,6 +39,7 @@ class FieldSessionPane(ttk.Frame):
             self.discard,
             on_begin=self.begin,
             on_reconnect=self.reconnect,
+            on_reaction=self.mark_reaction,
         )
         self.setup.grid(row=0, column=0, sticky="nsew")
         self.review = FieldReviewPanel(self, self._decide, self.status)
@@ -88,6 +89,15 @@ class FieldSessionPane(ttk.Frame):
             self.setup.set_state("capturing", "Reopening the selected sensors.")
             self.job.reconnect()
 
+    def mark_reaction(self, value):
+        if self.job is None or self._closing is not None or self._stop_requested:
+            return False
+        try:
+            return self.job.mark_reaction(value)
+        except FieldVeto:
+            self._finish(_PUBLIC_VETO)
+            return False
+
     def discard(self):
         self._finish("Pending observations were discarded.")
 
@@ -128,6 +138,8 @@ class FieldSessionPane(ttk.Frame):
             self.setup.show_progress(
                 data, completed=int(slot[1]) if slot else None, total=self._slot_total
             )
+        elif kind == "reaction_available":
+            self.setup.set_reaction_available(data and not self._stop_requested)
         elif kind == "reconnect" and not self._stop_requested:
             self.setup.set_state(
                 "reconnect", f"{data} Check the selected devices before reconnecting."
@@ -141,7 +153,13 @@ class FieldSessionPane(ttk.Frame):
 
     def _start_review(self, plan, identity, drafts, report):
         blocked = sum(slot["status"] == "replay_blocked" for slot in report["slots"])
-        self._summary = f"Protected replay samples skipped {blocked}." if blocked else None
+        summary = [f"Protected replay samples skipped {blocked}."] if blocked else []
+        if marks := report.get("reaction_marks"):
+            if marks["matched"]:
+                summary.append(f"Samples with owner marks {marks['matched']}.")
+            if marks["unmatched"]:
+                summary.append(f"Unmatched marks discarded {marks['unmatched']}.")
+        self._summary = " ".join(summary) or None
         if not drafts:
             outcome = self._summary or report["reason"]
             self._finish(f"No drafts to review. {outcome}")

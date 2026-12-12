@@ -8,6 +8,14 @@ Select **Prepare session**. Place the public stop window within reach before sel
 
 Edit the suggested description and tags, report your reaction, and choose separately whether to allow recall and creation. **Clear descriptive features** retains capture timing. An optional sound summary can also be removed on its own. A grouped draft can be split at an original sample. The pieces reopen with their sampled descriptions and require separate approval. Both use permissions start unchecked. An unapproved draft exists only during the session.
 
+### Mark a reaction during live sampling
+
+On the owner screen, select **Positive**, **Neutral**, or **Negative** under **Reaction for review**. The controls appear once the live devices are ready. Use `1`, `2`, or `3` while a field control has keyboard focus. Reaction marks are available for local sensors and paired Aria glasses. A brief session may finish before an owner can mark it. Owners can also report a reaction while reviewing a draft.
+
+The latest mark in a completed sample window appears on that sample in review. Each marked sample opens on its own so its reaction applies to that sample. Marks in gaps, late samples, or incomplete samples are discarded. The review shows the sample number and elapsed host time. It takes a separate **Save observation** to keep the label and a separate permission to use it for recall or creation. Changing the reaction or clearing descriptive features removes the in-session timing. Closing the vault, discarding the session, or a public stop erases pending marks with their drafts.
+
+The local worker uses the actual host request start and the scheduled end of the sample. The Aria worker anchors the schedule to the first RGB receipt and starts each matching window at or after the receipt of that sample's RGB frame. The complete sample must reach the worker by the end of the window. The desktop and workers compare host performance counters. An Aria host receipt includes transport and decode delay. The saved offset locates the owner's self-report within that host window. Measure the hardware delay separately when the study needs device-time alignment. [Python performance counter](https://docs.python.org/3.11/library/time.html#time.perf_counter)
+
 ## Capture and review in the terminal
 
 A participant can start a laptop or rucksack session with a USB camera, a microphone, or both. Install the project’s `devices` extra and connect the chosen devices. The terminal shows the proposed sensors, duration, sample count, and clip duration. Type `START` to open the devices. Ctrl+C in the owner's terminal ends acquisition and moves completed drafts into review.
@@ -75,6 +83,8 @@ An incomplete microphone clip expires at the end of its sampling interval. An in
 ## Verification
 
 The desktop tests exercise explicit start, owner stop, selective approval, public veto, and locking while a separate sensor worker runs. The Gen 2 callback job also drives the desktop with a pinned recording, approves a reviewed RGB and microphone draft, and blocks a renamed replay after withdrawal. [Repository verification](../.github/workflows/verify.yml)
+
+The live reaction test drives the desktop with a spawned synthetic sensor worker. It checks a replacement mark, a mark in an incomplete slot, owner approval, veto, and provenance on reopening the vault. A second test approves positive and negative marks and checks the resulting image brief, PNG export, and creation withdrawal. A transfer test gives two synthetic owners opposing reactions and checks that the learned scores rank the corresponding tree first among equally relevant unrated observations from a later day. The callback tests check the host timing calculation with synthetic Aria packets. Live headset timing and the usability of marking during a real activity still need measurement.
 
 Run `python -m pytest tests/test_field*.py` in a shell that expands file patterns, or `python -m pytest tests -k field` on any platform. The tests exercise image-only, audio-only and paired capture through simulated OpenCV and PortAudio devices. They cover incomplete audio, inactive streams, blocked reads, panel loss, owner-confirmed reopening, retraction during review and a stop racing an owner save. Reopening the encrypted vault checks what persisted. USB compatibility, sensor indicator behavior, synchronization error and battery consumption remain hardware measurements.
 

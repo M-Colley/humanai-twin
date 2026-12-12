@@ -248,6 +248,7 @@ def _sample_slots(plan, devices, emit, stop, clock=None, window=None):
         try:
             slot_deadline = min(start + offset + plan.interval, deadline)
             image, audio, measured = devices.sample(stop, slot_deadline, start)
+            collected_in_window = clock() < slot_deadline
             timing.update(measured)
             if stop.is_set():
                 break
@@ -259,6 +260,8 @@ def _sample_slots(plan, devices, emit, stop, clock=None, window=None):
             draft["occurred_at"] = (origin + timedelta(seconds=actual)).isoformat()
             draft["uses"] = []
             timing["encoded_s"] = clock() - start
+            if collected_in_window:
+                timing["_reaction_window"] = (start + actual, slot_deadline)
             emit(("draft", index, {"status": "completed", **timing}, draft))
             del image, audio, draft
         except InterruptedError:
@@ -371,7 +374,17 @@ def _join_aria(process, receiver, report, timeout):
     process.join(max(0.0, deadline - time.perf_counter()))
 
 
-def _collect_attempt(plan, worker, progress, vetoed, window=None, *, stopped=None):
+def _collect_attempt(
+    plan,
+    worker,
+    progress,
+    vetoed,
+    window=None,
+    *,
+    stopped=None,
+    capture_active=None,
+    reaction_windows=None,
+):
     offsets = plan.offsets()
     report = _capture_report(offsets)
     drafts = []
@@ -420,6 +433,8 @@ def _collect_attempt(plan, worker, progress, vetoed, window=None, *, stopped=Non
                 if kind == "ready":
                     deadline = event[1] + plan.duration + 0.25
                     report["ready"] = True
+                    if capture_active is not None:
+                        capture_active(True)
                     if progress:
                         progress("Sampling started. Ctrl+C stops capture.")
                 elif kind == "end":
@@ -428,6 +443,9 @@ def _collect_attempt(plan, worker, progress, vetoed, window=None, *, stopped=Non
                     break
                 elif kind != "aria_status":
                     _, index, timing, *payload = event
+                    reaction_window = timing.pop("_reaction_window", None)
+                    if reaction_windows is not None and kind == "draft" and reaction_window:
+                        reaction_windows[index] = reaction_window
                     report["slots"][index].update(timing)
                     drafts.extend(payload)
                     status = timing["status"]
@@ -457,19 +475,23 @@ def _collect_attempt(plan, worker, progress, vetoed, window=None, *, stopped=Non
         report["reason"] = "participant stopped"
     finally:
         stop.set()
-        if plan.aria is None:
-            process.join(0.25)
-        else:
-            _join_aria(process, receiver, report, 2.0 if plan.aria.serial else 0.5)
-        if process.is_alive():
-            process.terminate()
-            process.join(1.0)
-        if process.is_alive():
-            process.kill()
-            process.join()
-        report["worker_exit_code"] = process.exitcode
-        process.close()
-        receiver.close()
+        try:
+            if capture_active is not None:
+                capture_active(False)
+        finally:
+            if plan.aria is None:
+                process.join(0.25)
+            else:
+                _join_aria(process, receiver, report, 2.0 if plan.aria.serial else 0.5)
+            if process.is_alive():
+                process.terminate()
+                process.join(1.0)
+            if process.is_alive():
+                process.kill()
+                process.join()
+            report["worker_exit_code"] = process.exitcode
+            process.close()
+            receiver.close()
     unconfirmed = report.get("aria_source_status") in {
         "live_starting",
         "live_started",
@@ -493,10 +515,23 @@ def _collect_attempt(plan, worker, progress, vetoed, window=None, *, stopped=Non
     return drafts, report, failure
 
 
-def collect(plan, *, worker=_worker, progress=None, vetoed=None, reconnect=None, stopped=None):
+def collect(
+    plan,
+    *,
+    worker=_worker,
+    progress=None,
+    vetoed=None,
+    reconnect=None,
+    stopped=None,
+    capture_active=None,
+    reaction_windows=None,
+):
     """Collect drafts in memory, with owner-confirmed recovery on the original clock."""
+    monitor = dict(
+        stopped=stopped, capture_active=capture_active, reaction_windows=reaction_windows
+    )
     if not plan.recover:
-        drafts, report, _ = _collect_attempt(plan, worker, progress, vetoed, stopped=stopped)
+        drafts, report, _ = _collect_attempt(plan, worker, progress, vetoed, **monitor)
         return drafts, report
     if reconnect is None:
         raise ValueError("Device recovery requires a reconnection prompt.")
@@ -511,7 +546,7 @@ def collect(plan, *, worker=_worker, progress=None, vetoed=None, reconnect=None,
     while first_slot < len(offsets):
         window = CaptureWindow(start, origin, first_slot)
         pending, result, failure = _collect_attempt(
-            plan, worker, progress, vetoed, window, stopped=stopped
+            plan, worker, progress, vetoed, window, **monitor
         )
         drafts.extend(pending)
         for index, slot in enumerate(result["slots"]):

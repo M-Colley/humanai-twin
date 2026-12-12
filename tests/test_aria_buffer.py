@@ -40,7 +40,9 @@ def test_out_of_order_modalities_join_at_device_time_with_owned_rgb_and_pcm():
     first = audio(buffer, times[:30])
     second = audio(buffer, times[30:])
     start = int(times[5] - 16_332)
+    before = perf_counter()
     pixels = rgb(buffer, start)
+    after = perf_counter()
     wall_start = datetime.now(UTC)
     anchor = buffer.first_rgb(Event(), perf_counter() + 1)
     assert anchor is not None and anchor[0] == start
@@ -53,6 +55,7 @@ def test_out_of_order_modalities_join_at_device_time_with_owned_rgb_and_pcm():
     assert pair is not None
     assert np.all(pair.rgb == 15) and pair.pcm16 == expected
     assert pair.rgb_ns == start
+    assert before <= buffer.first_rgb_host_s == pair.rgb_received_host_s <= after
     assert pair.audio_first_ns == times[5] and pair.audio_last_ns == times[68]
 
 

@@ -22,6 +22,7 @@ _PHASES = {
 }
 _TIMED = {"capturing", "reconnect", "stopping"}
 _PATH_OPTIONS = {"aria-replay", "aria-clock-alignment"}
+_REACTION_KEYS = (("1", "positive"), ("2", "neutral"), ("3", "negative"))
 
 
 class _FieldParser(argparse.ArgumentParser):
@@ -32,11 +33,23 @@ class _FieldParser(argparse.ArgumentParser):
 class FieldSetupPanel(ttk.Frame):
     """Hand explicit capture and stop requests to the owner session controller."""
 
-    def __init__(self, parent, on_start, on_stop, on_discard, *, on_begin, on_reconnect=None):
+    def __init__(
+        self,
+        parent,
+        on_start,
+        on_stop,
+        on_discard,
+        *,
+        on_begin,
+        on_reconnect=None,
+        on_reaction=None,
+    ):
         super().__init__(parent, padding=10)
         self._on_start = on_start
         self._on_stop = on_stop
         self._on_discard = on_discard
+        self._on_reaction = on_reaction
+        self._reaction_available = False
         self._phase = "idle"
         self._started_at = None
         self._timer = None
@@ -109,13 +122,14 @@ class FieldSetupPanel(ttk.Frame):
         self.reconnect_button = ttk.Button(
             buttons, text="Reconnect devices", command=on_reconnect
         )
-        for button in (
+        session_buttons = (
             self.prepare_button,
             self.start_button,
             self.stop_button,
             self.discard_button,
             self.reconnect_button,
-        ):
+        )
+        for button in session_buttons:
             button.pack(side="left", padx=(0, 5))
 
         self.message = tk.StringVar(self)
@@ -131,6 +145,36 @@ class FieldSetupPanel(ttk.Frame):
         ttk.Label(progress_area, textvariable=self.elapsed, width=16, anchor="e").grid(
             row=0, column=1, sticky="e"
         )
+        self._reaction_controls = ttk.Frame(self)
+        self._reaction_controls.grid(row=9, sticky="ew", pady=(6, 0))
+        ttk.Label(self._reaction_controls, text="Reaction for review").pack(
+            side="left", padx=(0, 6)
+        )
+        self.reaction_feedback = tk.StringVar(self)
+        self.reaction_buttons = {}
+        for key, reaction in _REACTION_KEYS:
+            button = ttk.Button(
+                self._reaction_controls,
+                text=f"{reaction.title()} ({key})",
+                command=lambda value=reaction: self._mark_reaction(value),
+            )
+            button.pack(side="left", padx=(0, 5))
+            self.reaction_buttons[reaction] = button
+        ttk.Label(self._reaction_controls, textvariable=self.reaction_feedback).pack(side="left")
+        if on_reaction is not None:
+            for widget in (
+                self,
+                *self._fields,
+                *session_buttons,
+                *self.reaction_buttons.values(),
+            ):
+                for key, reaction in _REACTION_KEYS:
+                    widget.bind(
+                        f"<KeyPress-{key}>",
+                        lambda _event, value=reaction: self._mark_reaction(value),
+                        add="+",
+                    )
+        self.bind("<Unmap>", lambda _event: self.reaction_feedback.set(""), add="+")
         self._trace_ids = [
             (variable, variable.trace_add("write", self._configure_source))
             for variable in (self.source, self.mode)
@@ -224,6 +268,41 @@ class FieldSetupPanel(ttk.Frame):
         if enabled:
             for widget in self._mode_disabled.get(mode, ()):
                 widget.state(["disabled"])
+        self._update_reaction_controls()
+
+    def _can_mark_reaction(self):
+        return (
+            self._on_reaction is not None
+            and self._reaction_available
+            and self._phase == "capturing"
+            and self.source.get() in {LOCAL, GLASSES}
+        )
+
+    def _update_reaction_controls(self):
+        if self._can_mark_reaction():
+            self._reaction_controls.grid()
+            state = "!disabled"
+        else:
+            self._reaction_controls.grid_remove()
+            self.reaction_feedback.set("")
+            state = "disabled"
+        for button in self.reaction_buttons.values():
+            button.state([state])
+
+    def set_reaction_available(self, available):
+        """Enable owner marks while the live worker can receive one."""
+        self._reaction_available = bool(available) and self._phase == "capturing"
+        self._update_reaction_controls()
+
+    def _mark_reaction(self, reaction):
+        if not self._can_mark_reaction() or not self._reaction_controls.winfo_viewable():
+            return None
+        accepted = self._on_reaction(reaction)
+        if self.winfo_exists() and self._can_mark_reaction():
+            self.reaction_feedback.set(
+                f"{reaction.title()} marked." if accepted else "Reaction mark unavailable."
+            )
+        return "break"
 
     def _arguments(self):
         mode = self._mode()
@@ -316,6 +395,8 @@ class FieldSetupPanel(ttk.Frame):
             if phase == "idle":
                 self.progress.configure(maximum=100, value=0)
         self._phase = phase
+        if phase != "capturing":
+            self._reaction_available = False
         self._configure_source()
         self.prepare_button.state(["!disabled" if phase == "idle" else "disabled"])
         self.start_button.state(["!disabled" if phase == "ready" else "disabled"])

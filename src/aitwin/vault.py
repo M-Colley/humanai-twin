@@ -16,6 +16,7 @@ import struct
 from bisect import bisect_left
 from collections.abc import Iterable, Iterator
 from contextlib import closing, contextmanager
+from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
 from typing import NamedTuple, Self
@@ -25,11 +26,17 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-from .history import is_preference_event, is_preference_reset
+from .history import _instant, is_preference_event, is_preference_reset
 
 _FORMAT = b"aitwin/vault/1/"
 _INVENTORY_ENTRY = struct.Struct("16s32s")
 _NONCE_BYTES = 12
+_KNOWLEDGE_TIME = struct.Struct(">q")
+_KNOWLEDGE_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_KNOWLEDGE_JOIN = (
+    "SELECT experiences.token, experiences.sealed, knowledge_times.sealed FROM experiences "
+    "LEFT JOIN knowledge_times USING(token)"
+)
 
 
 class VaultError(ValueError):
@@ -77,6 +84,21 @@ def _encode_record(record: dict) -> bytes:
     except (TypeError, ValueError, RecursionError) as exc:
         raise ValueError("Records must contain only finite, JSON-native values.") from exc
     return data
+
+
+def _knowledge_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _knowledge_microseconds(value: str | datetime) -> int:
+    try:
+        stamp = _instant(value) if isinstance(value, str) else value
+        if not isinstance(stamp, datetime) or stamp.utcoffset() is None:
+            raise ValueError
+        elapsed = stamp - _KNOWLEDGE_EPOCH
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Supply an approval cutoff with a UTC offset.") from exc
+    return (elapsed.days * 86400 + elapsed.seconds) * 1_000_000 + elapsed.microseconds
 
 
 def _cipher(password: str | bytes, salt: bytes) -> AESGCM:
@@ -467,6 +489,7 @@ class Vault:
         try:
             with self._db:
                 self._db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                self._knowledge_ready = False
                 yield
         except BaseException as exc:
             # The in-memory tree may have been updated before a statement or commit failed.
@@ -650,6 +673,43 @@ class Vault:
         self._db.execute("INSERT INTO experiences VALUES (?, ?)", (token, sealed))
         return token
 
+    def _insert_known(self, uid, data):
+        token = self._insert(uid, data)
+        self._write_knowledge(uid, token, _knowledge_microseconds(_knowledge_now()))
+        return token
+
+    def _has_knowledge_times(self):
+        return (
+            self._db.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='knowledge_times'"
+            ).fetchone()
+            is not None
+        )
+
+    def _write_knowledge(self, uid, token, microseconds):
+        if not self._knowledge_ready:
+            # Earlier clients delete and replace the same experiences rows. The trigger
+            # retracts their old approval stamp even when the client cannot write a new one.
+            self._db.execute(
+                "CREATE TABLE IF NOT EXISTS knowledge_times "
+                "(token BLOB PRIMARY KEY, sealed BLOB NOT NULL) WITHOUT ROWID"
+            )
+            self._db.execute(
+                "CREATE TRIGGER IF NOT EXISTS knowledge_times_experience_delete "
+                "AFTER DELETE ON experiences BEGIN "
+                "DELETE FROM knowledge_times WHERE token=old.token; END"
+            )
+            self._knowledge_ready = True
+        sealed = self._seal(_KNOWLEDGE_TIME.pack(microseconds), b"knowledge/time/" + uid + token)
+        self._db.execute("INSERT INTO knowledge_times VALUES (?, ?)", (token, sealed))
+
+    def _decode_knowledge(self, uid, token, sealed):
+        try:
+            data = self._unseal(sealed, b"knowledge/time/" + uid + token)
+            return _KNOWLEDGE_TIME.unpack(data)[0]
+        except (VaultError, struct.error) as exc:
+            raise VaultError("Record approval time failed authentication.") from exc
+
     @staticmethod
     def _uid(identifier: str) -> bytes:
         try:
@@ -676,7 +736,7 @@ class Vault:
         if uid.bytes in catalog.locations or uid.bytes in catalog.replay_blocks:
             raise VaultError("Record UUID collision.")
         page = catalog.append_page()
-        catalog.put(page, uid.bytes, self._insert(uid.bytes, data), refs, ingest_key, span)
+        catalog.put(page, uid.bytes, self._insert_known(uid.bytes, data), refs, ingest_key, span)
         dirty.add(page)
         return str(uid)
 
@@ -776,11 +836,14 @@ class Vault:
         """Return an authenticated snapshot in insertion order."""
         return self.records_with_revision()[1]
 
-    def records_with_revision(self) -> tuple[str, list[dict]]:
-        """Read one revision and all of its records within one SQLite snapshot."""
+    def records_with_revision(
+        self, *, known_before: str | datetime | None = None
+    ) -> tuple[str, list[dict]]:
+        """Read one snapshot, optionally keeping only versions approved before the cutoff."""
+        cutoff = _knowledge_microseconds(known_before) if known_before is not None else None
         with self._transaction():
             catalog = self._inventory()
-            return catalog.revision, self._snapshot_records(catalog)
+            return catalog.revision, self._snapshot_records(catalog, cutoff)
 
     def replay_block_ranges(self, stream_digest: str) -> tuple[tuple[int, int], ...]:
         """Read the current inclusive blocked ranges for one recording."""
@@ -844,22 +907,31 @@ class Vault:
             }
             return catalog.revision, records, spans
 
-    def _snapshot_records(self, catalog):
+    def _snapshot_records(self, catalog, cutoff=None):
         entries = (entry for page in catalog.pages for entry in page.items())
         expected = {token: (position, uid) for position, (uid, token) in enumerate(entries)}
         records = [None] * len(catalog.locations)
         if len(expected) != len(records):
             raise VaultError("Duplicate encrypted row.")
 
-        for token, sealed in self._db.execute("SELECT token, sealed FROM experiences"):
+        query = (
+            _KNOWLEDGE_JOIN
+            if cutoff is not None and self._has_knowledge_times()
+            else "SELECT token, sealed, NULL FROM experiences"
+        )
+        for token, sealed, approval in self._db.execute(query):
             match = expected.pop(token, None)
             if match is None or not _matches_token(token, sealed):
                 raise VaultError("Vault record failed inventory verification.")
             position, uid = match
+            if cutoff is not None and (
+                approval is None or self._decode_knowledge(uid, token, approval) >= cutoff
+            ):
+                continue
             records[position] = self._decode_record(uid, sealed)
         if expected:
             raise VaultError("Vault is missing an authenticated record.")
-        return records
+        return records if cutoff is None else [record for record in records if record is not None]
 
     def records_page(
         self, offset: int = 0, *, limit: int = 100, include_id: str | None = None
@@ -1064,6 +1136,7 @@ class Vault:
         destination = Path(destination)
         with _new_file(destination), self._transaction():
             original = self._inventory()
+            has_knowledge = self._has_knowledge_times()
             with closing(_connect(destination)) as db:
                 copy = Vault(db, cipher, salt)
                 with copy._transaction(write=True):
@@ -1074,12 +1147,21 @@ class Vault:
                         for uid, token in page.items():
                             sealed = self._sealed_row(token)
                             data = self._unseal(sealed, b"record/" + uid)
+                            approval = None
+                            if has_knowledge:
+                                timestamp = self._db.execute(
+                                    "SELECT sealed FROM knowledge_times WHERE token=?", (token,)
+                                ).fetchone()
+                                if timestamp is not None:
+                                    approval = self._decode_knowledge(uid, token, timestamp[0])
                             if cipher is self._cipher:
                                 db.execute(
                                     "INSERT INTO experiences VALUES (?, ?)", (token, sealed)
                                 )
                             else:
                                 token = copy._insert(uid, data)
+                            if approval is not None:
+                                copy._write_knowledge(uid, token, approval)
                             catalog.put(
                                 catalog.append_page(),
                                 uid,
@@ -1112,7 +1194,7 @@ class Vault:
     def _replace_body(self, catalog, uid, data, refs, dirty):
         page = catalog.locations[uid]
         self._db.execute("DELETE FROM experiences WHERE token=?", (catalog.pages[page][uid],))
-        catalog.put(page, uid, self._insert(uid, data), refs)
+        catalog.put(page, uid, self._insert_known(uid, data), refs)
         dirty.add(page)
 
     def replace(

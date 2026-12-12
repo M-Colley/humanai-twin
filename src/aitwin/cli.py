@@ -155,6 +155,10 @@ def parser():
             "--since", help="require observations to start at or after this ISO 8601 time"
         )
         q.add_argument("--before", help="require observations to end before this ISO 8601 time")
+        q.add_argument(
+            "--known-before",
+            help="require current record versions to have been saved before this ISO 8601 time",
+        )
         q.add_argument("--modality", choices=["note", "audio", "image", "episode"])
         if cmd == "timeline":
             continue
@@ -336,7 +340,11 @@ def _unlocked(args, vault):
     if cmd == "backup":
         vault.backup(args.destination)
         return {"encrypted_backup": str(args.destination)}
-    revision, rows = vault.records_with_revision()
+    cutoff = getattr(args, "known_before", None)
+    if cutoff is None:
+        revision, rows = vault.records_with_revision()
+    else:
+        revision, rows = vault.records_with_revision(known_before=cutoff)
     history = select_history(rows, since=args.since, before=args.before, modality=args.modality)
     if cmd == "timeline":
         return timeline(history)
@@ -350,6 +358,8 @@ def _unlocked(args, vault):
     if cmd == "recall":
         return model.recall(query, limit=args.limit)
     brief = model.brief(query, limit=args.limit)
+    if cutoff is not None:
+        brief["known_before"] = _instant(cutoff).isoformat()
     if cmd == "draw":
         if args.output.exists():
             raise FileExistsError(args.output)

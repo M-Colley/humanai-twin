@@ -36,6 +36,18 @@ The semantic run used Python 3.12.13, scikit-learn 1.9.1, NumPy 2.5.5, Pillow 13
 
 The fixture tests whether changing one owner's inputs changes retrieval and rendering in the expected direction. The ranking ties make the personal feedback term identifiable. They also favor a learner that transfers ratings between repeated object names. Each test of revocation or deletion uses the public vault API. The reopened vault supplies a fresh model. Pixel equality tests rendering determinism and the effect of supported tags. A study with participants is needed to measure memory, creativity and agency.
 
+## Rehearse a dual-clock comparison
+
+```sh
+uv run --locked python scripts/verify_knowledge_cutoff.py --check
+```
+
+Event time describes when an experience occurred. Knowledge time records when its current version entered the vault. A recording can occur one day and gain approval on a later day. A later description, reaction, or permission correction also changes the evidence available to the model. Set `--before` and `--known-before` together when both clocks must precede a cutoff. The fixture sets both boundaries at the same UTC instant. Knowledge-time filtering excludes versions with unknown approval times.
+
+The script uses synthetic media, fixed clocks, encrypted vaults, and the ordinary CLI. It imports an earlier recording after the cutoff, corrects a description and reaction, grants recall to a previously withheld observation, and stores backdated feedback and a reset. The two-cutoff fit compares against a control containing the retained eligible observations. The script checks the ranked evidence and seeded PNG, then repeats the fit after rekeying. A later withdrawal removes permission and dependent feedback from subsequent fits. The JSON report lists each check and the three PNG hashes. Use `--output PATH` to save the report. [Assay script](../scripts/verify_knowledge_cutoff.py)
+
+A retrospective fit uses the eligible record versions still present in the vault. Collect both conditions at each registered visit if the study needs the exact earlier prediction. Run each comparison from one authenticated vault revision, and retain only the outcome measures the participant approves for study use. Record any later change in consent as a protocol event. This assay measures software behavior with invented observations.
+
 ## Participant protocol
 
 ### Apparatus

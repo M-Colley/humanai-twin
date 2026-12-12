@@ -125,6 +125,78 @@ def test_blinded_day7_analysis_with_incomplete_pairs(tmp_path):
     assert result["lexical_mean"] == 0.5 and result["personal_mean"] == 1.0
     assert result["effect_pp"] == pytest.approx(50.0)
     assert result["percentile_95_ci_pp"] == [0.0, 100.0]
+
+    audit = run / "evidence.jsonl"
+    attempts = []
+    evidence_id = "3e6fdfa3-0a7f-4e34-9a21-ccb16e7f20c1"
+    for assignment in rows(run / "schedule.csv"):
+        pid, condition = assignment["participant"], assignment["condition"]
+        if index[pid] > 2:
+            continue
+        event = {
+            "participant": pid,
+            "phase": "initial",
+            "item": assignment["period"],
+            "condition": condition,
+            "set": assignment["set"],
+            "evidence_ids": [],
+        }
+        if condition == "unaided":
+            attempts.append(event)
+            continue
+        event.update(
+            weight=0.25 if condition == "personal" else 0.0,
+            limit=2,
+            revision="a" * 64,
+            eligible=6,
+            rated=2,
+            evidence_ids=[evidence_id],
+        )
+        if condition == "personal":
+            # The same final revision was displayed in both arms. A prior different display
+            # still makes the pair varied. Retries of one revision remain matched.
+            attempts.append(event | {"revision": ("a" if index[pid] == 0 else "b") * 64})
+        attempts.append(event)
+    trial = next(iter(key.values()))
+    attempts.append(
+        {"participant": trial["participant"], "phase": "delayed", "item": trial["trial"]}
+    )
+
+    def write_audit(entries):
+        audit.write_text("".join(json.dumps(row) + "\n" for row in entries), encoding="utf-8")
+
+    write_audit(attempts)
+    audited = cli(*args).stdout
+    assert all(
+        secret not in audited
+        for secret in (evidence_id, trial["participant"], "a" * 64, "b" * 64)
+    )
+    assert json.loads(audited) == first | {
+        "assisted_revision_check": {
+            "matched_revision_pairs": 1,
+            "varied_revision_pairs": 1,
+            "missing_evidence_pairs": 0,
+            "matched_revision_effect_pp": 100.0,
+        }
+    }
+    missing_arm = [
+        row
+        for row in attempts
+        if not (index[row["participant"]] == 1 and row.get("condition") == "lexical")
+    ]
+    write_audit(missing_arm)
+    assert json.loads(cli(*args).stdout)["assisted_revision_check"] == {
+        "matched_revision_pairs": 1,
+        "varied_revision_pairs": 0,
+        "missing_evidence_pairs": 1,
+        "matched_revision_effect_pp": 100.0,
+    }
+    write_audit([attempts[0] | {"set": "wrong exhibit"}])
+    bad = cli(*args, success=False).stderr
+    assert "Invalid private presentation record at evidence.jsonl:1" in bad
+    assert "wrong exhibit" not in bad and attempts[0]["participant"] not in bad
+    write_audit(attempts)
+
     responses[0]["response"] += " Revised after blind scoring."
     update(run / "responses.csv", responses)
     assert cli(*args, success=False).stderr

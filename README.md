@@ -66,7 +66,7 @@ uv run aitwin list
 
 The default vault lives in the user's local application data directory. Pass `--vault PATH` before the command to select another file. Replace `ID` below with the identifier returned by `note` or `list`. New observations start with both model uses disabled. An encrypted backup opens with the same passphrase and preserves record IDs.
 
-For held-out days, pass `--before 2026-01-15T00:00:00Z` to `recall`, `brief` or `draw`. The cutoff excludes later events before fitting either index. Add `--since` and `--modality` to select a specific period or input. The `timeline` command lists recall-permitted observations in event order. These views use the current permissions and corrections.
+Use `--before 2026-01-15T00:00:00Z` to bound when experiences occurred. Add `--known-before 2026-01-15T00:00:00Z` to bound when the current record versions became available to the vault. The two filters can run together before retrieval or generation. Use `--since` and `--modality` to select a period or input. The `timeline` command lists recall-permitted observations in event order. Current permissions and withdrawals still apply. [Dual-clock rehearsal](docs/evaluation.md#rehearse-a-dual-clock-comparison)
 
 ```shell
 uv run aitwin edit ID --description "The forest stream was lined with pines." --tag pine --use recall

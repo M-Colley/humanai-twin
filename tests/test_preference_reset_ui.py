@@ -111,15 +111,12 @@ def test_reset_and_undo_one_activity_purpose_through_desktop_controls(workspace,
     assert view.tree.set(reset_id, "kind") == "Reset"
     assert view.tree.set(reset_id, "description") == "Reset choices for trail planning (recall)"
 
-    review = []
-    monkeypatch.setattr(
-        desktop.messagebox,
-        "showinfo",
-        lambda title, text, **_: review.append((title, json.loads(text))),
-    )
     view.tree.selection_set(reset_id)
     view.review()
-    assert review == [("Preference reset", reset)] and view.edit_id is None
+    detail = view.preference_detail
+    assert detail.title() == "Preference reset" and view.edit_id is None
+    [body] = [child for child in detail.winfo_children() if isinstance(child, tk.Text)]
+    assert json.loads(body.get("1.0", "end-1c")) == reset
 
     current = show(panel, "Trail planning", "recall")
     assert current["preference_reset"]["id"] == reset_id
@@ -135,6 +132,7 @@ def test_reset_and_undo_one_activity_purpose_through_desktop_controls(workspace,
     assert "Earlier choices may apply again" in confirmations[-1][1]
     assert {row["id"]: row for row in view.vault.records()} == original
     assert not view.tree.exists(reset_id)
+    assert not detail.winfo_exists() and view.preference_detail is None
     restored = show(panel, "Trail planning", "recall")
     assert "preference_reset" not in restored and provenance(restored) == {reading}
 

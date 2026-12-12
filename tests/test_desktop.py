@@ -1,6 +1,9 @@
+import argparse
 import gc
 import io
+import os
 import wave
+from shutil import copyfile
 
 import numpy as np
 import pytest
@@ -63,6 +66,137 @@ def test_concurrent_edit_requires_review_before_saving_scene(participant, tmp_pa
         ui.save()
     ui.export()
     assert out.is_file()
+
+
+def test_library_applies_interval_protection_and_refreshes_other_views(participant):
+    ui = participant.session
+    source = "a" * 64
+    memory = desktop.capture.observation(
+        "Garden field note", occurred_at="2026-01-07T12:00:00Z", uses=["recall"]
+    )
+    protected, _ = ui.vault.add_once(memory, ingest_key="b" * 64, source_span=(source, 7, 10))
+    survivor = ui.vault.add(
+        desktop.capture.observation(
+            "Later field note", occurred_at="2026-01-07T14:00:00Z", uses=["recall"]
+        )
+    )
+    ui.refresh()
+    ui.tabs.select(ui.library)
+    ui.library_views.select(ui.withdrawal)
+    panel = ui.withdrawal
+    panel.since.set("2026-01-07T12:00:00Z")
+    panel.before.set("2026-01-07T13:00:00Z")
+    panel.action.set("Forget observations")
+    panel.block_replay.set(True)
+    panel.preview_button.invoke()
+    assert panel.tree.get_children() == (protected,)
+    assert panel.apply_button.instate(["!disabled"])
+    panel.tree.selection_set(protected)
+    panel.tree.event_generate("<<TreeviewSelect>>")
+    panel.inspect_button.invoke()
+    assert "Garden field note" in panel.details.get("1.0", "end")
+    panel.apply_button.invoke()
+    assert ui.tree.get_children() == (survivor,)
+    assert ui.replay_blocks.tree.get_children() == (protected,)
+    assert not panel.tree.get_children()
+    assert "Garden field note" not in panel.details.get("1.0", "end")
+    assert ui.vault.replay_block_ranges(source) == ((7, 10),)
+
+
+def test_desktop_withdrawal_blocks_renamed_native_aria_recording(
+    participant, tmp_path, monkeypatch
+):
+    from aitwin import aria
+
+    fixture = os.environ.get("AITWIN_ARIA_CALIBRATION_VRS")
+    if not fixture:
+        pytest.skip("Set AITWIN_ARIA_CALIBRATION_VRS to the pinned calibration recording.")
+    parser = argparse.ArgumentParser()
+    aria.add_arguments(parser)
+
+    def arguments(path, offset, duration):
+        return parser.parse_args(
+            [
+                str(path),
+                "--first-frame-at",
+                "2026-01-01T12:00:00Z",
+                "--offset-seconds",
+                offset,
+                "--interval-seconds",
+                "0.2",
+                "--audio-seconds",
+                duration,
+                "--max-frames",
+                "1",
+                "--use",
+                "recall",
+            ]
+        )
+
+    ui = participant.session
+    monkeypatch.setattr("builtins.input", lambda _: "s")
+    monkeypatch.setattr(desktop.messagebox, "showerror", lambda _, text, **_kw: pytest.fail(text))
+    seed = aria.review_import(arguments(fixture, "0.1", "0.09"), ui.vault)
+    (uid,) = seed["saved_ids"]
+    ui.refresh()
+    ui.tabs.select(ui.library)
+    ui.library_views.select(ui.withdrawal)
+    panel = ui.withdrawal
+    panel.since.set("2026-01-01T12:00:00.180000Z")
+    panel.before.set("2026-01-01T12:00:00.181000Z")
+    panel.action.set("Forget observations")
+    panel.block_replay.set(True)
+    panel.preview_button.invoke()
+    assert panel.tree.get_children() == (uid,)
+    panel.tree.selection_set(uid)
+    panel.update()
+    panel.inspect_button.invoke()
+    assert "100,000,625 through 189,994,138" in panel.details.get("1.0", "end")
+    panel.apply_button.invoke()
+    assert not ui.vault.records()
+
+    renamed = tmp_path / "renamed-calibration.vrs"
+    copyfile(fixture, renamed)
+    participant.lock()
+    monkeypatch.setattr("builtins.input", lambda _: pytest.fail("Blocked clip reached review"))
+    with desktop.Vault.open(tmp_path / "participant.db", "owner") as reopened:
+        replayed = aria.review_import(arguments(renamed, "0.145", "0.06"), reopened)
+        assert replayed["replay_blocked"] == 1
+        assert not replayed["saved_ids"] and not reopened.records()
+
+
+def test_library_forgets_one_selected_range_and_requires_fresh_selection(
+    participant, tmp_path, monkeypatch
+):
+    ui = participant.session
+    recording = "c" * 64
+    original, _ = ui.vault.add_once(
+        desktop.capture.observation("An approved range"),
+        ingest_key="d" * 64,
+        source_span=(recording, 12, 16),
+    )
+    ui.refresh()
+    ui.tree.selection_set(original)
+    monkeypatch.setattr(desktop.messagebox, "askyesno", lambda *a, **kw: False)
+    ui.forget_and_block_button.invoke()
+    assert ui.vault.get(original)["description"] == "An approved range"
+
+    def confirm_after_edit(*_args, **_kwargs):
+        with desktop.Vault.open(tmp_path / "participant.db", "owner") as other:
+            record = other.get(original)
+            record.pop("id")
+            other.replace(original, {**record, "description": "Current approved range"})
+        return True
+
+    monkeypatch.setattr(desktop.messagebox, "askyesno", confirm_after_edit)
+    with pytest.raises(desktop.VaultError, match="vault changed"):
+        ui.forget_and_block()
+    assert ui.vault.get(original)["description"] == "Current approved range"
+    assert ui.vault.replay_block_ranges(recording) == ()
+    monkeypatch.setattr(desktop.messagebox, "askyesno", lambda *a, **kw: True)
+    ui.forget_and_block_button.invoke()
+    assert not ui.tree.exists(original)
+    assert ui.vault.replay_block_ranges(recording) == ((12, 16),)
 
 
 def test_copy_under_new_passphrase_preserves_active_vault_and_unsaved_draft(

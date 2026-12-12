@@ -14,7 +14,7 @@ from . import audio_memory, capture
 from .history import is_preference_event, is_preference_reset
 from .images import save_generated_png
 from .model import PersonalModel, generate_scene
-from .vault import Vault, VaultError
+from .vault import Vault, VaultError, _same_snapshot
 
 LIBRARY_PAGE_SIZE = 100
 
@@ -51,13 +51,23 @@ def _display(widget, value):
     widget.configure(state="disabled")
 
 
+def _exists(widget):
+    try:
+        return bool(widget.winfo_exists())
+    except tk.TclError:
+        return False
+
+
 def _action(parent, fn):
     def run():
+        if not _exists(parent):
+            return None
         try:
             return fn()
         except Exception as exc:  # noqa: BLE001
             # Present backend and device driver errors at the participant action boundary.
-            messagebox.showerror("AI Twin", str(exc) or type(exc).__name__, parent=parent)
+            if _exists(parent):
+                messagebox.showerror("AI Twin", str(exc) or type(exc).__name__, parent=parent)
 
     return run
 
@@ -162,6 +172,8 @@ class Workspace(ttk.Frame):
     def __init__(self, root, vault, path, lock):
         super().__init__(root, padding=10)
         self.vault = vault
+        self._lock_vault = lock
+        self.preference_detail = None
         self.edit_id = None
         self.base = {}
         self.brief_query = None
@@ -196,6 +208,7 @@ class Workspace(ttk.Frame):
             row=2, sticky="ew", pady=(7, 0)
         )
         self._build_editor()
+        self._build_library_views()
         self._build_library()
         self._build_search()
         from .activity_ui import ActivityPanel
@@ -313,8 +326,30 @@ class Workspace(ttk.Frame):
         self.save_button = self._button(actions, "Save experience", self.save)
         self._button(actions, "Discard draft", self.discard)
 
+    def _build_library_views(self):
+        from .replay_blocks_ui import ReplayBlocksPanel
+        from .withdraw_ui import WithdrawalPanel
+
+        self.library.columnconfigure(0, weight=1)
+        self.library.rowconfigure(0, weight=1)
+        self.library_views = ttk.Notebook(self.library)
+        self.library_views.grid(sticky="nsew")
+        self.experiences = ttk.Frame(self.library_views, padding=6)
+        self.withdrawal = WithdrawalPanel(
+            self.library_views, self.vault, self.status, self.refresh
+        )
+        self.replay_blocks = ReplayBlocksPanel(
+            self.library_views, self.vault, self.status, self.refresh
+        )
+        for pane, label in (
+            (self.experiences, "Experiences"),
+            (self.withdrawal, "Withdraw interval"),
+            (self.replay_blocks, "Replay protections"),
+        ):
+            self.library_views.add(pane, text=label)
+
     def _build_library(self):
-        pane = self.library
+        pane = self.experiences
         pane.rowconfigure(0, weight=1)
         pane.columnconfigure(0, weight=1)
         self.tree = ttk.Treeview(
@@ -341,6 +376,9 @@ class Workspace(ttk.Frame):
         self._button(bar, "Review selected", self.review)
         self.review_id_button = self._button(bar, "Review by ID…", self.review_by_id)
         self._button(bar, "Forget selected…", self.forget)
+        self.forget_and_block_button = self._button(
+            bar, "Forget and block…", self.forget_and_block
+        )
         self._button(bar, "Refresh library", self.refresh)
         pager = ttk.Frame(pane)
         pager.grid(row=2, column=0, sticky="w", pady=(8, 0))
@@ -547,9 +585,15 @@ class Workspace(ttk.Frame):
             limit=LIBRARY_PAGE_SIZE,
             include_id=self.edit_id,
         )
-        if offset is None or revision != self.library_revision:
+        revision_changed = revision != self.library_revision
+        if revision_changed:
+            self._close_preference_detail()
+        if offset is None or revision_changed:
             self.clear_results()
             self.activity.reset()
+        if revision_changed:
+            self.withdrawal.invalidate_if_stale(revision)
+            self.replay_blocks.refresh()
         self.library_revision = revision
         self.library_offset = start
         if (
@@ -600,6 +644,14 @@ class Workspace(ttk.Frame):
         )
         if self.edit_id is not None and not edit_exists:
             self.load_draft({})
+        elif revision_changed and self.edit_id is not None and self._form() == self.baseline:
+            try:
+                current = self.vault.get(self.edit_id)
+                if not _same_snapshot(current, self.original):
+                    with self.vault.guard_revision(revision):
+                        self.load_draft(current)
+            except (KeyError, VaultError):
+                self.load_draft({})
 
     def _check_library(self):
         try:
@@ -625,18 +677,63 @@ class Workspace(ttk.Frame):
         if identifier and identifier.strip():
             self._review_record(identifier.strip())
 
+    def _close_preference_detail(self):
+        dialog = self.preference_detail
+        if dialog is not None:
+            self.preference_detail = None
+            dialog.destroy()
+
+    def _show_preference_detail(self, selected):
+        self._close_preference_detail()
+        dialog = tk.Toplevel(self)
+        self.preference_detail = dialog
+        dialog.title("Preference reset" if is_preference_reset(selected) else "Activity choice")
+        dialog.transient(self.winfo_toplevel())
+        dialog.columnconfigure(0, weight=1)
+        dialog.rowconfigure(0, weight=1)
+        body = _text(dialog, height=14, readonly=True)
+        body.configure(width=66)
+        body.grid(row=0, column=0, sticky="nsew", padx=(10, 0), pady=(10, 6))
+        scroll = ttk.Scrollbar(dialog, orient="vertical", command=body.yview)
+        scroll.grid(row=0, column=1, sticky="ns", padx=(0, 10), pady=(10, 6))
+        body.configure(yscrollcommand=scroll.set)
+        _display(body, json.dumps(selected, indent=2, ensure_ascii=False))
+        ttk.Button(dialog, text="Close", command=self._close_preference_detail).grid(
+            row=1, column=0, columnspan=2, sticky="e", padx=10, pady=(0, 10)
+        )
+
+        def clear_on_destroy(event):
+            if event.widget is dialog and self.preference_detail is dialog:
+                self.preference_detail = None
+
+        dialog.bind("<Destroy>", clear_on_destroy)
+        dialog.bind("<Escape>", lambda _: self._close_preference_detail())
+        dialog.bind("<Control-l>", lambda _: self._lock_vault())
+        dialog.protocol("WM_DELETE_WINDOW", self._close_preference_detail)
+        body.focus_set()
+
     def _review_record(self, identifier):
+        revision = self.vault.revision()
         selected = self.vault.get(identifier)
-        if is_preference_event(selected):
-            title = "Preference reset" if is_preference_reset(selected) else "Activity choice"
-            messagebox.showinfo(
-                title, json.dumps(selected, indent=2, ensure_ascii=False), parent=self
-            )
-            return
-        if self._can_discard():
-            self.load_draft(selected)
-            self.tabs.select(self.editor)
-            self.description.focus_set()
+        try:
+            if is_preference_event(selected):
+                with self.vault.guard_revision(revision):
+                    self._show_preference_detail(selected)
+                return
+            if not self._can_discard() or not _exists(self):
+                return
+            # The discard dialog runs a nested event loop. Its selected record can change.
+            revision = self.vault.revision()
+            current = self.vault.get(identifier)
+            if not _same_snapshot(current, selected):
+                raise VaultError("The selected record changed.")
+            with self.vault.guard_revision(revision):
+                self.load_draft(current)
+                self.tabs.select(self.editor)
+                self.description.focus_set()
+        except (KeyError, VaultError):
+            self.refresh()
+            self.status.set("The selected record changed. Review the current Library.")
 
     def forget(self):
         uid = self._selected()
@@ -649,7 +746,7 @@ class Workspace(ttk.Frame):
         else:
             title = "Forget experience"
             question = f"Delete {uid} from this vault?"
-        if messagebox.askyesno(title, question, parent=self):
+        if messagebox.askyesno(title, question, parent=self) and _exists(self):
             try:
                 self.vault.forget(uid, expected_revision=revision)
             except VaultError:
@@ -659,6 +756,36 @@ class Workspace(ttk.Frame):
             self.status.set(
                 "Preference reset removed." if reset else "Experience removed from this vault."
             )
+
+    def forget_and_block(self):
+        uid = self._selected()
+        try:
+            revision, span = self.vault.replay_span_with_revision(uid)
+        except KeyError as exc:
+            self.refresh()
+            raise VaultError("The selected experience is no longer available.") from exc
+        if revision != self.library_revision:
+            self.refresh()
+            raise VaultError("The library changed. Review the current experience first.")
+        if span is None:
+            raise ValueError(
+                "This experience has no saved replay range. Use Forget selected to remove it."
+            )
+        confirmed = messagebox.askyesno(
+            "Forget and block replay",
+            "Delete the selected experience and its dependent choices? "
+            "Matching recording material will be blocked in this vault.",
+            parent=self,
+        )
+        if not confirmed or not _exists(self):
+            return
+        try:
+            self.vault.withdraw([uid], revision=revision, block_replay=True)
+        except VaultError:
+            self.refresh()
+            raise
+        self.refresh()
+        self.status.set("Experience removed. Its recorded range is protected from replay.")
 
     def run_query(self, create):
         self.clear_results()
@@ -715,7 +842,10 @@ class Workspace(ttk.Frame):
 
     def end(self):
         self.after_cancel(self.poll)
+        self._close_preference_detail()
         self.activity.close()
+        self.withdrawal.invalidate()
+        self.replay_blocks.close()
         self.vault.close()
         self.query.trace_remove("write", self.trace)
         self.query.set("")

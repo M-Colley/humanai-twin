@@ -32,6 +32,10 @@ Run `uv run --locked python scripts/verify_rekey.py` to reproduce a synthetic tr
 
 ## Withdraw an interval after review
 
+In the desktop, open **Library → Withdraw interval**. Enter the start and end with UTC offsets and choose whether to withdraw a permission or forget the observations. Select **Preview withdrawal** to review the affected records and comparison count. **Inspect selected** shows the record and its saved timing. To withdraw an observation marked **Needs review**, select it and explicitly include it. Apply the reviewed action when ready. A vault change clears the preview and requires a fresh one.
+
+For protection against future replay, choose **Keep matching recordings out of future replays** when forgetting an interval. The preview marks observations without a saved source range. For a single observation, open **Library → Experiences**, select it and choose **Forget and block…**. Use **Library → Replay protections** to inspect or lift a selected protection. Lifting leaves the forgotten record erased.
+
 Use `withdraw` when a participant wants to remove multiple observations from a defined time interval. Choose `--revoke create`, `--revoke recall` or `--forget`. The first command returns a preview with observation IDs, recorded times, current permissions and the IDs of dependent activity comparisons. It makes no changes. Use `aitwin --vault owner.vault show ID` to inspect a specific observation before deciding.
 
 ```sh

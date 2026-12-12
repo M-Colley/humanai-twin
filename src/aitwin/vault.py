@@ -788,6 +788,16 @@ class Vault:
         with self._transaction():
             return self._inventory().replay_block_ranges(source)
 
+    def replay_span_with_revision(self, identifier: str) -> tuple[str, tuple[int, int] | None]:
+        """Read one observation's inclusive source range without returning its fingerprint."""
+        uid = self._uid(identifier)
+        with self._transaction():
+            catalog = self._inventory()
+            if uid not in catalog.locations:
+                raise KeyError(identifier)
+            span = catalog.source_spans.get(uid)
+            return catalog.revision, None if span is None else (span[1], span[2])
+
     @contextmanager
     def guard_replay_blocks(self, stream_digest: str, expected_ranges) -> Iterator[None]:
         """Reserve a matching recording policy during a short private disclosure."""

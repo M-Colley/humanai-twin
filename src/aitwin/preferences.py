@@ -56,7 +56,7 @@ def _vectors(rows):
     visual = np.zeros((len(rows), visual_memory.VECTOR_SIZE))
     acoustic = np.zeros((len(rows), audio_memory.VECTOR_SIZE))
     for i, r in enumerate(rows):
-        appearance = visual_memory.descriptor_from(r)
+        appearance, _ = visual_memory.appearance_from(r)
         if appearance is not None:
             visual[i] = visual_memory.visual_vector(appearance)
         sound = audio_memory.descriptor_from(r)

@@ -23,7 +23,7 @@ def _descriptors(record):
     return {
         channel: descriptor
         for channel, descriptor in (
-            ("image", visual_memory.descriptor_from(record)),
+            ("image", visual_memory.appearance_from(record)[0]),
             ("audio", audio_memory.descriptor_from(record)),
         )
         if descriptor is not None
@@ -48,17 +48,13 @@ def _snapshot_descriptors(record):
     if not isinstance(features, Mapping) or not features:
         return {}
     summaries = {}
-    image = features.get("visual_memory")
-    if isinstance(image, dict) and type(image.get("version")) is int:
-        colors = image.get("colors")
-        if (
-            isinstance(colors, list)
-            and 1 <= len(colors) <= visual_memory._MAX_COLORS
-            and all(_int_list(row, 4) for row in colors)
-            and _int_list(image.get("trend"), 2)
-            and _int_list(image.get("spectrum"), visual_memory._BINS)
-        ):
-            summaries["image"] = _copy_summary("image", image)
+    images = tuple(
+        image
+        for key in (visual_memory.GAZE_VISUAL_MEMORY, "visual_memory")
+        if (image := _snapshot_image(features, key)) is not None
+    )
+    if images:
+        summaries["image"] = images
     audio = features.get("audio_memory")
     if (
         isinstance(audio, dict)
@@ -68,6 +64,34 @@ def _snapshot_descriptors(record):
     ):
         summaries["audio"] = _copy_summary("audio", audio)
     return summaries
+
+
+def _snapshot_image(features, key):
+    image = features.get(key)
+    if not isinstance(image, dict) or type(image.get("version")) is not int:
+        return None
+    if key == visual_memory.GAZE_VISUAL_MEMORY and image.keys() != visual_memory._DESCRIPTOR_KEYS:
+        return None
+    colors = image.get("colors")
+    if (
+        isinstance(colors, list)
+        and 1 <= len(colors) <= visual_memory._MAX_COLORS
+        and all(_int_list(row, 4) for row in colors)
+        and _int_list(image.get("trend"), 2)
+        and _int_list(image.get("spectrum"), visual_memory._BINS)
+    ):
+        return _copy_summary("image", image)
+    return None
+
+
+def _snapshot_vector(channel, snapshot):
+    candidates = snapshot if channel == "image" else (snapshot,)
+    for descriptor in candidates:
+        try:
+            return _VECTORS[channel](descriptor)
+        except ValueError:
+            continue
+    return None
 
 
 def _int_list(values, size):

@@ -24,12 +24,16 @@ _DEVICES = {
     "paired": "Camera and microphone",
     "aria": "Aria glasses with camera and microphone",
     "aria_replay": "Local Aria recording",
+    "aria_gaze": "Aria glasses with camera, microphone and eye gaze",
+    "aria_replay_gaze": "Local Aria recording with eye gaze",
 }
 _SAMPLING = {
     "image": "The camera may stay active between scheduled images.",
     "audio": "The microphone collects bounded audio clips at scheduled times.",
     "aria": "Camera and microphone data can stream continuously during sampling. The selected profile can activate additional sensors.",
     "aria_replay": "The computer replays a selected recording for review.",
+    "aria_gaze": "The selected profile can stream camera, microphone and wearer eye gaze during sampling.",
+    "aria_replay_gaze": "The computer replays camera, microphone and wearer eye gaze for review.",
 }
 _SAMPLING["paired"] = _SAMPLING["image"] + " " + _SAMPLING["audio"]
 _START_TIMEOUT = 8.0

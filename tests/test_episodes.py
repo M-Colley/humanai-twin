@@ -2,11 +2,20 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 from aitwin.capture import observation
-from aitwin.episodes import EpisodeSegmenter, review, segment, segment_field
+from aitwin.episodes import (
+    EpisodeSegmenter,
+    ReviewSplit,
+    remove_gaze_memory,
+    review,
+    segment,
+    segment_field,
+)
 from aitwin.field_drafts import FieldDrafts
 from aitwin.vault import Vault
+from aitwin.visual_memory import GAZE_VISUAL_MEMORY, encode_visual
 
 
 def sample(
@@ -246,10 +255,6 @@ def test_early_quit_releases_stream_with_at_most_one_lookahead(monkeypatch):
 
 
 def test_middle_descriptor_has_single_frame_provenance_and_strips_unknown_fields():
-    from PIL import Image
-
-    from aitwin.visual_memory import encode_visual
-
     descriptors = [encode_visual(Image.new("RGB", (16, 16), (v, v, v))) for v in (2, 17, 34)]
     drafts = [sample(i) for i in range(3)]
     for index, draft in enumerate(drafts):
@@ -272,3 +277,67 @@ def test_middle_descriptor_has_single_frame_provenance_and_strips_unknown_fields
     ]:
         with pytest.raises(ValueError):
             segment([dict(sample(0), features=malformed)])
+
+
+@pytest.mark.parametrize("split_on_save", [False, True])
+def test_gaze_region_review_retains_the_representative_and_carries_removal_through_splits(
+    monkeypatch, capsys, split_on_save
+):
+    drafts = [sample(i) for i in range(3)]
+    view = encode_visual(Image.new("RGB", (8, 8), "green"))
+    for draft, gaze_color in zip(drafts, ("red", "blue", "yellow"), strict=True):
+        draft["features"].update(
+            {
+                "visual_memory": view,
+                GAZE_VISUAL_MEMORY: encode_visual(Image.new("RGB", (8, 8), gaze_color)),
+            }
+        )
+    plan = SimpleNamespace(aria=None, interval=1)
+    report = {"slots": [{"status": "completed"} for _ in drafts]}
+    field = FieldDrafts(None, plan, None, drafts, report, grouped=True)
+    representative, _, _ = field.preview()
+    assert (
+        representative["features"][GAZE_VISUAL_MEMORY]
+        == drafts[1]["features"][GAZE_VISUAL_MEMORY]
+    )
+    representative["features"] = remove_gaze_memory(representative["features"])
+    requested_split = ReviewSplit((1,), "Review the two pieces.")
+    if split_on_save:
+        field._options["save"] = lambda _edited, _original: requested_split
+        assert field.save(representative)[0] == requested_split
+    else:
+        field.split((1,), representative)
+    for _ in range(2):
+        features = field.preview()[0]["features"]
+        assert GAZE_VISUAL_MEMORY not in features and features["visual_memory"] == view
+        field.discard()
+
+    answers = iter(("g", "s", "s", "s") if split_on_save else ("g", "x", "1", "s", "s"))
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    saved = []
+
+    def save(record, _original):
+        if split_on_save and ranges([record]) == [(0, 2)]:
+            return requested_split
+        saved.append(record)
+        return str(len(saved))
+
+    result = review(drafts, None, save=save)
+    assert result["saved_ids"] == ["1", "2"]
+    assert all(
+        GAZE_VISUAL_MEMORY not in row["features"] and row["features"]["visual_memory"] == view
+        for row in saved
+    )
+    assert all(row["uses"] == [] for row in saved)
+    output = capsys.readouterr().out
+    assert output.count("Wearer gaze region appearance") == 1
+    assert GAZE_VISUAL_MEMORY not in output
+    assert all(GAZE_VISUAL_MEMORY in row["features"] for row in drafts)
+
+
+def test_grouping_rejects_an_extra_gaze_descriptor_field():
+    draft = sample(0)
+    gaze = encode_visual(Image.new("RGB", (8, 8), "green"))
+    draft["features"][GAZE_VISUAL_MEMORY] = {**gaze, "coordinates": [2, 3]}
+    with pytest.raises(ValueError, match="Invalid gaze region appearance summary"):
+        segment([draft])

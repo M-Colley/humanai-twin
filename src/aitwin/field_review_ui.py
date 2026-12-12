@@ -8,7 +8,8 @@ from tkinter import ttk
 
 from . import audio_memory, capture
 from .desktop import _display, _exists, _text
-from .episodes import ReviewStopped, remove_audio_memory
+from .episodes import ReviewStopped, describe_gaze_memory, remove_audio_memory, remove_gaze_memory
+from .visual_memory import GAZE_VISUAL_MEMORY
 
 
 class FieldReviewPanel(ttk.Frame):
@@ -64,6 +65,10 @@ class FieldReviewPanel(ttk.Frame):
             feature_bar, text="Remove sound summary", command=self.remove_sound
         )
         self.remove_sound_button.pack(side="right", padx=(0, 6))
+        self.remove_gaze_button = ttk.Button(
+            feature_bar, text="Remove gaze region", command=self.remove_gaze
+        )
+        self.remove_gaze_button.pack(side="right", padx=(0, 6))
         feature_details = ttk.Frame(self)
         feature_details.grid(row=8, sticky="ew")
         feature_details.columnconfigure(0, weight=1)
@@ -72,7 +77,7 @@ class FieldReviewPanel(ttk.Frame):
         scroll = ttk.Scrollbar(feature_details, orient="vertical", command=self.features.yview)
         scroll.grid(row=0, column=1, sticky="ns")
         self.features.configure(yscrollcommand=scroll.set)
-        self.sound = ttk.Label(self, wraplength=620)
+        self.sound = ttk.Label(self, wraplength=620, justify="left")
         self.sound.grid(row=9, sticky="w")
 
         self.split_controls = ttk.Frame(self)
@@ -203,21 +208,30 @@ class FieldReviewPanel(ttk.Frame):
 
     def _show_features(self):
         values = self._draft["features"] if self._draft is not None else {}
+        encoded = remove_gaze_memory(values)
         _display(
-            self.features, json.dumps(values, ensure_ascii=False, indent=2) if values else ""
+            self.features, json.dumps(encoded, ensure_ascii=False, indent=2) if encoded else ""
         )
         sound = audio_memory.descriptor_from(self._draft) if self._draft is not None else None
-        if sound is None:
-            self.sound.configure(text="")
-            self.sound.grid_remove()
-        else:
-            self.sound.configure(text=audio_memory.describe_audio(sound))
+        summaries = [audio_memory.describe_audio(sound)] if sound is not None else []
+        if self._draft is not None and (gaze := describe_gaze_memory(self._draft)):
+            summaries.append(gaze)
+        self.sound.configure(text="\n".join(summaries))
+        if summaries:
             self.sound.grid()
+        else:
+            self.sound.grid_remove()
         descriptive = values.keys() - capture.capture_timing(values).keys()
         self.clear_features_button.configure(state="normal" if descriptive else "disabled")
         self.remove_sound_button.configure(
             state="normal" if "audio_memory" in values else "disabled"
         )
+        if GAZE_VISUAL_MEMORY in values:
+            self.remove_gaze_button.state(["!disabled"])
+            self.remove_gaze_button.pack(side="right", padx=(0, 6))
+        else:
+            self.remove_gaze_button.state(["disabled"])
+            self.remove_gaze_button.pack_forget()
 
     def _show_source(self):
         index = self._split_options.get(self.split_sample.get())
@@ -248,6 +262,19 @@ class FieldReviewPanel(ttk.Frame):
         if self._draft is not None:
             self._draft["features"] = remove_audio_memory(self._draft["features"])
             self._show_features()
+
+    def remove_gaze(self):
+        if self._draft is None:
+            return
+
+        def remove():
+            self._draft["features"] = remove_gaze_memory(self._draft["features"])
+            self._show_features()
+
+        if self._disclose is None:
+            remove()
+        elif self._disclose(remove) is False and _exists(self):
+            self.clear()
 
     def _decide(self, action, value=None):
         draft = self._draft

@@ -110,6 +110,9 @@ def parser():
             u.add_argument(
                 "--clear-audio-memory", action="store_true", help="remove the sound summary"
             )
+            u.add_argument(
+                "--clear-gaze-memory", action="store_true", help="remove the gaze region summary"
+            )
             _metadata(u)
     note = sub.add_parser("note", help="save an owner-authored experience")
     note.add_argument("description", nargs="?")
@@ -211,10 +214,15 @@ def _updated(record, args):
         values["uses"] = [] if args.use == ["none"] else args.use
     if getattr(args, "clear_features", False):
         values["features"] = capture_timing(values.get("features", {}))
-    elif getattr(args, "clear_audio_memory", False):
-        from .episodes import remove_audio_memory
+    else:
+        if getattr(args, "clear_audio_memory", False):
+            from .episodes import remove_audio_memory
 
-        values["features"] = remove_audio_memory(values.get("features", {}))
+            values["features"] = remove_audio_memory(values.get("features", {}))
+        if getattr(args, "clear_gaze_memory", False):
+            from .episodes import remove_gaze_memory
+
+            values["features"] = remove_gaze_memory(values.get("features", {}))
     if getattr(args, "description", None) is not None:
         values["description"] = args.description
     features = values.get("features") or {}

@@ -111,14 +111,18 @@ def test_configuration_validates_replay_and_clears_identifying_inputs(configured
     panel.replay_rate.set("16000")
     panel.replay_channel.set("7")
     panel.recover.set(True)
+    assert not panel.gaze_memory.get()
+    panel.gaze_memory_button.invoke()
     panel.prepare_button.invoke()
     (args,) = prepared
     aria = field_aria.source_from_args(args)
     assert (aria.replay, aria.rate, aria.channel) == (recording.resolve(), 16000, 7)
     assert aria.anchor.isoformat() == "2026-01-07T12:00:00+00:00"
+    assert aria.gaze_memory
     assert args.mode == "paired" and not args.recover_devices and not events
 
     panel.source.set(setup.GLASSES)
+    assert not panel.gaze_memory.get()
     panel.serial.set("fixture-device")
     panel.profile.set("fixture profile")
     panel.certificate.set("synthetic certificate")
@@ -207,6 +211,13 @@ def test_setup_visible_at_minimum_workspace_size(configured, source):
     window.update()
     assert panel.start_button.winfo_ismapped()
     assert panel.progress.winfo_ismapped()
+    gaze = panel.gaze_memory_button
+    assert bool(gaze.winfo_ismapped()) == (source != setup.LOCAL)
+    if source != setup.LOCAL:
+        assert gaze.winfo_width() == gaze.winfo_reqwidth()
+        assert (
+            gaze.winfo_rootx() + gaze.winfo_width() <= window.winfo_rootx() + window.winfo_width()
+        )
     bottom = panel.progress.winfo_rooty() + panel.progress.winfo_height()
     right = panel.start_button.winfo_rootx() + panel.start_button.winfo_width()
     assert bottom <= window.winfo_rooty() + window.winfo_height()

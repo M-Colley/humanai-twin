@@ -8,7 +8,9 @@ from .model import PersonalModel, grounded_brief
 from .preferences import activity_feedback, context_name, instant, rank, source_ref
 from .recall_groups import NearbyRepeats
 from .semantic import DocumentEmbeddings, MiniLMEncoder
-from .visual_memory import describe_visual, descriptor_from
+from .visual_memory import GAZE_VISUAL_MEMORY, appearance_from, describe_visual
+
+_GAZE_SCOPE = "gaze-selected region"
 
 
 def _knowledge_snapshot(vault, known_before):
@@ -36,8 +38,14 @@ class Twin:
         self._preference_events = [r for r in records if is_preference_event(r)]
         history = select_history(records, since=since, before=before, modality=modality)
         self.records = {r["id"]: r for r in history}
-        self.visual_ids = {
-            r["id"] for r in history if r.get("uses") and descriptor_from(r) is not None
+        self._appearances = {
+            r["id"]: appearance
+            for r in history
+            if r.get("uses") and (appearance := appearance_from(r))[0] is not None
+        }
+        self.visual_ids = set(self._appearances)
+        self._gaze_ids = {
+            uid for uid, (_, key) in self._appearances.items() if key == GAZE_VISUAL_MEMORY
         }
         self.before = instant(before) if before else None
         # Only an already filtered, authenticated snapshot may set this cutoff.
@@ -141,6 +149,9 @@ class Twin:
             select_representatives=grouping,
         )
         result = grounded_brief(query, selected, excluded[:limit])
+        for evidence in result["evidence"]:
+            if evidence["id"] in self._gaze_ids:
+                evidence["appearance_scope"] = _GAZE_SCOPE
         result["purpose"] = purpose
         result["revision"] = self.revision
         result["context"] = context
@@ -184,9 +195,7 @@ class Twin:
                 "description": r["description"],
                 "occurred_at": r["occurred_at"],
                 "visual": r["id"] in self.visual_ids,
-                "appearance": describe_visual(sources[r["id"]]["features"]["visual_memory"])
-                if r["id"] in self.visual_ids
-                else None,
+                **self._appearance_details(r["id"]),
                 **sound.get(r["id"], {}),
             }
             for r in alternatives
@@ -202,6 +211,17 @@ class Twin:
                 "suppressed_before_cutoff": grouping.suppressed_count,
             }
         return result
+
+    def _appearance_details(self, uid):
+        if uid not in self.visual_ids:
+            return {"appearance": None}
+        description = describe_visual(self._appearances[uid][0])
+        if uid in self._gaze_ids:
+            return {
+                "appearance": f"{_GAZE_SCOPE.capitalize()}. {description}",
+                "appearance_scope": _GAZE_SCOPE,
+            }
+        return {"appearance": description}
 
 
 def paired_creation(

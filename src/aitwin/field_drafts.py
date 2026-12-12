@@ -3,9 +3,10 @@
 from collections import deque
 from copy import deepcopy
 
-from . import capture, field_aria
-from .episodes import ReviewSplit, _groups, remove_audio_memory
+from . import field_aria
+from .episodes import ReviewSplit, _apply_review_redactions, _groups
 from .semantic import MiniLMEncoder
+from .visual_memory import GAZE_VISUAL_MEMORY
 
 
 class FieldDrafts:
@@ -41,7 +42,7 @@ class FieldDrafts:
         indexed = zip(completed, drafts, strict=True)
         cuts = self._options.get("cuts", ())
         self._pending = deque(
-            (original, slots, (), False, False)
+            (original, slots, (), False, False, False)
             for original, slots in _groups(indexed, grouped, cuts, self._segmentation)
         )
 
@@ -55,17 +56,16 @@ class FieldDrafts:
         return render() if guard is None else guard(render)
 
     def preview(self):
-        source, samples, grants, clear_features, clear_audio = self._pending[0]
+        source, samples, grants, clear_features, clear_audio, clear_gaze = self._pending[0]
         draft = deepcopy(source)
         draft["uses"] = list(grants)
         prepare = self._options.get("prepare")
         notice = prepare(draft, source) if prepare is not None else None
         if self._source is not None and self._source.serial and self._source.anchor is None:
             notice = "The time uses the host's first RGB receipt. Transport delay was unmeasured."
-        if clear_features:
-            draft["features"] = capture.capture_timing(draft["features"])
-        elif clear_audio:
-            draft["features"] = remove_audio_memory(draft["features"])
+        draft["features"] = _apply_review_redactions(
+            draft["features"], clear_features, clear_audio, clear_gaze
+        )
         return draft, samples, notice
 
     def discard(self):
@@ -86,7 +86,7 @@ class FieldDrafts:
         return saved, bool(self._replay_notices)
 
     def split(self, cuts, edited):
-        source, samples, _, clear_features, clear_audio = self._pending[0]
+        source, samples, _, clear_features, clear_audio, clear_gaze = self._pending[0]
         if not cuts or any(
             index not in samples or index == next(iter(samples)) for index in cuts
         ):
@@ -100,8 +100,11 @@ class FieldDrafts:
         clear_audio = clear_audio or (
             "audio_memory" in source["features"] and "audio_memory" not in features
         )
+        clear_gaze = clear_gaze or (
+            GAZE_VISUAL_MEMORY in source["features"] and GAZE_VISUAL_MEMORY not in features
+        )
         self.discard()
         self._pending.extendleft(
-            (part, evidence, tuple(edited["uses"]), clear_features, clear_audio)
+            (part, evidence, tuple(edited["uses"]), clear_features, clear_audio, clear_gaze)
             for part, evidence in reversed(pieces)
         )

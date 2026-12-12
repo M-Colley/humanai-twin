@@ -43,6 +43,8 @@ The review labels a muted, discontinuous or uncovered window and retains the RGB
 
 Add `--audio-memory` with `--audio-seconds` to propose a coarse sound-band summary from complete microphone clips of at least 100 ms. Replay preserves the original descriptor and grants. [Sound memory](audio-memory.md)
 
+Add `--gaze-memory` to propose color and texture statistics from a region selected by a recorded Aria Gen 2 gaze estimate. The owner can remove that region separately during review. [Gaze-guided appearance](gaze-memory.md)
+
 ## Resume review without duplicating an experience
 
 Review a finished local recording. The importer streams its bytes through a fingerprint before decoding the selected segment. It reads standard numbered VRS chunks in order. A byte-identical copy, rename, or change to chunk boundaries retains the same identity. The encrypted vault stores the fingerprint and source coverage privately. The observation itself holds the approved descriptor. The importer checks for changes to the source during review and refuses a save when the source has changed. [VRS file handler](https://facebookresearch.github.io/vrs/docs/FileHandler/)

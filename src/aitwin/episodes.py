@@ -15,6 +15,7 @@ import numpy as np
 from . import audio_memory
 from .capture import MAX_SECONDS, REACTIONS, USES, capture_timing, field_reaction, observation
 from .semantic import MiniLMEncoder
+from .visual_memory import GAZE_VISUAL_MEMORY, describe_visual, descriptor_from, visual_vector
 
 # Each threshold has the units of its reported channel.
 _THRESHOLDS = {
@@ -133,13 +134,16 @@ class _Sample:
         )
         visual = None
         if "visual_memory" in features:
-            from .visual_memory import visual_vector
-
             visual = visual_vector(features["visual_memory"])
             retained["visual_memory"] = {
                 key: deepcopy(features["visual_memory"][key])
                 for key in ("version", "colors", "spectrum", "trend")
             }
+        if GAZE_VISUAL_MEMORY in features:
+            gaze = descriptor_from(draft, key=GAZE_VISUAL_MEMORY)
+            if gaze is None:
+                raise ValueError("Invalid gaze region appearance summary in a sample.")
+            retained[GAZE_VISUAL_MEMORY] = deepcopy(gaze)
         acoustic = None
         if "audio_memory" in features:
             descriptor = audio_memory.descriptor_from(draft)
@@ -393,6 +397,27 @@ def remove_audio_memory(features):
     return cleaned
 
 
+def remove_gaze_memory(features):
+    """Copy features without the wearer-gaze appearance summary."""
+    return {key: value for key, value in features.items() if key != GAZE_VISUAL_MEMORY}
+
+
+def describe_gaze_memory(draft):
+    """Give a separately labeled summary of the encoded gaze region."""
+    descriptor = descriptor_from(draft, key=GAZE_VISUAL_MEMORY)
+    return f"Wearer gaze region appearance. {describe_visual(descriptor)}" if descriptor else ""
+
+
+def _apply_review_redactions(features, clear_features, clear_audio, clear_gaze):
+    if clear_features:
+        return capture_timing(features)
+    if clear_audio:
+        features = remove_audio_memory(features)
+    if clear_gaze:
+        features = remove_gaze_memory(features)
+    return features
+
+
 def _review_choice(draft, sources, guard, notice, disclose):
     def display(text):
         guard(lambda: disclose(lambda: print(text, flush=True)))
@@ -406,7 +431,13 @@ def _review_choice(draft, sources, guard, notice, disclose):
     split = " / inspect and split original samples [x]" if len(sources) > 1 else ""
     clear_features = False
     while True:
-        display(json.dumps(draft, ensure_ascii=False, indent=2))
+        display(
+            json.dumps(
+                {**draft, "features": remove_gaze_memory(draft["features"])},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
         if notice:
             display(notice)
         sound = audio_memory.descriptor_from(draft)
@@ -415,10 +446,15 @@ def _review_choice(draft, sources, guard, notice, disclose):
         remove_sound = (
             " / remove sound summary [b]" if "audio_memory" in draft["features"] else ""
         )
+        if gaze_summary := describe_gaze_memory(draft):
+            display(gaze_summary)
+        remove_gaze = (
+            " / remove gaze region [g]" if GAZE_VISUAL_MEMORY in draft["features"] else ""
+        )
         choice = (
             ask(
                 "Save / edit / clear features / reaction / tags / uses / next / quit "
-                f"[s/e/c/r/t/u/N/q]{remove_sound}{split}: "
+                f"[s/e/c/r/t/u/N/q]{remove_sound}{remove_gaze}{split}: "
             )
             .strip()
             .casefold()
@@ -439,6 +475,8 @@ def _review_choice(draft, sources, guard, notice, disclose):
             clear_features = True
         elif choice == "b" and remove_sound:
             draft["features"] = remove_audio_memory(draft["features"])
+        elif choice == "g" and remove_gaze:
+            draft["features"] = remove_gaze_memory(draft["features"])
         elif choice == "r":
             reaction = (
                 ask("Reaction (positive, neutral, negative, unspecified): ").strip().lower()
@@ -469,7 +507,10 @@ def _review_choice(draft, sources, guard, notice, disclose):
                 print("Choose recall, create, both or a blank line.")
         elif choice == "x" and split:
             for index, sample in sources.items():
-                display(json.dumps({"slot": index, "original": sample}, ensure_ascii=False))
+                original = sample
+                if GAZE_VISUAL_MEMORY in sample.get("features", {}):
+                    original = {**sample, "features": remove_gaze_memory(sample["features"])}
+                display(json.dumps({"slot": index, "original": original}, ensure_ascii=False))
             cut = ask(
                 "First slot of new episode (rebuilds from originals, blank cancels): "
             ).strip()
@@ -559,17 +600,16 @@ def review(
 
 def _review_groups(groups, result, default_uses, options, save, guard, prepare, disclose):
     for original, samples in groups:
-        queue = deque([(original, samples, default_uses, False, False)])
+        queue = deque([(original, samples, default_uses, False, False, False)])
         result["episode_count"] += 1
         while queue:
-            source, samples, grants, clear_features, clear_audio = queue.popleft()
+            source, samples, grants, clear_features, clear_audio, clear_gaze = queue.popleft()
             draft = deepcopy(source)
             draft["uses"] = [u for u in USES if u in grants]
             notice = prepare(draft, source) if prepare is not None else None
-            if clear_features:
-                draft["features"] = capture_timing(draft["features"])
-            elif clear_audio:
-                draft["features"] = remove_audio_memory(draft["features"])
+            draft["features"] = _apply_review_redactions(
+                draft["features"], clear_features, clear_audio, clear_gaze
+            )
             result["reviewed"] += 1
             try:
                 choice, cleared_here = _review_choice(draft, samples, guard, notice, disclose)
@@ -608,6 +648,10 @@ def _review_groups(groups, result, default_uses, options, save, guard, prepare, 
                     "audio_memory" in source["features"]
                     and "audio_memory" not in draft["features"]
                 )
+                clear_gaze = clear_gaze or (
+                    GAZE_VISUAL_MEMORY in source["features"]
+                    and GAZE_VISUAL_MEMORY not in draft["features"]
+                )
                 queue.extendleft(
                     (
                         part,
@@ -615,6 +659,7 @@ def _review_groups(groups, result, default_uses, options, save, guard, prepare, 
                         tuple(draft["uses"]),
                         clear_features or cleared_here,
                         clear_audio,
+                        clear_gaze,
                     )
                     for part, evidence in reversed(pieces)
                 )

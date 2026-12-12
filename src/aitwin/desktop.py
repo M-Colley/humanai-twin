@@ -381,9 +381,12 @@ class Workspace(ttk.Frame):
             feature_bar, text="Remove sound summary", command=self.remove_audio_memory
         )
         self.remove_audio_button.pack(side="right", padx=(0, 6))
+        self.remove_gaze_button = ttk.Button(
+            feature_bar, text="Remove gaze region", command=self.remove_gaze_memory
+        )
         self.features = _text(pane, height=2, readonly=True)
         self.features.grid(row=9, sticky="ew")
-        self.audio_details = ttk.Label(pane, wraplength=660)
+        self.audio_details = ttk.Label(pane, wraplength=660, justify="left")
         self.audio_details.grid(row=10, sticky="w")
         actions = ttk.Frame(pane)
         actions.grid(row=11, sticky="w", pady=(8, 0))
@@ -562,18 +565,31 @@ class Workspace(ttk.Frame):
         self.baseline = self._form()
 
     def _show_features(self):
+        from .episodes import describe_gaze_memory, remove_gaze_memory
+        from .visual_memory import GAZE_VISUAL_MEMORY
+
         values = self.base.get("features", {})
-        _display(self.features, json.dumps(values, ensure_ascii=False))
+        _display(self.features, json.dumps(remove_gaze_memory(values), ensure_ascii=False))
         self.remove_audio_button.state(["!disabled" if "audio_memory" in values else "disabled"])
-        sound = audio_memory.descriptor_from(self.base)
-        if sound is None:
-            self.audio_details.configure(text="")
-            self.audio_details.grid_remove()
+        if GAZE_VISUAL_MEMORY in values:
+            self.remove_gaze_button.state(["!disabled"])
+            self.remove_gaze_button.pack(side="right", padx=(0, 6))
         else:
-            self.audio_details.configure(
-                text=f"Sound energy  ·  {audio_memory.describe_audio(sound)}"
-            )
+            self.remove_gaze_button.state(["disabled"])
+            self.remove_gaze_button.pack_forget()
+        sound = audio_memory.descriptor_from(self.base)
+        summaries = (
+            [f"Sound energy  ·  {audio_memory.describe_audio(sound)}"]
+            if sound is not None
+            else []
+        )
+        if gaze := describe_gaze_memory(self.base):
+            summaries.append(gaze)
+        self.audio_details.configure(text="\n".join(summaries))
+        if summaries:
             self.audio_details.grid()
+        else:
+            self.audio_details.grid_remove()
 
     def clear_features(self):
         self.base["features"] = capture.capture_timing(self.base.get("features", {}))
@@ -586,6 +602,13 @@ class Workspace(ttk.Frame):
         self.base["features"] = remove_audio_memory(self.base.get("features", {}))
         self._show_features()
         self.status.set("Sound summary removed from draft. Save to apply.")
+
+    def remove_gaze_memory(self):
+        from .episodes import remove_gaze_memory
+
+        self.base["features"] = remove_gaze_memory(self.base.get("features", {}))
+        self._show_features()
+        self.status.set("Gaze region summary removed from draft. Save to apply.")
 
     def choose_model(self, modality):
         path = filedialog.askdirectory(parent=self, title=f"Local {modality} model folder")

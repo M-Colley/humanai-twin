@@ -21,6 +21,8 @@ VECTOR_SIZE = 64 + _BINS + 2
 _MAX_COLORS = 6
 _TREND_STEPS = 32
 _MODEL = "directional-color-field-v1"
+GAZE_VISUAL_MEMORY = "gaze_visual_memory"
+_DESCRIPTOR_KEYS = {"version", "colors", "spectrum", "trend"}
 
 
 @lru_cache(maxsize=1)
@@ -124,9 +126,14 @@ def _check(descriptor):
         raise ValueError("Invalid visual trend.")
 
 
-def descriptor_from(record):
+def descriptor_from(record, *, key="visual_memory"):
     """Read a supported appearance descriptor from a record with extensible feature metadata."""
-    descriptor = record.get("features", {}).get("visual_memory")
+    features = record.get("features") if isinstance(record, Mapping) else None
+    descriptor = features.get(key) if isinstance(features, Mapping) else None
+    if key == GAZE_VISUAL_MEMORY and (
+        not isinstance(descriptor, dict) or descriptor.keys() != _DESCRIPTOR_KEYS
+    ):
+        return None
     if descriptor is not None:
         try:
             _check(descriptor)
@@ -134,6 +141,14 @@ def descriptor_from(record):
         except ValueError:
             pass
     return None
+
+
+def appearance_from(record):
+    """Return the effective appearance descriptor and the feature that supplied it."""
+    gaze = descriptor_from(record, key=GAZE_VISUAL_MEMORY)
+    if gaze is not None:
+        return gaze, GAZE_VISUAL_MEMORY
+    return descriptor_from(record), "visual_memory"
 
 
 def visual_vector(descriptor: dict) -> np.ndarray:
@@ -245,10 +260,11 @@ def _eligible(records, evidence_ids, weights):
         values = record.get("features", {})
         if not isinstance(values, dict):
             raise ValueError("Expected a mapping of experience features.")
-        descriptor = values.get("visual_memory")
+        descriptor, _ = appearance_from(record)
         if descriptor is not None:
-            _check(descriptor)
             features[record["id"]] = descriptor, weight
+        elif values.get("visual_memory") is not None:
+            _check(values["visual_memory"])
     if not features:
         raise ValueError("No eligible, weighted visual experience supports this image.")
     active = list(features)

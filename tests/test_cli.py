@@ -56,6 +56,47 @@ def test_capture_review_can_decline(tmp_path, monkeypatch):
         assert vault.records() == []
 
 
+def test_cli_removes_saved_gaze_region_alongside_sound_without_removing_full_frame(
+    tmp_path, monkeypatch
+):
+    from aitwin.vault import Vault
+    from aitwin.visual_memory import GAZE_VISUAL_MEMORY, encode_visual
+
+    path = tmp_path / "owner.vault"
+    full = encode_visual(Image.new("RGB", (8, 8), "green"))
+    with Vault.create(path, "owner") as vault:
+        identifier = vault.add(
+            observation(
+                "Forest clearing",
+                uses=["create"],
+                features={
+                    "visual_memory": full,
+                    GAZE_VISUAL_MEMORY: encode_visual(Image.new("RGB", (8, 8), "blue")),
+                    "audio_memory": {"version": 1, "bands": [0, 20, 0, 0, 0, 0]},
+                },
+            )
+        )
+    monkeypatch.setattr("sys.stdin", io.StringIO("owner\n"))
+    assert (
+        main(
+            [
+                "--password-stdin",
+                "--vault",
+                str(path),
+                "edit",
+                identifier,
+                "--clear-gaze-memory",
+                "--clear-audio-memory",
+            ]
+        )
+        == 0
+    )
+    with Vault.open(path, "owner") as vault:
+        row = vault.get(identifier)
+        assert row["features"] == {"visual_memory": full}
+        assert row["uses"] == ["create"]
+
+
 def test_recall_and_journey_cli_keep_host_clock_estimates_out_of_historical_fit(
     tmp_path, monkeypatch, capsys
 ):

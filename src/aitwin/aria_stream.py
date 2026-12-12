@@ -18,6 +18,7 @@ from .capture import MAX_PIXELS
 _PORT = 6768
 _HOST = "oatmeal_server"
 _RGB_QUEUE = 4
+_GAZE_QUEUE = 32
 _REPLAY_DRAIN_SECONDS = 0.1
 
 
@@ -134,8 +135,9 @@ class _ReplayLifetime:
 
 
 class _Callbacks:
-    def __init__(self, stop, on_rgb, on_audio, serial):
+    def __init__(self, stop, on_rgb, on_audio, serial, gaze=None):
         self.stop, self.on_rgb, self.on_audio, self.serial = stop, on_rgb, on_audio, serial
+        self.gaze_buffer = gaze
         self.enabled = Event()
         self.closed = Event()
         self.error = Event()
@@ -200,6 +202,28 @@ class _Callbacks:
             finally:
                 self.end()
 
+    def gaze(self, data, device_id=None):
+        if self.begin(device_id):
+            try:
+                self.gaze_buffer.gaze(data)
+            except Exception:
+                self.error.set()
+            finally:
+                self.end()
+
+    def calibration(self, data, device_id=None):
+        if self.serial is not None:
+            # The authenticated handshake can deliver calibration before RGB is enabled.
+            if self.serial == device_id and not self.closed.is_set() and not self.stop.is_set():
+                self.gaze_buffer.calibration(data)
+        elif self.begin(device_id):
+            try:
+                self.gaze_buffer.calibration(data)
+            except Exception:
+                self.error.set()
+            finally:
+                self.end()
+
     def register(self, sdk):
         # Match the SDK replay example. Live HTTP uses its Python decoder instead.
         handler = sdk.StreamDataInterface(self.replay_rgb is not None)
@@ -212,6 +236,14 @@ class _Callbacks:
         else:
             handler.register_rgb_callback(self.rgb)
             handler.register_audio_callback(self.audio)
+        if self.gaze_buffer is not None:
+            handler.set_eye_gaze_queue_size(_GAZE_QUEUE)
+            if self.serial is None:
+                handler.register_eye_gaze_callback(lambda data: self.gaze(data))
+                handler.register_device_calib_callback(lambda data: self.calibration(data))
+            else:
+                handler.register_eye_gaze_callback(self.gaze)
+                handler.register_device_calib_callback(self.calibration)
         return handler
 
 
@@ -440,10 +472,10 @@ def _live(sdk, source, callbacks, status):
 
 
 @contextmanager
-def open_source(source, *, on_rgb, on_audio, stop, status):
+def open_source(source, *, on_rgb, on_audio, stop, status, gaze=None):
     """Deliver native objects during callbacks. The receiver must copy retained data."""
     callbacks = _Callbacks(
-        stop, on_rgb, on_audio, source.serial if source.replay is None else None
+        stop, on_rgb, on_audio, source.serial if source.replay is None else None, gaze
     )
     if stop.is_set():
         if source.replay is None:

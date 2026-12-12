@@ -74,6 +74,8 @@ def source_ref(record):
 def comparison(vault, offer, winner):
     """Save a displayed choice only if both source experiences are still eligible and unchanged."""
     purpose = offer["purpose"]
+    if offer.get("known_before") is not None:
+        raise ValueError("Use a current activity when recording feedback.")
     if not offer.get("revision"):
         raise ValueError("Review a current vault activity with LiveTwin before saving a choice.")
     if purpose not in {"recall", "create"}:

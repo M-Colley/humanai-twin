@@ -3,6 +3,7 @@ import gc
 import io
 import os
 import wave
+from datetime import datetime
 from shutil import copyfile
 
 import numpy as np
@@ -66,6 +67,91 @@ def test_concurrent_edit_requires_review_before_saving_scene(participant, tmp_pa
         ui.save()
     ui.export()
     assert out.is_file()
+
+
+def test_knowledge_cutoff_covers_both_desktop_query_views(participant, monkeypatch):
+    from aitwin import vault as store
+
+    ui = participant.session
+    clock = datetime.fromisoformat("2026-03-01T10:00:00Z")
+    monkeypatch.setattr(store, "_knowledge_now", lambda: clock)
+    early = ui.vault.add(
+        desktop.capture.observation(
+            "Birch stream with reeds", occurred_at=clock.isoformat(), uses=["recall"]
+        )
+    )
+    clock = datetime.fromisoformat("2026-03-03T10:00:00Z")
+    late = ui.vault.add(
+        desktop.capture.observation(
+            "Birch stream with a bridge", occurred_at="2026-02-16T10:00:00Z", uses=["recall"]
+        )
+    )
+    ui.refresh()
+    ui.query.set("birch stream")
+    ui.run_query(False)
+    assert late in ui.results.get("1.0", "end")
+
+    monkeypatch.setattr(
+        desktop.simpledialog, "askstring", lambda *a, **kw: "2026-03-02T11:00:00+01:00"
+    )
+    ui.choose_knowledge_cutoff()
+    assert ui.known_before == "2026-03-02T10:00:00+00:00"
+    assert not ui.results.get("1.0", "end-1c")
+    ui.run_query(False)
+    results = ui.results.get("1.0", "end")
+    assert early in results and late not in results
+
+    panel = ui.activity
+    panel.context.set("walking along a stream")
+    panel.query.set("birch stream")
+    panel.run()
+    assert panel.brief["evidence_ids"] == [early]
+    assert panel.brief["known_before"] == ui.known_before
+    assert panel.reset_choices_button.instate(["disabled"])
+    with pytest.raises(ValueError, match="current evidence"):
+        panel.request_preference_reset()
+    panel.base_models()
+    assert panel.known_before == ui.known_before
+
+    monkeypatch.setattr(desktop.simpledialog, "askstring", lambda *a, **kw: "")
+    ui.choose_knowledge_cutoff()
+    panel.run()
+    assert {early, late} == set(panel.brief["evidence_ids"])
+    assert panel.reset_choices_button.instate(["!disabled"])
+
+
+def test_changing_knowledge_cutoff_inside_save_dialog_requires_a_new_brief(
+    participant, tmp_path, monkeypatch
+):
+    from aitwin import vault as store
+
+    ui = participant.session
+    monkeypatch.setattr(
+        store, "_knowledge_now", lambda: datetime.fromisoformat("2026-03-01T10:00:00Z")
+    )
+    ui.vault.add(
+        desktop.capture.observation(
+            "Woodland stream through pine trees", tags=["pine"], uses=["create"]
+        )
+    )
+    ui.query.set("woodland stream")
+    ui.run_query(True)
+    path = tmp_path / "out.png"
+    monkeypatch.setattr(
+        desktop.simpledialog, "askstring", lambda *a, **kw: "2026-03-02T10:00:00Z"
+    )
+
+    def save_path(**kwargs):
+        ui.choose_knowledge_cutoff()
+        return str(path)
+
+    monkeypatch.setattr(desktop.filedialog, "asksaveasfilename", save_path)
+    ui.export()
+    assert not path.exists() and ui.export_button.instate(["disabled"])
+    assert "knowledge cutoff changed" in ui.status.get()
+    ui.run_query(True)
+    ui.export()
+    assert path.is_file()
 
 
 def test_library_applies_interval_protection_and_refreshes_other_views(participant):

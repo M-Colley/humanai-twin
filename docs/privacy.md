@@ -15,6 +15,8 @@
 
 A personal model here consists of the owner's encrypted observations, purpose grants and reactions plus the public learning rule. The owner can reproduce the fitted model by opening the vault on another machine with the same software and optional encoder revision. A backup of the vault transfers the personal training state. The optional pretrained models can be provisioned separately.
 
+The vault encrypts the timestamp for each current record version and authenticates it against that record. A later edit or withdrawal removes the corresponding timestamp. Copies made by backup, compaction, or rekeying retain the timestamps for the current records they contain. The optional knowledge cutoff uses these timestamps to select evidence. [Knowledge cutoff](model.md#fit-from-evidence-saved-before-a-date)
+
 ## Copy a vault under a new passphrase
 
 Use the desktop action **Copy with a new passphrase** or run the following command. Open your current vault, then enter and repeat the passphrase for the new file. Choose a different passphrase when replacing an exposed one.

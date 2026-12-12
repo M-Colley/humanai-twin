@@ -88,3 +88,13 @@ live.clear()
 ```
 
 Each ranking row reports its base relevance, learned utility and up to three contributing decisions. The source mixture normalizes relevance weighted by the exponentiated utility. Decisions refer to the original source fingerprints, purpose and activity. Another application's change invalidates a stale offer. Correction or withdrawal of either original source removes the comparison. The next fit uses the remaining valid decisions. [End-to-end example](journey.md) · [Preference transfer measurements](workflow-evaluation.md)
+
+## Fit from evidence saved before a date
+
+Use `--known-before` on `timeline`, `recall`, `brief`, `draw`, `journey`, or `contrast` to select current record versions saved strictly before a timestamp with a UTC offset. This includes the approval times of activity choices and resets. Combine it with `--before` when the experience itself must also end before a cutoff. Enter **Knowledge cutoff** in the desktop recall controls or under **Options** in **Personal activity** to apply the same saved-version cutoff to both views. Return to current evidence to record choices or reset a preference.
+
+```sh
+uv run --locked aitwin --vault owner.vault journey "woodland stream" --context "remembering walks" --purpose recall --known-before 2026-01-07T18:00:00Z --before 2026-01-07T17:00:00Z
+```
+
+Every changed record version receives a timestamp from the host clock during its save. A late import, correction, or grant change can therefore alter what the current vault can reproduce about an earlier fit. A vault created under an earlier release may contain versions with unknown approval times. These records remain usable in the current view and are excluded by a knowledge cutoff. Check the acquisition clock before comparing timestamped runs. For a prospective comparison, capture both conditions from one authenticated revision during the study session. [Synthetic validation and interpretation](evaluation.md)

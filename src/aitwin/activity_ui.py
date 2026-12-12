@@ -11,7 +11,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from .desktop import _action, _display, _text
+from .desktop import _action, _display, _exists, _prompt_known_before, _text
 from .images import save_generated_png
 from .journey import export
 from .preferences import comparison, context_name, reset_preferences
@@ -133,7 +133,7 @@ class _ExportJob:
 
 
 class ActivityPanel(ttk.Frame):
-    def __init__(self, parent, vault, status, on_choice=None):
+    def __init__(self, parent, vault, status, on_choice=None, *, choose_cutoff=None):
         super().__init__(parent, padding=10)
         self.live = LiveTwin(vault)
         self.status = status
@@ -150,7 +150,7 @@ class ActivityPanel(ttk.Frame):
         self.poll = None
         self.bind("<Destroy>", self._destroyed)
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(5, weight=1)
+        self.rowconfigure(6, weight=1)
         for row, (label, variable) in enumerate(
             (("Activity", self.context), ("Cue", self.query))
         ):
@@ -180,6 +180,10 @@ class ActivityPanel(ttk.Frame):
             label="Group nearby repeats within 5 minutes", variable=self.group_repeats
         )
         menu.add_command(
+            label="Knowledge cutoff…",
+            command=_action(self, choose_cutoff or self.choose_knowledge_cutoff),
+        )
+        menu.add_command(
             label="Select MiniLM retrieval model…",
             command=_action(self, lambda: self.select_model("semantic")),
         )
@@ -194,10 +198,13 @@ class ActivityPanel(ttk.Frame):
         menu.add_command(label="Use base models", command=_action(self, self.base_models))
         options.configure(menu=menu)
         options.pack(side="left")
+        self.cutoff_label = ttk.Label(self)
+        self.cutoff_label.grid(row=5, sticky="w", pady=(5, 0))
+        self.cutoff_label.grid_remove()
         self.output = _text(self, height=5, readonly=True)
-        self.output.grid(row=5, sticky="nsew", pady=6)
+        self.output.grid(row=6, sticky="nsew", pady=6)
         pairs = ttk.Frame(self)
-        pairs.grid(row=6, sticky="ew")
+        pairs.grid(row=7, sticky="ew")
         pairs.columnconfigure((0, 1), weight=1, uniform="sources")
         self.cards, self.buttons, self.images = [], [], []
         for i in range(2):
@@ -216,20 +223,40 @@ class ActivityPanel(ttk.Frame):
         self.save = ttk.Button(
             self, text="Save generated image…", command=_action(self, self.save_image)
         )
-        self.save.grid(row=7, sticky="w", pady=4)
+        self.save.grid(row=8, sticky="w", pady=4)
         self.cancel = ttk.Button(self, text="Cancel generation", command=self.cancel_export)
-        self.cancel.grid(row=7, sticky="e", pady=4)
+        self.cancel.grid(row=8, sticky="e", pady=4)
         self.traces = [
             (v, v.trace_add("write", lambda *_: self.reset()))
             for v in (self.query, self.context, self.purpose, self.neighbors, self.group_repeats)
         ]
         self.reset()
 
+    @property
+    def known_before(self):
+        stamp = self.live.known_before
+        return stamp.isoformat() if stamp is not None else None
+
+    def choose_knowledge_cutoff(self):
+        cutoff = _prompt_known_before(self, self.known_before)
+        if _exists(self):
+            self.set_knowledge_cutoff(cutoff)
+
+    def set_knowledge_cutoff(self, cutoff):
+        if cutoff == self.known_before:
+            return
+        live = LiveTwin(self.live.vault, known_before=cutoff, **self.live.options)
+        self.live.clear()
+        self.live = live
+        self.reset()
+
     def select_model(self, kind):
         folder = filedialog.askdirectory(parent=self, title="Choose a local checkpoint folder")
-        if folder:
+        if folder and _exists(self):
             if kind == "semantic":
-                live = LiveTwin(self.live.vault, semantic_model=folder)
+                live = LiveTwin(
+                    self.live.vault, semantic_model=folder, known_before=self.known_before
+                )
                 self.live.clear()
                 self.live = live
             else:
@@ -239,7 +266,7 @@ class ActivityPanel(ttk.Frame):
 
     def base_models(self):
         self.live.clear()
-        self.live = LiveTwin(self.live.vault)
+        self.live = LiveTwin(self.live.vault, known_before=self.known_before)
         self.neural_model = None
         self.reset()
 
@@ -249,6 +276,15 @@ class ActivityPanel(ttk.Frame):
             self.status.set("Generation cancelled.")
         self.cancel.grid_remove()
         self.brief = None
+        self.reset_choices_button.state(["disabled" if self.known_before else "!disabled"])
+        if self.known_before is None:
+            self.cutoff_label.configure(text="")
+            self.cutoff_label.grid_remove()
+        else:
+            self.cutoff_label.configure(
+                text=f"Retained record versions saved before {self.known_before}."
+            )
+            self.cutoff_label.grid()
         self.save.state(["disabled"])
         _display(self.output, "")
         for label, button in zip(self.cards, self.buttons, strict=True):
@@ -321,9 +357,11 @@ class ActivityPanel(ttk.Frame):
                     self.images.append(preview)
                     self.cards[i].configure(image=preview)
                 self.cards[i].configure(text=label)
-                self.buttons[i].state(["!disabled"])
+                self.buttons[i].state(["disabled" if self.known_before else "!disabled"])
 
     def request_preference_reset(self):
+        if self.known_before is not None:
+            raise ValueError("Use current evidence to reset learned choices.")
         context = context_name(self.context.get())
         purpose = self.purpose.get()
         vault = self.live.vault
@@ -336,10 +374,14 @@ class ActivityPanel(ttk.Frame):
             "Forget the reset in the Library to restore the previous choice history.",
             parent=self,
         )
-        if not confirmed or not self.winfo_exists():
+        if not confirmed or not _exists(self):
             return
         try:
-            if context != context_name(self.context.get()) or purpose != self.purpose.get():
+            if (
+                self.known_before is not None
+                or context != context_name(self.context.get())
+                or purpose != self.purpose.get()
+            ):
                 raise ValueError("The activity or purpose changed. Review a new reset.")
             reset_preferences(vault, context, purpose, expected_revision=revision)
         except ValueError:
@@ -353,6 +395,8 @@ class ActivityPanel(ttk.Frame):
         self.status.set("Saved activity reset. Find evidence to teach a new choice.")
 
     def choose(self, index):
+        if self.known_before is not None:
+            raise ValueError("Use current evidence to record a choice.")
         if self.brief is None or len(self.brief["alternatives"]) != 2:
             raise ValueError("Find two sources for this activity first.")
         try:
@@ -371,6 +415,9 @@ class ActivityPanel(ttk.Frame):
             return
         if self.brief is None:
             raise ValueError("Review the evidence before exporting.")
+        reviewed = self.brief
+        live = self.live
+        cutoff = self.known_before
         path = filedialog.asksaveasfilename(
             parent=self,
             title="Save generated image",
@@ -378,7 +425,10 @@ class ActivityPanel(ttk.Frame):
             confirmoverwrite=False,
             filetypes=[("PNG image", "*.png")],
         )
-        if not path or self.brief is None:
+        if not path or not _exists(self):
+            return
+        if reviewed is not self.brief or live is not self.live or cutoff != self.known_before:
+            self.status.set("The activity or its evidence changed. Review a new brief.")
             return
         destination = Path(path)
         if self.neural_model is None:
@@ -462,4 +512,5 @@ class ActivityPanel(ttk.Frame):
             variable.set("")
         self.neural_model = None
         self.live.clear()
+        self.live = LiveTwin(self.live.vault)
         self.reset()

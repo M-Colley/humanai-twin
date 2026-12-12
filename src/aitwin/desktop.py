@@ -11,7 +11,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import audio_memory, capture
-from .history import is_preference_event, is_preference_reset
+from .history import _instant, is_preference_event, is_preference_reset
 from .images import save_generated_png
 from .model import PersonalModel, generate_scene
 from .vault import Vault, VaultError, _same_snapshot
@@ -57,6 +57,20 @@ def _exists(widget):
         return bool(widget.winfo_exists())
     except tk.TclError:
         return False
+
+
+def _prompt_known_before(parent, current):
+    entered = simpledialog.askstring(
+        "Knowledge cutoff",
+        "Use retained record versions saved before this time.\n"
+        "Use an ISO 8601 time with a UTC offset. Leave blank for current evidence.",
+        initialvalue=current or "",
+        parent=parent,
+    )
+    if entered is None or not _exists(parent):
+        return current
+    value = entered.strip()
+    return _instant(value).isoformat() if value else None
 
 
 def _action(parent, fn):
@@ -209,6 +223,7 @@ class Workspace(ttk.Frame):
         self.edit_id = None
         self.base = {}
         self.brief_query = None
+        self.known_before = None
         self.library_revision = None
         self.library_offset = 0
         self.library_page_count = 0
@@ -246,7 +261,13 @@ class Workspace(ttk.Frame):
         from .activity_ui import ActivityPanel
         from .field_session_ui import FieldSessionPane
 
-        self.activity = ActivityPanel(self.tabs, vault, self.status, self.refresh)
+        self.activity = ActivityPanel(
+            self.tabs,
+            vault,
+            self.status,
+            self.refresh,
+            choose_cutoff=self.choose_knowledge_cutoff,
+        )
         self.tabs.add(self.activity, text="Personal activity")
         self.field_session = FieldSessionPane(
             self.tabs,
@@ -455,7 +476,7 @@ class Workspace(ttk.Frame):
     def _build_search(self):
         pane = self.search
         pane.columnconfigure(0, weight=1)
-        pane.rowconfigure(3, weight=1)
+        pane.rowconfigure(4, weight=1)
         ttk.Label(pane, text="What would you like to recall or create?").grid(row=0, sticky="w")
         self.query = tk.StringVar(pane)
         entry = ttk.Entry(pane, textvariable=self.query, exportselection=False)
@@ -466,10 +487,28 @@ class Workspace(ttk.Frame):
         self._button(actions, "Recall experiences", lambda: self.run_query(False))
         self._button(actions, "Create brief", lambda: self.run_query(True))
         self.export_button = self._button(actions, "Save scene PNG…", self.export)
+        self._button(actions, "Knowledge cutoff…", self.choose_knowledge_cutoff)
+        self.cutoff_label = ttk.Label(pane)
+        self.cutoff_label.grid(row=3, sticky="w", pady=(0, 6))
+        self.cutoff_label.grid_remove()
         self.results = _text(pane, height=8, readonly=True)
-        self.results.grid(row=3, sticky="nsew")
+        self.results.grid(row=4, sticky="nsew")
         self.trace = self.query.trace_add("write", lambda *_: self.clear_results())
         self.clear_results()
+
+    def choose_knowledge_cutoff(self):
+        cutoff = _prompt_known_before(self, self.known_before)
+        if cutoff == self.known_before or not _exists(self):
+            return
+        self.known_before = cutoff
+        self.clear_results()
+        self.activity.set_knowledge_cutoff(cutoff)
+        if cutoff is None:
+            self.cutoff_label.configure(text="")
+            self.cutoff_label.grid_remove()
+        else:
+            self.cutoff_label.configure(text=f"Retained record versions saved before {cutoff}.")
+            self.cutoff_label.grid()
 
     def clear_results(self):
         self.brief_query = None
@@ -831,11 +870,17 @@ class Workspace(ttk.Frame):
         self.refresh()
         self.status.set("Experience removed. Its recorded range is protected from replay.")
 
+    def _evidence(self):
+        if self.known_before is None:
+            return self.vault.records_with_revision()
+        return self.vault.records_with_revision(known_before=self.known_before)
+
     def run_query(self, create):
         self.clear_results()
         query = self.query.get()
-        revision, rows = self.vault.records_with_revision()
+        revision, rows = self._evidence()
         model = PersonalModel(rows)
+        exportable = False
         if create:
             brief = model.brief(query)
             lines = [brief["text"]]
@@ -843,15 +888,9 @@ class Workspace(ttk.Frame):
                 lines.append(f"{control} = {brief['scene']['controls'][control]} [{uid}]")
             for excluded in brief["exclusions"]:
                 lines.append(f"Excluded [{excluded['id']}] {excluded['reason']}")
-            if (
-                brief["evidence_ids"]
-                and brief["scene"]["subjects"]
-                and brief["scene"]["controls"]
-            ):
-                self.brief_query = query
-                self.displayed_brief = brief
-                self.export_button.state(["!disabled"])
-            elif brief["evidence_ids"] and brief["scene"]["subjects"]:
+            has_subjects = bool(brief["evidence_ids"] and brief["scene"]["subjects"])
+            exportable = has_subjects and bool(brief["scene"]["controls"])
+            if has_subjects and not exportable:
                 lines.append("Add a scene tag or a captured palette to personalize a PNG.")
         else:
             hits = model.recall(query)
@@ -860,9 +899,14 @@ class Workspace(ttk.Frame):
                 lines = ["No eligible personal evidence matched."]
         with self.vault.guard_revision(revision):
             _display(self.results, "\n\n".join(lines))
+            if exportable:
+                self.brief_query = query
+                self.displayed_brief = brief
+                self.export_button.state(["!disabled"])
 
     def export(self):
-        if self.brief_query is None or self.brief_query != self.query.get():
+        query, cutoff, reviewed = self.brief_query, self.known_before, self.displayed_brief
+        if query is None or query != self.query.get():
             raise ValueError("Create a brief for the current query first.")
         path = filedialog.asksaveasfilename(
             parent=self,
@@ -871,18 +915,24 @@ class Workspace(ttk.Frame):
             filetypes=[("PNG image", "*.png")],
             confirmoverwrite=False,
         )
-        if path:
-            # Re-read permissions in case another owner connection changed the vault.
-            token, rows = self.vault.records_with_revision()
-            brief = PersonalModel(rows).brief(self.brief_query)
-            if brief != self.displayed_brief:
-                self.run_query(True)
-                self.status.set("The sources changed. Review the updated brief before saving.")
-                return
-            image = generate_scene(brief)
-            with self.vault.guard_revision(token):
-                save_generated_png(image, path)
-            self.status.set(f"Saved {Path(path).name}.")
+        if not path or not _exists(self):
+            return
+        if query != self.query.get() or cutoff != self.known_before:
+            self.status.set("The cue or knowledge cutoff changed. Review a new brief.")
+            return
+        if self.displayed_brief is not reviewed:
+            self.status.set("The previous brief was cleared. Review a new brief.")
+            return
+        token, rows = self._evidence()
+        brief = PersonalModel(rows).brief(query)
+        if brief != reviewed:
+            self.run_query(True)
+            self.status.set("The sources changed. Review the updated brief before saving.")
+            return
+        image = generate_scene(brief)
+        with self.vault.guard_revision(token):
+            save_generated_png(image, path)
+        self.status.set(f"Saved {Path(path).name}.")
 
     def end(self):
         self.after_cancel(self.poll)
@@ -894,6 +944,8 @@ class Workspace(ttk.Frame):
         self.vault.close()
         self.query.trace_remove("write", self.trace)
         self.query.set("")
+        self.known_before = None
+        self.cutoff_label.configure(text="")
         self.clear_results()
         self.load_draft({})
         self.models.clear()

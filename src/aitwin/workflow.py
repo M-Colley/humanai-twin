@@ -11,6 +11,12 @@ from .semantic import DocumentEmbeddings, MiniLMEncoder
 from .visual_memory import describe_visual, descriptor_from
 
 
+def _knowledge_snapshot(vault, known_before):
+    if known_before is None:
+        return vault.records_with_revision()
+    return vault.records_with_revision(known_before=known_before.isoformat())
+
+
 class Twin:
     """A consistent owner snapshot. Alive only as long as the owning application holds it."""
 
@@ -22,6 +28,7 @@ class Twin:
         since=None,
         before=None,
         modality=None,
+        _known_before=None,
         _document_cache=None,
         _revision=None,
     ):
@@ -33,6 +40,12 @@ class Twin:
             r["id"] for r in history if r.get("uses") and descriptor_from(r) is not None
         }
         self.before = instant(before) if before else None
+        # Only an already filtered, authenticated snapshot may set this cutoff.
+        self._known_before = _known_before
+        self._feedback_before = min(
+            (cutoff for cutoff in (self.before, self.known_before) if cutoff is not None),
+            default=None,
+        )
         self.revision = _revision
         self.model = PersonalModel(
             history,
@@ -40,6 +53,10 @@ class Twin:
             _document_cache=_document_cache,
             _revision=_revision,
         )
+
+    @property
+    def known_before(self):
+        return self._known_before
 
     def assist(
         self,
@@ -95,10 +112,14 @@ class Twin:
                         use_reactions=owner_feedback,
                     )
                 ]
-        evaluated_at = self.before or _evaluated_at or instant()
+        evaluated_at = self._feedback_before or _evaluated_at or instant()
         choices, active_reset = (
             activity_feedback(
-                self._preference_events, context, purpose, at=evaluated_at, before=self.before
+                self._preference_events,
+                context,
+                purpose,
+                at=evaluated_at,
+                before=self._feedback_before,
             )
             if owner_feedback
             else ((), None)
@@ -118,6 +139,8 @@ class Twin:
         result["purpose"] = purpose
         result["revision"] = self.revision
         result["context"] = context
+        if self.known_before is not None:
+            result["known_before"] = self.known_before.isoformat()
         if active_reset is not None:
             result["preference_reset"] = active_reset
         sound = {
@@ -169,16 +192,31 @@ class Twin:
 
 
 def paired_creation(
-    vault, query, context, *, limit=3, semantic_model=None, visual=True, require_guide=False
+    vault,
+    query,
+    context,
+    *,
+    limit=3,
+    semantic_model=None,
+    visual=True,
+    require_guide=False,
+    before=None,
+    known_before=None,
 ):
     """Compare learned and feedback-free creation from one authenticated owner snapshot.
 
     Both briefs use the same retrieval index, query, evidence limit and guide rules.
+    An optional knowledge cutoff restricts the current retained versions for both briefs.
     The returned records are the union of their selected observations. Compare the
     revision with the current vault before exporting either arm.
     """
-    revision, rows = vault.records_with_revision()
-    evaluated_at = instant()
+    cutoff = instant(known_before) if known_before is not None else None
+    event_stop = instant(before) if before is not None else None
+    revision, rows = _knowledge_snapshot(vault, cutoff)
+    evaluated_at = (
+        min((bound for bound in (cutoff, event_stop) if bound is not None), default=None)
+        or instant()
+    )
     creation_rows = (
         row
         for row in rows
@@ -188,6 +226,8 @@ def paired_creation(
     twin = Twin(
         creation_rows,
         semantic_model=semantic_model,
+        before=event_stop.isoformat() if event_stop is not None else None,
+        _known_before=cutoff,
         _document_cache=DocumentEmbeddings(vault) if semantic_model is not None else None,
         _revision=revision,
     )
@@ -197,31 +237,45 @@ def paired_creation(
     baseline = twin.assist(query, context, owner_feedback=False, **options)
     personal = twin.assist(query, context, **options)
     sources = dict.fromkeys([*baseline["evidence_ids"], *personal["evidence_ids"]])
-    return {
+    result = {
         "revision": revision,
         "evaluated_at": evaluated_at.isoformat(),
         "records": [twin.records[uid] for uid in sources],
         "baseline": baseline,
         "personal": personal,
     }
+    if event_stop is not None:
+        result["before"] = event_stop.isoformat()
+    if cutoff is not None:
+        result["known_before"] = cutoff.isoformat()
+    return result
 
 
 class LiveTwin:
     """Share a fit across interactions while the authenticated vault revision remains current."""
 
-    def __init__(self, vault, **options):
+    def __init__(self, vault, *, known_before=None, **options):
         self.vault, self.options = vault, options
+        self._known_before = instant(known_before) if known_before is not None else None
         semantic = options.get("semantic_model")
         if semantic is not None and not isinstance(semantic, MiniLMEncoder):
             self.options["semantic_model"] = MiniLMEncoder(semantic)
         self.embeddings = DocumentEmbeddings(vault) if semantic is not None else None
         self.token = self.snapshot = None
 
+    @property
+    def known_before(self):
+        return self._known_before
+
     def current(self):
         if self.snapshot is None or self.token != self.vault.revision():
-            token, rows = self.vault.records_with_revision()
+            token, rows = _knowledge_snapshot(self.vault, self._known_before)
             snapshot = Twin(
-                rows, _document_cache=self.embeddings, _revision=token, **self.options
+                rows,
+                _known_before=self._known_before,
+                _document_cache=self.embeddings,
+                _revision=token,
+                **self.options,
             )
             self.token, self.snapshot = token, snapshot
         return self.snapshot

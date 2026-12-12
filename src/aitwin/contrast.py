@@ -25,6 +25,10 @@ def add_arguments(parser):
     parser.add_argument("--size", type=int, default=512, help="width and height in pixels")
     parser.add_argument("--limit", type=int, default=3, help="source budget for each rendering")
     parser.add_argument("--semantic-model", type=Path, help="local MiniLM retrieval directory")
+    parser.add_argument("--before", help="require observations to end before this ISO 8601 time")
+    parser.add_argument(
+        "--known-before", help="use retained versions approved before this ISO 8601 time"
+    )
     parser.add_argument(
         "--klein-model",
         "--neural-model",
@@ -61,6 +65,8 @@ def run(args, vault):
         semantic_model=args.semantic_model,
         visual=not neural,
         require_guide=neural,
+        before=getattr(args, "before", None),
+        known_before=getattr(args, "known_before", None),
     )
     if not pair["baseline"]["evidence_ids"] or not pair["personal"]["evidence_ids"]:
         raise ValueError("Both images need eligible personal evidence for this cue.")
@@ -117,6 +123,9 @@ def run(args, vault):
         "retrieval": "hybrid MiniLM and TF-IDF" if args.semantic_model is not None else "TF-IDF",
         "images": key,
     }
+    for filter_name in ("before", "known_before"):
+        if filter_name in pair:
+            result[filter_name] = pair[filter_name]
     outputs = []
     if key_file is not None:
         text = json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2) + "\n"

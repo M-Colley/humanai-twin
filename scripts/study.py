@@ -10,6 +10,7 @@ import sys
 from collections import Counter, defaultdict
 from datetime import date
 from pathlib import Path
+from uuid import UUID
 
 import numpy as np
 
@@ -25,6 +26,10 @@ KEY = ("trial", "participant", "period", "condition", "set", "detail", "cue", "c
 RESPONSE = ("trial", "participant", "cue", "response")
 RATING = ("trial", "cue", "criterion", "response", "correct", "unsupported_notes")
 DATES = ("participant", "initial_date", "delayed_date")
+_ASSISTED = ("lexical", "personal")
+_PRESENTATION_KEY = {"participant", "phase", "item"}
+_INITIAL_AUDIT = {"condition", "set", "evidence_ids"}
+_ASSISTED_AUDIT = {"weight", "limit", "revision", "eligible", "rated"}
 
 
 def write_csv(path, fields, rows):
@@ -258,6 +263,114 @@ def adjudicated(collected, packets, adjudicator=None):
     return resolved, agreement
 
 
+def _unique_audit_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("A presentation field is duplicated.")
+    return fields
+
+
+def _record_id(value):
+    try:
+        return type(value) is str and str(UUID(value)) == value
+    except ValueError:
+        return False
+
+
+def _presentation_revisions(source, key):
+    """Validate private session exports and retain revision sets for assisted trials."""
+    blocks = {
+        (row["participant"], row["period"], row["condition"], row["set"]) for row in key.values()
+    }
+    by_period = {
+        (pid, period): (condition, exhibit) for pid, period, condition, exhibit in blocks
+    }
+    if len(blocks) != len(by_period) or any(
+        period not in {"1", "2", "3"} or exhibit not in {row[0] for row in EXHIBITS}
+        for _, period, _, exhibit in blocks
+    ):
+        raise ValueError("The private key must identify one allocated exhibit per period.")
+
+    revisions = defaultdict(set)
+    budgets, corpus = {}, {}
+    for number, line in enumerate(source, 1):
+        try:
+            entry = json.loads(line, object_pairs_hook=_unique_audit_fields)
+            if not isinstance(entry, dict) or any(
+                type(entry.get(field)) is not str or not entry[field]
+                for field in _PRESENTATION_KEY
+            ):
+                raise ValueError
+            pid, phase, item = (entry[field] for field in ("participant", "phase", "item"))
+            if phase == "delayed":
+                if set(entry) != _PRESENTATION_KEY or key.get(item, {}).get("participant") != pid:
+                    raise ValueError
+                continue
+            if phase != "initial" or by_period.get((pid, item)) != (
+                entry.get("condition"),
+                entry.get("set"),
+            ):
+                raise ValueError
+            condition = entry["condition"]
+            expected = _PRESENTATION_KEY | _INITIAL_AUDIT
+            if condition == "unaided":
+                if set(entry) != expected or entry["evidence_ids"] != []:
+                    raise ValueError
+                continue
+            if set(entry) != expected | _ASSISTED_AUDIT:
+                raise ValueError
+            weight, limit, revision, eligible, rated, evidence = (
+                entry[field]
+                for field in ("weight", "limit", "revision", "eligible", "rated", "evidence_ids")
+            )
+            if (
+                type(weight) not in (float, int)
+                or weight != (0.25 if condition == "personal" else 0.0)
+                or type(revision) is not str
+                or len(revision) != 64
+                or any(char not in "0123456789abcdef" for char in revision)
+                or any(type(value) is not int for value in (limit, eligible, rated))
+                or not (limit >= 1 and 0 <= rated <= eligible)
+                or type(evidence) is not list
+                or len(evidence) > min(limit, eligible)
+                or not all(_record_id(value) for value in evidence)
+                or len(evidence) != len(set(evidence))
+                or budgets.setdefault(pid, limit) != limit
+                or corpus.setdefault((pid, revision), (eligible, rated)) != (eligible, rated)
+            ):
+                raise ValueError
+            revisions[pid, condition].add(revision)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Invalid private presentation record at evidence.jsonl:{number}."
+            ) from exc
+    return revisions
+
+
+def _presentation_summary(folder, key, pairs):
+    try:
+        source = (folder / "evidence.jsonl").open(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    with source:
+        revisions = _presentation_revisions(source, key)
+    matched, varied, missing = [], 0, 0
+    for pid, (lexical, personal) in pairs.items():
+        left, right = (revisions[pid, condition] for condition in _ASSISTED)
+        if not left or not right:
+            missing += 1
+        elif len(left | right) != 1:
+            varied += 1
+        else:
+            matched.append(100 * (personal - lexical))
+    return {
+        "matched_revision_pairs": len(matched),
+        "varied_revision_pairs": varied,
+        "missing_evidence_pairs": missing,
+        "matched_revision_effect_pp": float(np.mean(matched)) if matched else None,
+    }
+
+
 def analyze(folder, packets, seed, samples, adjudicator=None):
     if samples < 2:
         raise ValueError("Use at least two bootstrap replicates.")
@@ -282,19 +395,17 @@ def analyze(folder, packets, seed, samples, adjudicator=None):
             count["day7_resolved"] += 1
             count["day7_correct"] += score
             scores[pid, cond].append(score)
-    pairs = []
+    pairs = {}
     exclusion = Counter()
     for pid, timing in locations.items():
         if timing != "day7":
             exclusion[timing] += 1
             continue
-        missing = [
-            cond for cond in ("lexical", "personal") if len(scores[pid, cond]) != len(CUES)
-        ]
+        missing = [cond for cond in _ASSISTED if len(scores[pid, cond]) != len(CUES)]
         if missing:
             exclusion["incomplete_" + "_and_".join(missing)] += 1
             continue
-        pairs.append([np.mean(scores[pid, cond]) for cond in ("lexical", "personal")])
+        pairs[pid] = [np.mean(scores[pid, cond]) for cond in _ASSISTED]
     primary = {
         "complete_pairs": len(pairs),
         "excluded": dict(exclusion),
@@ -306,7 +417,7 @@ def analyze(folder, packets, seed, samples, adjudicator=None):
         "bootstrap_replicates": samples,
     }
     if pairs:
-        data = np.asarray(pairs)
+        data = np.asarray(list(pairs.values()))
         differences = 100 * (data[:, 1] - data[:, 0])
         primary.update(
             lexical_mean=float(data[:, 0].mean()),
@@ -317,7 +428,7 @@ def analyze(folder, packets, seed, samples, adjudicator=None):
             rng = np.random.default_rng(seed)
             boot = [rng.choice(differences, size=len(pairs)).mean() for _ in range(samples)]
             primary["percentile_95_ci_pp"] = np.quantile(boot, [0.025, 0.975]).tolist()
-    return {
+    result = {
         "scheduled": len(sessions),
         "initial_date_recorded": sum(bool(row["initial_date"]) for row in sessions.values()),
         "followup_date_recorded": sum(bool(row["delayed_date"]) for row in sessions.values()),
@@ -326,6 +437,10 @@ def analyze(folder, packets, seed, samples, adjudicator=None):
         "independent_ratings": agreement,
         "personal_minus_lexical": primary,
     }
+    presentations = _presentation_summary(folder, key, pairs)
+    if presentations is not None:
+        result["assisted_revision_check"] = presentations
+    return result
 
 
 def main(argv=None):

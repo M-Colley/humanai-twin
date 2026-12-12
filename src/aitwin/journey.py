@@ -186,10 +186,12 @@ def review_manifest(
 def export(live, brief, path, *, seed=0, size=512, neural_model=None, device="cpu"):
     """Publish only if the vault revision still matches after the full inference time."""
     twin = live.current()
+    known_before = twin.known_before.isoformat() if twin.known_before is not None else None
     if (
         brief.get("purpose") != "create"
         or not brief["revision"]
         or brief["revision"] != twin.revision
+        or brief.get("known_before") != known_before
     ):
         raise ValueError("The vault or activity changed. Review a new creation brief.")
     if neural_model:
@@ -218,6 +220,8 @@ def export(live, brief, path, *, seed=0, size=512, neural_model=None, device="cp
         save_generated_png(image, path)
     if "preference_reset" in brief:
         trace["preference_reset"] = brief["preference_reset"]
+    if known_before is not None:
+        trace["known_before"] = known_before
     return trace
 
 
@@ -248,6 +252,9 @@ def add_arguments(parser):
     parser.add_argument("--teach", action="store_true", help="compare two source experiences")
     parser.add_argument("--before", help="fit on earlier events and decisions only")
     parser.add_argument(
+        "--known-before", help="use retained versions approved before this ISO 8601 time"
+    )
+    parser.add_argument(
         "--around-seconds",
         type=int,
         help="show the nearest permitted observations before and after each recalled event",
@@ -268,12 +275,15 @@ def add_arguments(parser):
 
 
 def run(args, vault):
+    known_before = getattr(args, "known_before", None)
     if args.audio_memory and not args.manifest:
         raise ValueError("--audio-memory requires a replay manifest with audio.")
     if args.output and args.purpose != "create":
         raise ValueError("Image export needs creation permission.")
-    if args.before and args.teach:
+    if (args.before or known_before is not None) and args.teach:
         raise ValueError("Use a current activity when recording feedback.")
+    if known_before is not None:
+        known_before = instant(known_before).isoformat()
     repeat_within = getattr(args, "group_repeats_within", None)
     if repeat_within is not None:
         from .recall_groups import check_repeat_window
@@ -302,7 +312,9 @@ def run(args, vault):
         if report["review"]["quit"]:
             return report
     query = args.query or input("What would you like help with? ")
-    live = LiveTwin(vault, before=args.before, semantic_model=args.semantic_model)
+    live = LiveTwin(
+        vault, before=args.before, known_before=known_before, semantic_model=args.semantic_model
+    )
 
     def suggest():
         return live.current().assist(

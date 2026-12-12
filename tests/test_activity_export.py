@@ -143,6 +143,17 @@ def test_revocation_during_generation_suppresses_file(panel, tmp_path, monkeypat
     assert "vault changed" in widget.status.get()
 
 
+def test_knowledge_cutoff_change_cancels_pending_generation(panel, tmp_path, monkeypatch):
+    root, widget, _, _ = panel
+    path = start(panel, tmp_path, monkeypatch)
+    pid = widget.job.process.pid
+    widget.set_knowledge_cutoff("2026-12-01T12:00:00Z")
+    assert widget.brief is None and widget.save.instate(["disabled"])
+    assert widget.job is None and widget.poll is None
+    pump(root, lambda: not any(process.pid == pid for process in mp.active_children()))
+    assert not path.exists()
+
+
 @pytest.mark.parametrize("how", ["cancel", "lock", "destroy"])
 def test_close_or_cancel_terminates_native_work_without_waiting_for_inference(
     panel, tmp_path, monkeypatch, how

@@ -107,6 +107,8 @@ Add `--klein-model .models/klein --device cuda` to repeat the neural generation.
 
 ## Correct, withdraw and resume
 
+The desktop **Library** includes interval withdrawal and replay protection review. Preview the affected observations before applying a change. [Desktop and command-line ownership controls](privacy.md#withdraw-an-interval-after-review)
+
 Use `aitwin withdraw` to preview and confirm the withdrawal of a recorded interval. The preview lists groups that overlap a boundary, activity comparisons that depend on the selected records and observations whose timing needs individual review. [Interval withdrawal](privacy.md#withdraw-an-interval-after-review)
 
 In the library, edit a source's description or permitted uses, or select a comparison and forget it. On the command line, use `aitwin show ID`, `aitwin edit ID --use recall` or `aitwin forget ID`. A changed source invalidates its dependent comparisons across activities in the same transaction. A later query recomputes the model from current evidence. Image export checks the authenticated vault revision after generation. Concurrent changes require reviewing a fresh result. An already exported image or independent backup has its own lifetime. [Privacy and retention](privacy.md)

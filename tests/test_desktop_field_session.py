@@ -6,6 +6,7 @@ from PIL import Image
 
 from aitwin import capture, field, field_capture
 from aitwin.field_control import BystanderControl
+from aitwin.model import PersonalModel, grounded_brief
 from aitwin.vault import Vault
 
 tk = pytest.importorskip("tkinter")
@@ -267,6 +268,50 @@ def test_approved_live_reactions_reach_personal_generation_and_withdrawal(
     ui.refresh()
     ui.run_query(True)
     assert ui.displayed_brief is None and ui.export_button.instate(["disabled"])
+
+
+@pytest.mark.parametrize("preferred", ["birch", "pine"])
+def test_live_reaction_transfers_to_a_later_unrated_encounter(
+    participant, camera, monkeypatch, preferred
+):
+    app, _ = participant
+    clock = 10_000.5
+    monkeypatch.setattr(field_capture, "perf_counter", lambda: clock)
+    pane = _prepare(app)
+    _start(app, pane)
+    assert pane.mark_reaction("positive" if preferred == "birch" else "negative")
+    clock = 10_005.5
+    assert pane.mark_reaction("positive" if preferred == "pine" else "negative")
+    pane.setup.stop_button.invoke()
+    review = pane.review
+    _wait(app.root, lambda: review.save_button.instate(["!disabled"]), "private review")
+    for tree in ("birch", "pine"):
+        review.description.delete("1.0", "end")
+        review.description.insert("1.0", f"{tree} forest stream")
+        review.permissions["create"].set(True)
+        review.save_button.invoke()
+    _wait(app.root, lambda: pane.job is None, "completed approval")
+
+    vault = app.session.vault
+    later = {
+        vault.add(
+            capture.observation(
+                f"{tree} forest stream",
+                tags=[tree],
+                uses=["create"],
+                occurred_at="2026-01-02T12:00:00Z",
+            )
+        ): tree
+        for tree in ("birch", "pine")
+    }
+    model = PersonalModel(vault.records())
+    cue = "forest stream"
+    baseline = model.candidates(cue, "create", allowed_ids=set(later), use_reactions=False)
+    ranked = model.candidates(cue, "create", allowed_ids=set(later))
+    assert baseline[0]["score"] == pytest.approx(baseline[1]["score"])
+    assert ranked[0]["score"] > ranked[1]["score"]
+    assert later[ranked[0]["id"]] == preferred
+    assert grounded_brief(cue, ranked[:1])["scene"]["controls"]["tree"] == preferred
 
 
 def test_public_stop_blocks_save_before_desktop_observes_veto(participant, camera, monkeypatch):

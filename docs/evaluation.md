@@ -48,6 +48,14 @@ The script uses synthetic media, fixed clocks, encrypted vaults, and the ordinar
 
 A retrospective fit uses the eligible record versions still present in the vault. Collect both conditions at each registered visit if the study needs the exact earlier prediction. Run each comparison from one authenticated vault revision, and retain only the outcome measures the participant approves for study use. Record any later change in consent as a protocol event. This assay measures software behavior with invented observations.
 
+## Rehearse search by image and sound
+
+```sh
+uv run --locked python scripts/verify_sensory_cues.py --check
+```
+
+Two synthetic recordings have identical captions and image palettes. They differ in stripe direction and sound frequency. Later search cues shift the image phase by one pixel and change the tones, phase, amplitude, and sampling rate within the same sound bands. The assay tests image and audio recall independently and together. It also checks a deliberately mismatched audiovisual cue, a backdated import, and an unapproved matching record. A sound cue alone selects a visual source for generation. The resulting image follows its stripe direction. Later withdrawal removes that source from the corresponding use. The report checks reproduction and unchanged vault contents after using a cue. [Assay code](../scripts/verify_sensory_cues.py) · [Scoring and controls](sensory-cues.md)
+
 ## Participant protocol
 
 ### Apparatus

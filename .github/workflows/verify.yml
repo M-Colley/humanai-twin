@@ -69,6 +69,9 @@ jobs:
       - name: Verify approval-time cutoffs across recall and generation
         if: runner.os == 'Linux'
         run: uv run --locked python scripts/verify_knowledge_cutoff.py --check
+      - name: Verify private image and sound cues
+        if: runner.os == 'Linux'
+        run: uv run --locked python scripts/verify_sensory_cues.py --check
       - name: Verify vault transfer and independent withdrawal
         if: runner.os == 'Linux'
         run: uv run --locked python scripts/verify_rekey.py

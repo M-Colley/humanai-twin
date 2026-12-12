@@ -13,8 +13,9 @@ from PIL import Image, ImageTk
 
 from .desktop import _action, _display, _exists, _prompt_known_before, _text
 from .images import save_generated_png
-from .journey import export
+from .journey import export, image_prompt
 from .preferences import comparison, context_name, reset_preferences
+from .sensory_cue_ui import MediaCuePicker
 from .visual_memory import creation_sources, descriptor_from, render_visual
 from .workflow import LiveTwin
 
@@ -52,6 +53,7 @@ def _generation_input(twin, brief):
     brief_input = {
         k: brief[k] for k in ("purpose", "query", "evidence_ids", "evidence", "weights")
     }
+    brief_input["query"] = image_prompt(brief)
     if [r["id"] for r in records] != brief_input["evidence_ids"]:
         raise ValueError("Review a new creation brief using currently permitted evidence.")
     return json.dumps((brief_input, records), allow_nan=False).encode()
@@ -152,11 +154,16 @@ class ActivityPanel(ttk.Frame):
         self.columnconfigure(0, weight=1)
         self.rowconfigure(6, weight=1)
         for row, (label, variable) in enumerate(
-            (("Activity", self.context), ("Cue", self.query))
+            (("Activity", self.context), ("Cue text", self.query))
         ):
             ttk.Label(self, text=label).grid(row=2 * row, sticky="w")
-            entry = ttk.Entry(self, textvariable=variable, exportselection=False)
-            entry.grid(row=2 * row + 1, sticky="ew", pady=(2, 6))
+            entry_row = ttk.Frame(self)
+            entry_row.grid(row=2 * row + 1, sticky="ew", pady=(2, 6))
+            entry = ttk.Entry(entry_row, textvariable=variable, exportselection=False)
+            entry.pack(side="left", fill="x", expand=True)
+            if variable is self.query:
+                self.media_cue = MediaCuePicker(entry_row, self.reset)
+                self.media_cue.pack(side="left", padx=(6, 0))
             entry.bind("<Return>", lambda _: _action(self, self.run)())
         controls = ttk.Frame(self)
         controls.grid(row=4, sticky="w")
@@ -296,6 +303,7 @@ class ActivityPanel(ttk.Frame):
         self.reset()
         twin = self.live.current()
         create = self.purpose.get() == "create"
+        private_cue = self.media_cue.cue
         result = twin.assist(
             self.query.get(),
             self.context.get(),
@@ -304,6 +312,7 @@ class ActivityPanel(ttk.Frame):
             require_guide=create and bool(self.neural_model),
             around_seconds=600 if not create and self.neighbors.get() else None,
             repeat_within_seconds=300 if not create and self.group_repeats.get() else None,
+            **({"cue": private_cue} if private_cue is not None else {}),
         )
         lines = [result["text"]]
         if preference_reset := result.get("preference_reset"):
@@ -329,6 +338,14 @@ class ActivityPanel(ttk.Frame):
                         f"{neighbor['description']} [{neighbor['id']}]"
                     )
         for hit in result["ranking"]:
+            scores = hit.get("cue_similarity", {})
+            if scores:
+                matches = [
+                    f"{name} match {scores[channel]:.2f}"
+                    for channel, name in (("image", "Image"), ("audio", "Sound"))
+                    if channel in scores
+                ]
+                lines.append(f"{', '.join(matches)} [{hit['id']}]")
             if hit.get("sound"):
                 lines.append(f"{hit['sound']} [{hit['id']}]")
             for decision in hit["feedback"]:
@@ -510,6 +527,7 @@ class ActivityPanel(ttk.Frame):
         self.traces.clear()
         for variable in (self.context, self.query, self.purpose):
             variable.set("")
+        self.media_cue.clear(notify=False)
         self.neural_model = None
         self.live.clear()
         self.live = LiveTwin(self.live.vault)

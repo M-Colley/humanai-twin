@@ -19,6 +19,8 @@ The vault encrypts the timestamp for each current record version and authenticat
 
 During a live desktop session, an owner can mark a reaction on the private screen. The pending mark and its host-clock value live in memory. Approval can keep the label, sample number, and relative offset in the encrypted observation. The public stop window receives the sensor mode and phase. [Live reaction workflow](field.md#mark-a-reaction-during-live-sampling)
 
+An image or sound search cue becomes an in-memory summary. The vault supplies the approved observations for matching. Clearing the cue or locking the desktop releases the summary. The source file stays at its original location. [Image and sound cues](sensory-cues.md)
+
 ## Copy a vault under a new passphrase
 
 Use the desktop action **Copy with a new passphrase** or run the following command. Open your current vault, then enter and repeat the passphrase for the new file. Choose a different passphrase when replacing an exposed one.

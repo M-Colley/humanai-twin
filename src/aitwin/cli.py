@@ -163,6 +163,10 @@ def parser():
         if cmd == "timeline":
             continue
         q.add_argument("query", nargs="?")
+        q.add_argument("--cue-image", type=Path, help="local image used only as a search cue")
+        q.add_argument(
+            "--cue-audio", type=Path, help="local mono PCM16 WAV used only as a search cue"
+        )
         q.add_argument("--limit", type=int, default=5)
         q.add_argument(
             "--semantic-model", type=Path, help="local all-MiniLM-L6-v2 ONNX directory"
@@ -348,16 +352,25 @@ def _unlocked(args, vault):
     history = select_history(rows, since=args.since, before=args.before, modality=args.modality)
     if cmd == "timeline":
         return timeline(history)
+    cue_inputs = {
+        "image": getattr(args, "cue_image", None),
+        "audio": getattr(args, "cue_audio", None),
+    }
+    cue_options = {}
+    if any(source is not None for source in cue_inputs.values()):
+        from .sensory_cue import SensoryCue
+
+        cue_options["cue"] = SensoryCue.from_files(**cue_inputs)
     model = PersonalModel(
         history,
         semantic_model=args.semantic_model,
         _document_cache=DocumentEmbeddings(vault) if args.semantic_model is not None else None,
         _revision=revision,
     )
-    query = args.query or input("Cue: ")
+    query = args.query or ("" if cue_options and cmd != "draw" else input("Cue: "))
     if cmd == "recall":
-        return model.recall(query, limit=args.limit)
-    brief = model.brief(query, limit=args.limit)
+        return model.recall(query, limit=args.limit, **cue_options)
+    brief = model.brief(query, limit=args.limit, **cue_options)
     if cutoff is not None:
         brief["known_before"] = _instant(cutoff).isoformat()
     if cmd == "draw":

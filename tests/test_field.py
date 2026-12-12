@@ -77,13 +77,21 @@ def test_delayed_slots_are_reported_without_bursts():
     missed = [e for e in events if e[0] == "slot" and e[2]["status"] == "missed"]
     assert len(missed) == 1 and missed[0][1] == 1
     assert events[-1][3]["features"]["palette"] == ["#236523"]
+    # A late frame remains reviewable without inheriting a live mark.
+    windows = {
+        event[1]: event[2].get("_reaction_window") for event in events if event[0] == "draft"
+    }
+    assert windows == {0: None, 2: (49.5, 50.0), 3: (50.0, 51.0)}
 
 
 def test_supervisor_returns_only_descriptors_and_reaps_blocked_driver():
+    windows = {}
     drafts, report = field.collect(
-        field.SessionPlan("image", 0.35, 0.2), worker=_synthetic_worker
+        field.SessionPlan("image", 0.35, 0.2), worker=_synthetic_worker, reaction_windows=windows
     )
     assert report["completed"] == 2 and report["worker_exit_code"] == 0
+    assert set(windows) == {0, 1}
+    assert all("_reaction_window" not in slot for slot in report["slots"])
     assert report["reason"] == "finished schedule"
     assert [draft["modality"] for draft in drafts] == ["image", "image"]
     assert all(draft["uses"] == [] for draft in drafts)

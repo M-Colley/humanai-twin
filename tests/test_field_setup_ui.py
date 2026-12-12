@@ -26,6 +26,11 @@ def configured(display):
     window.geometry("680x475+0+0")
     window.attributes("-alpha", 0)
     prepared, events = [], []
+
+    def mark_reaction(value):
+        events.append(value)
+        return True
+
     panel = setup.FieldSetupPanel(
         window,
         prepared.append,
@@ -33,6 +38,7 @@ def configured(display):
         lambda: events.append("discard"),
         on_begin=lambda: events.append("begin"),
         on_reconnect=lambda: events.append("reconnect"),
+        on_reaction=mark_reaction,
     )
     panel.pack(fill="both", expand=True)
     try:
@@ -134,6 +140,65 @@ def test_configuration_validates_replay_and_clears_identifying_inputs(configured
     assert not any(var.get() for var in (panel.recording, panel.serial, panel.certificate))
 
 
+def test_only_a_ready_live_worker_accepts_an_explicit_owner_reaction(configured, monkeypatch):
+    panel, window, _, events = configured
+    positive = panel.reaction_buttons["positive"]
+    for phase in ("idle", "preparing", "ready", "reconnect", "stopping", "review"):
+        panel.set_state(phase)
+        panel.set_reaction_available(True)
+        window.update()
+        positive.invoke()
+        assert not positive.winfo_ismapped() and not events
+
+    panel.set_state("capturing")
+    positive.invoke()
+    assert not events
+    panel.set_reaction_available(True)
+    window.update()
+    positive.invoke()
+    assert events == ["positive"] and panel.reaction_feedback.get() == "Positive marked."
+    panel.show_progress("Slot 3/6 completed.", completed=3, total=6)
+    assert panel.reaction_feedback.get() == "Positive marked."
+
+    monkeypatch.setattr(panel, "_on_reaction", lambda _: False)
+    panel.reaction_buttons["negative"].invoke()
+    assert panel.reaction_feedback.get() == "Reaction mark unavailable."
+    panel.set_state("reconnect")
+    panel.set_state("capturing")
+    window.update()
+    positive.invoke()
+    assert events == ["positive"] and not panel.reaction_feedback.get()
+    panel.source.set(setup.REPLAY)
+    panel.set_reaction_available(True)
+    window.update()
+    positive.invoke()
+    assert not positive.winfo_ismapped() and events == ["positive"]
+
+
+def test_reaction_shortcut_is_limited_to_the_visible_owner_setup(configured):
+    panel, window, _, events = configured
+    panel.set_state("capturing")
+    panel.set_reaction_available(True)
+    window.update()
+    panel.stop_button.focus_force()
+    window.update()
+    panel.stop_button.event_generate("<KeyPress-2>")
+    assert events == ["neutral"]
+    outside = tk.Button(window, text="Other owner view")
+    outside.place(x=5, y=5)
+    window.update()
+    outside.focus_force()
+    window.update()
+    outside.event_generate("<KeyPress-3>")
+    assert events == ["neutral"]
+
+    panel.pack_forget()
+    window.update()
+    panel.reaction_buttons["negative"].invoke()
+    panel.stop_button.event_generate("<KeyPress-3>")
+    assert events == ["neutral"] and not panel.reaction_feedback.get()
+
+
 @pytest.mark.parametrize("source", [setup.LOCAL, setup.REPLAY, setup.GLASSES])
 def test_setup_visible_at_minimum_workspace_size(configured, source):
     panel, window, _, _ = configured
@@ -146,6 +211,22 @@ def test_setup_visible_at_minimum_workspace_size(configured, source):
     right = panel.start_button.winfo_rootx() + panel.start_button.winfo_width()
     assert bottom <= window.winfo_rooty() + window.winfo_height()
     assert right <= window.winfo_rootx() + window.winfo_width()
+    if source != setup.REPLAY:
+        panel.set_state("capturing")
+        panel.set_reaction_available(True)
+        window.update()
+        negative = panel.reaction_buttons["negative"]
+        negative.invoke()
+        window.update()
+        assert negative.winfo_ismapped()
+        assert (
+            negative.winfo_rooty() + negative.winfo_height()
+            <= window.winfo_rooty() + window.winfo_height()
+        )
+        assert (
+            negative.winfo_rootx() + negative.winfo_width()
+            <= window.winfo_rootx() + window.winfo_width()
+        )
     if source == setup.LOCAL:
         panel.set_state("reconnect")
         window.update()

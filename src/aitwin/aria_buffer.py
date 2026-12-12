@@ -25,6 +25,7 @@ class CapturedPair:
     rgb_ns: int
     audio_first_ns: int
     audio_last_ns: int
+    rgb_received_host_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -60,11 +61,13 @@ class CallbackBuffer:
         self._audio = deque()
         self._audio_frames = 0
         self._anchor = None
+        self._anchor_host_s = None
         self._last_rgb = self._last_audio = self._lost_audio_through = -1
         self._closed = False
 
     def on_rgb(self, image_data, image_record):
         """Copy one decoded RGB callback and remember the first receipt in UTC."""
+        host_s = perf_counter()
         received = datetime.now(UTC)
         with self._ready:
             if self._closed:
@@ -89,8 +92,9 @@ class CallbackBuffer:
                 return
             if self._anchor is None:
                 self._anchor = (stamp, received)
+                self._anchor_host_s = host_s
             self._last_rgb = stamp
-            self._rgb.append((stamp, pixels))
+            self._rgb.append((stamp, pixels, host_s))
             self._ready.notify_all()
 
     def _decode_audio(self, audio_data, audio_record, num_channels):
@@ -167,7 +171,7 @@ class CallbackBuffer:
             self._ready.notify_all()
 
     def _clip(self, frame, end):
-        start, rgb = frame
+        start, rgb, received_host_s = frame
         before = first = previous = after = None
         pcm = bytearray()
         for packet in self._audio:
@@ -209,7 +213,13 @@ class CallbackBuffer:
             or abs(len(pcm) // 2 - self._clip_frames) > 1
         ):
             return None
-        return CapturedPair(rgb, bytes(pcm), start, first, previous)
+        return CapturedPair(rgb, bytes(pcm), start, first, previous, received_host_s)
+
+    @property
+    def first_rgb_host_s(self):
+        """Return the first usable RGB receipt on the shared host performance clock."""
+        with self._ready:
+            return self._anchor_host_s
 
     def first_rgb(self, stop, deadline, *, finished=_not_finished):
         """Return the first observed device time and host UTC receipt without consuming it."""
@@ -271,4 +281,5 @@ class CallbackBuffer:
             self._audio.clear()
             self._audio_frames = 0
             self._anchor = None
+            self._anchor_host_s = None
             self._ready.notify_all()

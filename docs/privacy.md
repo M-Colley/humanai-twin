@@ -17,6 +17,8 @@ A personal model here consists of the owner's encrypted observations, purpose gr
 
 The vault encrypts the timestamp for each current record version and authenticates it against that record. A later edit or withdrawal removes the corresponding timestamp. Copies made by backup, compaction, or rekeying retain the timestamps for the current records they contain. The optional knowledge cutoff uses these timestamps to select evidence. [Knowledge cutoff](model.md#fit-from-evidence-saved-before-a-date)
 
+During a live desktop session, an owner can mark a reaction on the private screen. The pending mark and its host-clock value live in memory. Approval can keep the label, sample number, and relative offset in the encrypted observation. The public stop window receives the sensor mode and phase. [Live reaction workflow](field.md#mark-a-reaction-during-live-sampling)
+
 ## Copy a vault under a new passphrase
 
 Use the desktop action **Copy with a new passphrase** or run the following command. Open your current vault, then enter and repeat the passphrase for the new file. Choose a different passphrase when replacing an exposed one.

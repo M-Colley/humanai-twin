@@ -1,9 +1,12 @@
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
 from aitwin.capture import observation
 from aitwin.episodes import EpisodeSegmenter, review, segment, segment_field
+from aitwin.field_drafts import FieldDrafts
+from aitwin.vault import Vault
 
 
 def sample(
@@ -48,6 +51,41 @@ def test_one_sample_transition_and_distinct_gap_are_retained():
         "missing_slots": 0,
     }
     assert all(r["uses"] == [] and r["reaction"] == "unspecified" for r in events)
+
+
+def test_field_reactions_are_singletons_even_when_neighboring_ratings_agree(tmp_path):
+    drafts = [sample(i, description="Wooded stream") for i in range(5)]
+    marks = [{"value": "positive", "slot": i, "offset_ms": 10 + i} for i in (1, 2)]
+    for mark in marks:
+        draft = drafts[mark["slot"]]
+        draft["reaction"] = mark["value"]
+        draft["features"]["field_reaction"] = mark
+    report = {"slots": [{"status": "completed"} for _ in drafts]}
+    plan = SimpleNamespace(aria=None, interval=1.0)
+
+    with Vault.create(tmp_path / "owner.vault", "synthetic owner") as vault:
+        review = FieldDrafts(vault, plan, None, drafts, report, grouped=True)
+        assert ranges([review.preview()[0]]) == [(0, 0)]
+        review.discard()
+        for mark in marks:
+            draft, originals, _ = review.preview()
+            assert draft["features"]["episode"]["boundary"] == {"reason": "owner_reaction"}
+            assert list(originals) == [mark["slot"]]
+            assert draft["features"]["field_reaction"] == mark
+            assert draft["reaction"] == "positive" and draft["uses"] == []
+            assert len(vault.records()) == mark["slot"] - 1
+            identifier, _ = review.save(draft)
+            assert vault.get(identifier)["features"]["field_reaction"] == mark
+        remaining, _, _ = review.preview()
+        assert ranges([remaining]) == [(3, 4)] and remaining["reaction"] == "unspecified"
+        assert "field_reaction" not in remaining["features"]
+
+
+def test_episode_rejects_reaction_mark_for_another_sample():
+    draft = sample(0, reaction="neutral")
+    draft["features"]["field_reaction"] = {"value": "neutral", "slot": 1, "offset_ms": 2}
+    with pytest.raises(ValueError, match="identify its own sample"):
+        segment([draft])
 
 
 def test_slow_drift_and_pcm_silence():

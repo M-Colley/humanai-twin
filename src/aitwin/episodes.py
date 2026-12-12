@@ -13,7 +13,7 @@ from datetime import datetime
 import numpy as np
 
 from . import audio_memory
-from .capture import MAX_SECONDS, REACTIONS, USES, capture_timing, observation
+from .capture import MAX_SECONDS, REACTIONS, USES, capture_timing, field_reaction, observation
 from .semantic import MiniLMEncoder
 
 # Each threshold has the units of its reported channel.
@@ -83,6 +83,10 @@ class _Sample:
         if not isinstance(record["encoder"], str) or not 1 <= len(record["encoder"]) <= 512:
             raise ValueError("Supply a short encoder identifier.")
         retained = record["features"]
+        if (mark := field_reaction(features, record["reaction"])) is not None:
+            if mark["slot"] != slot:
+                raise ValueError("A capture reaction mark must identify its own sample.")
+            retained["field_reaction"] = mark
         for key in ("rgb_offset_ns", "audio_offset_ns", "audio_last_offset_ns", "audio_channel"):
             if key in features:
                 if type(features[key]) is not int or not 0 <= features[key] < 2**63:
@@ -212,6 +216,11 @@ class EpisodeSegmenter:
                 "between_starts_seconds": elapsed,
                 "missing_slots": current.slot - last.slot - 1,
             }
+        if (
+            "field_reaction" in last.draft["features"]
+            or "field_reaction" in current.draft["features"]
+        ):
+            return {"reason": "owner_reaction"}
         if current.draft["modality"] != last.draft["modality"]:
             return {"reason": "modality_changed"}
         if current.proposed_uses != last.proposed_uses:
@@ -435,6 +444,8 @@ def _review_choice(draft, sources, guard, notice, disclose):
                 ask("Reaction (positive, neutral, negative, unspecified): ").strip().lower()
             )
             if reaction in REACTIONS:
+                if reaction != draft["reaction"]:
+                    draft["features"].pop("field_reaction", None)
                 draft["reaction"] = reaction
             else:
                 print("Choose a listed reaction.")

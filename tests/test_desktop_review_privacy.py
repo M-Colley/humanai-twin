@@ -1,11 +1,12 @@
 import gc
-import tkinter as tk
 
 import pytest
 
-from aitwin import desktop
 from aitwin.capture import observation
 from aitwin.vault import Vault
+
+tk = pytest.importorskip("tkinter")
+desktop = pytest.importorskip("aitwin.desktop")
 
 
 @pytest.fixture(scope="module")

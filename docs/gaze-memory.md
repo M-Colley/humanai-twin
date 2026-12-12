@@ -14,7 +14,7 @@ Review the **Wearer gaze region appearance** sentence with the draft. Press `g` 
 
 ## Sample from the glasses
 
-In desktop Field Session, select **Aria Gen 2 USB glasses** or **Aria Gen 2 VRS replay**. Enable **Gaze appearance** in the setup options. The command-line flag is `--aria-gaze-memory`. Live capture needs a compatible streaming profile, calibrated RGB, on-device gaze callbacks, and the existing USB and certificate setup. The public stop window identifies gaze use during capture or replay. [Field procedure](field.md) · [Aria Gen 2 SDK callbacks](https://facebookresearch.github.io/projectaria_tools/gen2/technical-specs/client-sdk/api)
+In desktop Field Session, select **Aria glasses** or **Aria recording**. Enable **Gaze appearance** in the setup options. The command-line flag is `--aria-gaze-memory`. Live capture needs a compatible Gen 2 streaming profile, calibrated RGB, on-device gaze callbacks, and the existing USB and certificate setup. The public stop window identifies gaze use during capture or replay. [Field procedure](field.md) · [Aria Gen 2 SDK callbacks](https://facebookresearch.github.io/projectaria_tools/gen2/technical-specs/client-sdk/api)
 
 ## Search and create
 

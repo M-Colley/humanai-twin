@@ -95,6 +95,7 @@ jobs:
           gen2_url='https://raw.githubusercontent.com/facebookresearch/projectaria_tools/e13fb966a443a7465b6fc0f68f7169bc0187a0b8/data/gen2/aria_gen2_unit_test_sequence_with_bluetooth.vrs'
           curl --fail --silent --show-error --location --retry 3 --output "$gen2_fixture" "$gen2_url"
           uv run --no-sync python scripts/verify_aria_callbacks.py --fixture "$gen2_fixture"
+          AITWIN_ARIA_CALLBACK_VRS="$gen2_fixture" xvfb-run -a uv run --no-sync pytest -q tests/test_desktop_field_native.py
 
   pretrained:
     runs-on: ubuntu-latest

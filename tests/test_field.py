@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from aitwin import field
+from aitwin import capture, field
 from aitwin.vault import Vault
 
 
@@ -90,6 +90,43 @@ def test_supervisor_returns_only_descriptors_and_reaps_blocked_driver():
     drafts, report = field.collect(field.SessionPlan("image", 0.1, 1), worker=_blocked_worker)
     assert drafts == [] and report["reason"] == "session deadline"
     assert report["worker_exit_code"] != 0 and report["slots"][0]["status"] == "incomplete"
+
+
+def test_owner_stop_rejects_a_draft_received_after_the_pipe_poll_begins(monkeypatch):
+    stopped = Event()
+    earlier = capture.observation("Accepted before Stop", modality="image")
+    later = capture.observation("Arrived after Stop", modality="image")
+    messages = [
+        ("ready", time.perf_counter()),
+        ("draft", 0, {"status": "completed"}, earlier),
+        ("draft", 1, {"status": "completed"}, later),
+    ]
+
+    def poll(_timeout):
+        if len(messages) == 1:
+            stopped.set()
+        return bool(messages)
+
+    def close():
+        pass
+
+    receiver = SimpleNamespace(poll=poll, recv=lambda: messages.pop(0), close=close)
+    process = SimpleNamespace(
+        start=close, join=lambda _timeout: None, is_alive=lambda: False, exitcode=0, close=close
+    )
+    context = SimpleNamespace(
+        Pipe=lambda **_: (receiver, SimpleNamespace(close=close)),
+        Event=Event,
+        Process=lambda **_: process,
+    )
+    monkeypatch.setattr(field.mp, "get_context", lambda _: context)
+
+    drafts, report = field.collect(field.SessionPlan("image", 30, 5), stopped=stopped.is_set)
+
+    assert stopped.is_set() and not messages
+    assert drafts == [earlier] and report["completed"] == 1
+    assert report["reason"] == "participant stopped"
+    assert [slot["status"] for slot in report["slots"][:2]] == ["completed", "unattempted"]
 
 
 def test_participant_interrupt_closes_worker(monkeypatch):

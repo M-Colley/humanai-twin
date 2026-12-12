@@ -1,5 +1,15 @@
 # Run a bounded wearable session
 
+## Capture and review in the desktop
+
+Open **Field session** in an unlocked vault. Choose local sensors, an Aria recording, or paired Aria glasses. Set the session length, sample interval, and microphone clip length. Select any optional visual and sound summaries and enable grouping to review related samples together. Local camera and microphone capture require the `devices` extra. The Aria sources use the SDK and profile described below. The desktop can use the image and audio model directories already selected in **Capture and review**. [Local model setup](models.md)
+
+Select **Prepare session**. Place the public stop window within reach before selecting **Start sampling**. **Stop and review** ends acquisition and keeps completed drafts for the owner. **Discard session**, locking the vault, or losing the public stop window retracts pending drafts. Any observation approved before a bystander stop retains its saved ID and can be withdrawn in the Library. [Withdrawal and replay protection](privacy.md#withdraw-an-interval-after-review)
+
+Edit the suggested description and tags, report your reaction, and choose separately whether to allow recall and creation. **Clear descriptive features** retains capture timing. An optional sound summary can also be removed on its own. A grouped draft can be split at an original sample. The pieces reopen with their sampled descriptions and require separate approval. Both use permissions start unchecked. An unapproved draft exists only during the session.
+
+## Capture and review in the terminal
+
 A participant can start a laptop or rucksack session with a USB camera, a microphone, or both. Install the project’s `devices` extra and connect the chosen devices. The terminal shows the proposed sensors, duration, sample count, and clip duration. Type `START` to open the devices. Ctrl+C in the owner's terminal ends acquisition and moves completed drafts into review.
 
 ```sh
@@ -63,6 +73,8 @@ The same worker samples and encodes each slot. A slow model can make a later slo
 An incomplete microphone clip expires at the end of its sampling interval. An inactive PortAudio stream also fails the current clip. Without `--recover-devices`, later slots can succeed if the same open device delivers samples again. A new session opens the selected devices again.
 
 ## Verification
+
+The desktop tests exercise explicit start, owner stop, selective approval, public veto, and locking while a separate sensor worker runs. The Gen 2 callback job also drives the desktop with a pinned recording, approves a reviewed RGB and microphone draft, and blocks a renamed replay after withdrawal. [Repository verification](../.github/workflows/verify.yml)
 
 Run `python -m pytest tests/test_field*.py` in a shell that expands file patterns, or `python -m pytest tests -k field` on any platform. The tests exercise image-only, audio-only and paired capture through simulated OpenCV and PortAudio devices. They cover incomplete audio, inactive streams, blocked reads, panel loss, owner-confirmed reopening, retraction during review and a stop racing an owner save. Reopening the encrypted vault checks what persisted. USB compatibility, sensor indicator behavior, synchronization error and battery consumption remain hardware measurements.
 

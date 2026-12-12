@@ -54,7 +54,7 @@ def _require_same_source(path, stamp):
         raise ValueError(_SOURCE_CHANGED)
 
 
-def _source_identity(path):
+def _source_identity(path, *, check=None):
     if not path.is_file():
         raise FileNotFoundError(path)
     identity = sha256(_SOURCE_DOMAIN)
@@ -62,7 +62,12 @@ def _source_identity(path):
     for chunk in _source_chunks(path):
         with chunk.open("rb") as source:
             before = _source_stamp(os.fstat(source.fileno()))
-            file_digest(source, lambda: identity)
+            if check is None:
+                file_digest(source, lambda: identity)
+            else:
+                for chunk_bytes in iter(lambda: source.read(1 << 20), b""):
+                    check()
+                    identity.update(chunk_bytes)
             if _source_stamp(os.fstat(source.fileno())) != before:
                 raise ValueError(_SOURCE_CHANGED)
             stamps.append(before)

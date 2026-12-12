@@ -50,6 +50,8 @@ uv run aitwin desktop
 
 In the desktop app, create a vault and enter a passphrase. Enter a note or choose a local media file. Review the description and features, select the permitted uses, then save. Search for a cue, inspect the cited evidence and export a generated forest or stream. Lock the vault when finished. Models for classification and speech are optional.
 
+Open **Field session** to collect a bounded session from local sensors, paired Aria glasses, or an Aria recording. Prepare the public stop control, then start sampling. Review or discard completed drafts in the same vault. [Field capture and review](docs/field.md#capture-and-review-in-the-desktop)
+
 The desktop Library shows up to 100 records per page, starting with the most recently saved. Use **Go to page** to jump through the history or **Review by ID** to open a record cited in recall or creation. [Library review workflow](docs/journey.md#review-an-older-record)
 
 For a terminal demonstration, the following commands use synthetic text. Each command prompts for the passphrase. Omitting the note or query argument opens an input prompt, which keeps its text out of shell history.

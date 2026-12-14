@@ -15,18 +15,6 @@ tk = pytest.importorskip("tkinter")
 desktop = pytest.importorskip("aitwin.desktop")
 
 
-@pytest.fixture(scope="module")
-def display():
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"A Tk display is required for the desktop checks: {exc}")
-    root.withdraw()
-    yield root
-    root.destroy()
-    gc.collect()
-
-
 @pytest.fixture
 def participant(tmp_path, monkeypatch, display):
     root = tk.Toplevel(display)

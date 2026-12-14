@@ -35,6 +35,8 @@ packages = ["src/aitwin"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Keep Tcl standard handles intact between Windows tests (CPython #161620).
+addopts = "--capture=sys"
 
 [tool.ruff]
 line-length = 98

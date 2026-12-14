@@ -15,18 +15,6 @@ OTHER_SOURCE = "3c" * 32
 OTHER_KEY = "4d" * 32
 
 
-@pytest.fixture(scope="module")
-def display():
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"A Tk display is required for the replay protection checks: {exc}")
-    root.withdraw()
-    yield root
-    root.destroy()
-    gc.collect()
-
-
 @pytest.fixture
 def participant(tmp_path, display):
     root = tk.Toplevel(display)

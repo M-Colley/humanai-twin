@@ -9,18 +9,6 @@ tk = pytest.importorskip("tkinter")
 desktop = pytest.importorskip("aitwin.desktop")
 
 
-@pytest.fixture(scope="module")
-def display():
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"Tk display unavailable: {exc}")
-    root.withdraw()
-    yield root
-    root.destroy()
-    gc.collect()
-
-
 @pytest.fixture
 def participant(tmp_path, display):
     root = tk.Toplevel(display)

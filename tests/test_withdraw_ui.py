@@ -11,17 +11,6 @@ START = "2026-01-07T12:00:00Z"
 END = "2026-01-07T13:00:00Z"
 
 
-@pytest.fixture(scope="module")
-def display():
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"A Tk display is required to test withdrawal: {exc}")
-    root.withdraw()
-    yield root
-    root.destroy()
-
-
 @pytest.fixture
 def owner(display, tmp_path, monkeypatch):
     from aitwin import desktop

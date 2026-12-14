@@ -8,18 +8,6 @@ tk = pytest.importorskip("tkinter")
 setup = pytest.importorskip("aitwin.field_setup_ui")
 
 
-@pytest.fixture(scope="module")
-def display():
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"A Tk display is required to test field setup: {exc}")
-    root.withdraw()
-    yield root
-    root.destroy()
-    gc.collect()
-
-
 @pytest.fixture
 def configured(display):
     window = tk.Toplevel(display)

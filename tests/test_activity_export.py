@@ -49,18 +49,6 @@ def pump(root, predicate):
     root.update()
 
 
-@pytest.fixture(scope="module")
-def display():
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"A display is required for the Tk event loop: {exc}")
-    root.withdraw()
-    yield root
-    root.destroy()
-    gc.collect()
-
-
 @pytest.fixture
 def panel(tmp_path, display):
     root = tk.Toplevel(display)

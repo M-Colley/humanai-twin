@@ -8,14 +8,8 @@ import pytest
 from aitwin import field_control as fc
 
 
+@pytest.mark.usefixtures("tk_runtime")
 def test_real_aria_panel_acknowledges_reconnection_and_review_then_closes():
-    tk = pytest.importorskip("tkinter")
-    try:
-        display = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"A graphical display is required: {exc}")
-    display.withdraw()
-    display.destroy()
     with fc.BystanderControl(mode="aria") as control:
         panel = control._process
         control.set_phase("capturing")

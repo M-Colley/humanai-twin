@@ -2,7 +2,6 @@
 
 HumanAI Twin is a local research toolkit for testing whether a person's experiences can improve memory retrieval and shape generated images. An owner reviews a sensory observation, records a reaction, and decides whether the observation can contribute to recall or creation. Each generated brief cites the observations it used. The owner can inspect, correct, restrict, back up or forget each experience.
 
-Albrecht Schmidt's AI-Twin vision motivates the project. This repository is an independent implementation for HCI and ML researchers. The research audit compares existing systems, verifies repository capabilities and licenses, and identifies reusable work in M-Colley's public repositories. [MCML film](https://mcml.ai/news/2026-12-01-schmidt-research-film/) · [Research landscape](docs/landscape.md)
 
 ## Follow one experience through the system
 

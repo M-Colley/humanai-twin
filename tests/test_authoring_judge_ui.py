@@ -14,18 +14,6 @@ ui = pytest.importorskip("aitwin.authoring_judge_ui")
 ARTIFACTS = ["1" * 32, "2" * 32]
 
 
-@pytest.fixture(scope="module")
-def display():
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"A display is required for Tk: {exc}")
-    root.withdraw()
-    yield root
-    root.destroy()
-    gc.collect()
-
-
 @pytest.fixture
 def stimuli(tmp_path):
     items = []

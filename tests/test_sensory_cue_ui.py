@@ -1,6 +1,5 @@
 """Exercise file cues and their lifetime through the owner-facing Tk controls."""
 
-import gc
 import json
 import wave
 from types import SimpleNamespace
@@ -16,18 +15,6 @@ from aitwin.visual_memory import encode_visual
 tk = pytest.importorskip("tkinter")
 activity = pytest.importorskip("aitwin.activity_ui")
 picker_ui = pytest.importorskip("aitwin.sensory_cue_ui")
-
-
-@pytest.fixture(scope="module")
-def display():
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"A display is required for the Tk controls: {exc}")
-    root.withdraw()
-    yield root
-    root.destroy()
-    gc.collect()
 
 
 @pytest.fixture

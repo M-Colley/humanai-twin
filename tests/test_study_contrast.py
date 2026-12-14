@@ -252,12 +252,8 @@ def test_reader_rejects_unexpected_members_formats_and_sizes(study, tmp_path):
 
 
 @pytest.fixture
-def display():
-    tk = pytest.importorskip("tkinter")
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"A display is required for this test: {exc}")
+def display(tk_runtime):
+    root = tk_runtime.Tk()
     root.withdraw()
     yield root
     if root.winfo_exists():

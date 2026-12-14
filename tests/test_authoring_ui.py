@@ -14,18 +14,6 @@ tk = pytest.importorskip("tkinter")
 ui = pytest.importorskip("aitwin.authoring_ui")
 
 
-@pytest.fixture(scope="module")
-def display():
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"A display is required for Tk: {exc}")
-    root.withdraw()
-    yield root
-    root.destroy()
-    gc.collect()
-
-
 @pytest.fixture
 def study(tmp_path):
     source = tmp_path / "owner.vault"

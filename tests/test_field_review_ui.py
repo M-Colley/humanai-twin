@@ -11,18 +11,6 @@ tk = pytest.importorskip("tkinter")
 field_review_ui = pytest.importorskip("aitwin.field_review_ui")
 
 
-@pytest.fixture(scope="module")
-def display():
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"A Tk display is required for field review checks: {exc}")
-    root.withdraw()
-    yield root
-    root.destroy()
-    gc.collect()
-
-
 @pytest.fixture
 def review(display):
     root = tk.Toplevel(display)

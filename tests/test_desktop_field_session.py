@@ -61,18 +61,6 @@ class _PublicStop(BystanderControl):
         self._latch()
 
 
-@pytest.fixture(scope="module")
-def display():
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"A graphical display is required for the desktop field checks: {exc}")
-    root.withdraw()
-    yield root
-    root.destroy()
-    gc.collect()
-
-
 @pytest.fixture
 def participant(display, tmp_path):
     window = tk.Toplevel(display)

@@ -1,3 +1,4 @@
+import csv
 import hashlib
 import importlib
 import io
@@ -85,6 +86,146 @@ def test_decode_pairing_and_identical_images(study, tmp_path, capsys):
     key_path.write_text(json.dumps(key), encoding="utf-8")
     assert study.main(["decode", str(response_path), str(key_path)]) == 0
     assert json.loads(capsys.readouterr().out)["selected_condition"] == "personal"
+
+
+def gaze_trial(tmp_path, trial_number, choice, *, reverse=False, identical=False):
+    trial = f"{trial_number:032x}"
+    first, second = ("whole_frame", "gaze_region") if reverse else ("gaze_region", "whole_frame")
+    hashes = {"A.png": "a" * 64, "B.png": ("a" if identical else "b") * 64}
+    response = {
+        "trial_id": trial,
+        "images": hashes,
+        "response": choice,
+        "intention": "private participant intention",
+        "explanation": "private explanation",
+    }
+    key = {
+        "factor": "gaze",
+        "trial_id": trial,
+        "images": {
+            slot: {"condition": condition, "sha256": hashes[slot]}
+            for slot, condition in zip(hashes, (first, second), strict=True)
+        },
+        "query": "private facilitator request",
+    }
+    response_path = tmp_path / f"private response {trial_number}.json"
+    key_path = tmp_path / f"private key {trial_number}.json"
+    response_path.write_text(json.dumps(response), encoding="utf-8")
+    key_path.write_text(json.dumps(key), encoding="utf-8")
+    return response_path, key_path
+
+
+def gaze_manifest(path, rows):
+    with path.open("w", newline="", encoding="utf-8-sig") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(("participant", "response", "facilitator"))
+        for participant, response, facilitator_key in rows:
+            writer.writerow((participant, response.name, facilitator_key.name))
+    return path
+
+
+def test_gaze_decode_checks_slot_allocation_and_reports_factor(study, tmp_path):
+    response, key = (
+        json.loads(p.read_text()) for p in gaze_trial(tmp_path, 1, "B", reverse=True)
+    )
+    decoded = study.decode(response, key)
+    assert decoded == {
+        "trial_id": key["trial_id"],
+        "response": "B",
+        "selected_condition": "gaze_region",
+        "byte_identical": False,
+        "factor": "gaze",
+    }
+    for bad_factor in (None, [], "unknown"):
+        with pytest.raises(ValueError, match="facilitator key"):
+            study.decode(response, {**key, "factor": bad_factor})
+    with pytest.raises(ValueError, match="allocation"):
+        study.decode(
+            response, facilitator(key["trial_id"], response["images"]) | {"factor": "gaze"}
+        )
+
+
+def test_analyze_weights_participants_equally_and_preserves_all_outcomes(study, tmp_path, capsys):
+    trials = [
+        ("private participant one", "A", False, False),
+        ("private participant one", "B", True, False),
+        ("private participant one", "A", False, False),
+        ("private participant one", "B", False, False),
+        ("private participant one", "equal", False, False),
+        ("private participant one", "A", False, True),
+        ("private participant two", "A", True, False),
+        ("private participant two", "neither", False, False),
+        ("private participant three", "equal", True, True),
+        ("private participant three", "neither", True, True),
+    ]
+    rows = [
+        (participant, *gaze_trial(tmp_path, number, choice, reverse=reverse, identical=identical))
+        for number, (participant, choice, reverse, identical) in enumerate(trials)
+    ]
+    manifest = gaze_manifest(tmp_path / "gaze.csv", rows)
+    assert study.main(["analyze", str(manifest)]) == 0
+    result = capsys.readouterr().out
+    assert "private" not in result
+    assert json.loads(result) == {
+        "factor": "gaze",
+        "participants": 3,
+        "trials": 10,
+        "byte_identical_pairs": 3,
+        "byte_identical_responses": {"image_selected": 1, "equal": 1, "neither": 1},
+        "nonidentical_outcomes": {"gaze_region": 3, "whole_frame": 2, "equal": 1, "neither": 1},
+        "participants_with_decisive_nonidentical_trials": 2,
+        "mean_participant_gaze_choice_share": 0.375,
+    }
+    only_equal = gaze_manifest(tmp_path / "gaze-equal.csv", [rows[4], rows[-2]])
+    empty_share = study.analyze(only_equal)
+    assert empty_share["participants_with_decisive_nonidentical_trials"] == 0
+    assert empty_share["mean_participant_gaze_choice_share"] is None
+
+
+def test_analyze_rejects_duplicate_unmatched_or_wrong_factor_trials(study, tmp_path, capsys):
+    response, key = gaze_trial(tmp_path, 1, "A")
+    other_response, other_key = gaze_trial(tmp_path, 2, "B")
+    manifest = tmp_path / "trial pairs.csv"
+    gaze_manifest(manifest, [("first", response, key), ("second", response, key)])
+    with pytest.raises(ValueError, match="row 3.*already appears"):
+        study.analyze(manifest)
+    gaze_manifest(manifest, [("private name", response, other_key)])
+    with pytest.raises(ValueError, match="row 2.*different trial IDs"):
+        study.analyze(manifest)
+    wrong_digest = json.loads(response.read_text())
+    wrong_digest["images"]["A.png"] = "c" * 64
+    response.write_text(json.dumps(wrong_digest), encoding="utf-8")
+    gaze_manifest(manifest, [("private name", response, key)])
+    with pytest.raises(ValueError, match="row 2.*digest"):
+        study.analyze(manifest)
+    other_data = json.loads(other_response.read_text())
+    other_key.write_text(
+        json.dumps(facilitator(other_data["trial_id"], other_data["images"])),
+        encoding="utf-8",
+    )
+    gaze_manifest(manifest, [("private name", other_response, other_key)])
+    with pytest.raises(ValueError, match="row 2.*gaze comparison"):
+        study.analyze(manifest)
+    gaze_manifest(manifest, [("private name", tmp_path / "private missing.json", key)])
+    assert study.main(["analyze", str(manifest)]) == 1
+    output = capsys.readouterr()
+    assert not output.out and "row 2" in output.err and "private" not in output.err
+
+
+@pytest.mark.parametrize(
+    ("manifest_text", "error"),
+    [
+        ("participant,response,response\n", "columns"),
+        ("participant,response,facilitator\n", "at least one comparison"),
+        ("participant,response,facilitator\na,one.json\n", "all three values"),
+        ("participant,response,facilitator\na,one.json,two.json,extra\n", "all three values"),
+    ],
+)
+def test_analyze_requires_unambiguous_manifest_rows(study, tmp_path, manifest_text, error):
+    manifest = tmp_path / "pairs.csv"
+    manifest.write_text(manifest_text, encoding="utf-8")
+    with pytest.raises(ValueError, match=error):
+        study.analyze(manifest)
 
 
 def test_reader_rejects_unexpected_members_formats_and_sizes(study, tmp_path):

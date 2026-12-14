@@ -105,6 +105,8 @@ uv run --locked python scripts/verify_contrast.py .research-output/feedback-cont
 
 Add `--klein-model .models/klein --device cuda` to repeat the neural generation. The script verifies the checkpoint and compares the packet digests with reference images made through the ordinary `journey` command.
 
+Use `contrast --factor gaze` to hold source selection fixed and vary whole-frame and gaze-region appearance. The gaze workflow includes participant-level summaries of repeated trials. [Matched gaze study](gaze-study.md)
+
 ## Correct, withdraw and resume
 
 The desktop **Library** includes interval withdrawal and replay protection review. Preview the affected observations before applying a change. [Desktop and command-line ownership controls](privacy.md#withdraw-an-interval-after-review)

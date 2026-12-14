@@ -9,11 +9,11 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from aitwin import contrast
+from aitwin import contrast, neural
 from aitwin.capture import observation
 from aitwin.preferences import comparison
 from aitwin.vault import Vault, VaultError
-from aitwin.visual_memory import encode_visual
+from aitwin.visual_memory import GAZE_VISUAL_MEMORY, encode_visual
 from aitwin.workflow import LiveTwin
 
 OWNER = "private-owner-passphrase"
@@ -137,6 +137,49 @@ def test_equal_images_and_stderr_prompt(owner, tmp_path, monkeypatch, capsys):
     with ZipFile(first) as a, ZipFile(second) as b:
         assert a.comment != b.comment
         assert [a.read(name) for name in a.namelist()] == [b.read(name) for name in b.namelist()]
+
+
+def test_gaze_comparison_keeps_the_neural_prompt_sources_and_weights_fixed(
+    owner, tmp_path, monkeypatch
+):
+    vault, _, ids = owner
+    y, x = np.indices((64, 64))
+    for uid, axis, brightness in zip(ids, (y, x), (238, 170), strict=True):
+        record = vault.get(uid)
+        record["features"][GAZE_VISUAL_MEMORY] = encode_visual(
+            Image.fromarray(np.uint8(axis // 4 % 2 * brightness))
+        )
+        vault.replace(uid, {k: v for k, v in record.items() if k != "id"})
+    teach(vault, ids)
+    revision, before = vault.records_with_revision()
+    renders = []
+
+    class LocalRenderer:
+        def __init__(self, folder, *, device):
+            assert folder == tmp_path and device == "cpu"
+            assert not renders
+
+        def generate(self, brief, records, **settings):
+            assert all(GAZE_VISUAL_MEMORY not in row["features"] for row in records)
+            image, guide, evidence, prompt = neural._conditions(brief, records, **settings)
+            renders.append((evidence, prompt, settings))
+            return image, {"model": "test local model", "guide": guide}
+
+    monkeypatch.setattr(neural, "KleinRenderer", LocalRenderer)
+    path = tmp_path / "pair.zip"
+    key = contrast.run(arguments(path, "--factor", "gaze", "--klein-model", str(tmp_path)), vault)
+
+    assert len(renders) == 2 and renders[0] == renders[1]
+    assert len(renders[0][0]) == 2 and set(renders[0][0]) == set(ids)
+    assert (key["factor"], key["selection"]) == ("gaze", "whole-frame relevance")
+    assert key["revision"] == revision and vault.records_with_revision() == (revision, before)
+    first, second = key["images"].values()
+    assert {first["condition"], second["condition"]} == {"whole_frame", "gaze_region"}
+    assert first["evidence_ids"] == second["evidence_ids"]
+    assert first["weights"] == second["weights"]
+    assert first["ranking"] == second["ranking"]
+    assert all(not row["feedback"] for row in first["ranking"])
+    assert first["sha256"] != second["sha256"]
 
 
 def test_key_file_cli_retry_preserves_original_key_and_packet(

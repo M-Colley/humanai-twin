@@ -1,6 +1,7 @@
-"""Collect a blinded image comparison locally and decode it with the facilitator key."""
+"""Collect, decode, and summarize blinded image comparisons locally."""
 
 import argparse
+import csv
 import hashlib
 import io
 import json
@@ -8,6 +9,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from statistics import fmean
 from time import monotonic
 from zipfile import ZIP_STORED, BadZipFile, ZipFile
 
@@ -18,6 +20,11 @@ from aitwin.images import write_new
 SLOTS = ("A.png", "B.png")
 CHOICES = {"A": "A", "B": "B", "equal": "Equally good", "neither": "Neither"}
 MAX_MEMBER = 4 * 1024 * 1024
+CONDITIONS = {
+    "feedback": ("baseline", "personal"),
+    "gaze": ("gaze_region", "whole_frame"),
+}
+MANIFEST_FIELDS = ("participant", "response", "facilitator")
 
 
 def _trial(value):
@@ -74,6 +81,9 @@ def decode(response, key):
     """Verify the response belongs to this assignment and report the selected condition."""
     if not isinstance(response, dict) or not isinstance(key, dict):
         raise ValueError("Expected a response and a facilitator key in JSON object format.")
+    factor = key.get("factor", "feedback")
+    if not isinstance(factor, str) or factor not in CONDITIONS:
+        raise ValueError("Choose a facilitator key for a feedback or gaze comparison.")
     trial = _trial(response.get("trial_id"))
     if trial != _trial(key.get("trial_id")):
         raise ValueError("The response and facilitator key have different trial IDs.")
@@ -91,18 +101,93 @@ def decode(response, key):
         ):
             raise ValueError(f"The {slot} digest does not match the facilitator key.")
         conditions[slot] = entry.get("condition")
-    if sorted(str(value) for value in conditions.values()) != ["baseline", "personal"]:
-        raise ValueError("Expected one baseline and one personal image in the allocation.")
+    expected = CONDITIONS[factor]
+    if tuple(sorted(str(value) for value in conditions.values())) != expected:
+        raise ValueError(
+            f"Expected one {expected[0]} and one {expected[1]} image in the allocation."
+        )
     choice = response.get("response")
     if not isinstance(choice, str) or choice not in CHOICES:
         raise ValueError("The response must be A, B, equal or neither.")
     if not isinstance(response.get("intention"), str) or not response["intention"].strip():
         raise ValueError("The response needs the participant's stated intention.")
-    return {
+    result = {
         "trial_id": trial,
         "response": choice,
         "selected_condition": conditions.get(f"{choice}.png", choice),
         "byte_identical": hashes["A.png"] == hashes["B.png"],
+    }
+    if factor == "gaze":
+        result["factor"] = factor
+    return result
+
+
+def _read_comparison(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError("Could not read a comparison JSON file.") from exc
+
+
+def analyze(manifest):
+    """Report equal-weight participant choice shares from verified gaze trials."""
+    manifest = Path(manifest)
+    distinct = dict.fromkeys((*CONDITIONS["gaze"], "equal", "neither"), 0)
+    identical = dict.fromkeys(("image_selected", "equal", "neither"), 0)
+    participants = {}
+    trials = set()
+    try:
+        with manifest.open(newline="", encoding="utf-8-sig") as stream:
+            rows = csv.DictReader(stream, strict=True)
+            fields = rows.fieldnames or ()
+            if len(fields) != len(MANIFEST_FIELDS) or set(fields) != set(MANIFEST_FIELDS):
+                raise ValueError("Expected manifest columns participant, response, facilitator.")
+            for row in rows:
+                if None in row or not all(value and value.strip() for value in row.values()):
+                    raise ValueError(f"Supply all three values on manifest row {rows.line_num}.")
+                participant, response, key = (row[name].strip() for name in MANIFEST_FIELDS)
+                try:
+                    result = decode(
+                        _read_comparison(manifest.parent / response),
+                        _read_comparison(manifest.parent / key),
+                    )
+                    if result.get("factor") != "gaze":
+                        raise ValueError("A gaze comparison is required.")
+                    trial = result["trial_id"]
+                    if trial in trials:
+                        raise ValueError("The trial ID already appears in the manifest.")
+                except ValueError as exc:
+                    raise ValueError(f"Manifest row {rows.line_num}. {exc}") from exc
+                trials.add(trial)
+                counts = participants.setdefault(
+                    participant, dict.fromkeys(CONDITIONS["gaze"], 0)
+                )
+                selected = result["selected_condition"]
+                if result["byte_identical"]:
+                    choice = result["response"]
+                    identical["image_selected" if choice in {"A", "B"} else choice] += 1
+                else:
+                    distinct[selected] += 1
+                    if selected in counts:
+                        counts[selected] += 1
+    except (OSError, UnicodeError, csv.Error) as exc:
+        raise ValueError("Could not read the comparison manifest as UTF-8 CSV.") from exc
+    if not trials:
+        raise ValueError("The manifest needs at least one comparison.")
+    shares = [
+        counts["gaze_region"] / total
+        for counts in participants.values()
+        if (total := sum(counts.values()))
+    ]
+    return {
+        "factor": "gaze",
+        "participants": len(participants),
+        "trials": len(trials),
+        "byte_identical_pairs": sum(identical.values()),
+        "byte_identical_responses": identical,
+        "nonidentical_outcomes": distinct,
+        "participants_with_decisive_nonidentical_trials": len(shares),
+        "mean_participant_gaze_choice_share": fmean(shares) if shares else None,
     }
 
 
@@ -241,14 +326,20 @@ def main(argv=None):
     code = sub.add_parser("decode", help="check the trial and decode a saved response")
     code.add_argument("response", type=Path)
     code.add_argument("facilitator", type=Path)
+    summary = sub.add_parser("analyze", help="summarize participant choices across gaze trials")
+    summary.add_argument(
+        "manifest", type=Path, help="CSV with participant, response, facilitator"
+    )
     args = parser.parse_args(argv)
     try:
         if args.command == "rate":
             rate(args.pair, args.response)
-        else:
-            raw = json.loads(args.response.read_text(encoding="utf-8-sig"))
-            key = json.loads(args.facilitator.read_text(encoding="utf-8-sig"))
+        elif args.command == "decode":
+            raw = _read_comparison(args.response)
+            key = _read_comparison(args.facilitator)
             print(json.dumps(decode(raw, key), indent=2))
+        else:
+            print(json.dumps(analyze(args.manifest), indent=2, allow_nan=False))
     except (
         OSError,
         BadZipFile,

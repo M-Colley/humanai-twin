@@ -13,7 +13,7 @@ from .images import generated_png_bytes, write_new_files
 from .journey import image_prompt
 from .sensory_cue import SensoryCue
 from .visual_memory import render_visual
-from .workflow import paired_creation
+from .workflow import paired_creation, paired_gaze_creation
 
 
 def add_arguments(parser):
@@ -23,6 +23,12 @@ def add_arguments(parser):
         "--cue-audio", type=Path, help="local mono PCM16 WAV used as a private cue"
     )
     parser.add_argument("--context", required=True, help="activity in which the choices apply")
+    parser.add_argument(
+        "--factor",
+        choices=("feedback", "gaze"),
+        default="feedback",
+        help="vary owner feedback or vary appearance with the same sources",
+    )
     parser.add_argument("--output", type=Path, required=True, help="new participant ZIP file")
     parser.add_argument("--key-file", type=Path, help="new private facilitator JSON file")
     parser.add_argument(
@@ -72,41 +78,56 @@ def run(args, vault):
     if query is None:
         query = ""
     neural = args.neural_model is not None
-    pair = paired_creation(
-        vault,
-        query,
-        args.context,
+    options = dict(
         limit=args.limit,
         semantic_model=args.semantic_model,
-        visual=not neural,
-        require_guide=neural,
         before=getattr(args, "before", None),
         known_before=getattr(args, "known_before", None),
         cue=cue,
     )
-    if not pair["baseline"]["evidence_ids"] or not pair["personal"]["evidence_ids"]:
-        raise ValueError("Both images need eligible personal evidence for this cue.")
+    factor = getattr(args, "factor", "feedback")
+    if factor == "gaze":
+        pair = paired_gaze_creation(vault, query, args.context, **options)
+        arms = {
+            condition: (pair["brief"], records) for condition, records in pair["records"].items()
+        }
+        comparison = {"factor": "gaze", "selection": "whole-frame relevance"}
+        context = pair["brief"]["context"]
+    elif factor == "feedback":
+        pair = paired_creation(
+            vault, query, args.context, visual=not neural, require_guide=neural, **options
+        )
+        arms = {
+            condition: (pair[condition], pair["records"])
+            for condition in ("baseline", "personal")
+        }
+        comparison = {}
+        context = pair["baseline"]["context"]
+        if any(not brief["evidence_ids"] for brief, _ in arms.values()):
+            raise ValueError("Both images need eligible personal evidence for this cue.")
+    else:
+        raise ValueError("Choose feedback or gaze for the comparison.")
     renderer = None
     if neural:
         from .neural import KleinRenderer
 
         renderer = KleinRenderer(args.neural_model, device=args.device)
-    conditions = ("personal", "baseline") if secrets.randbelow(2) else ("baseline", "personal")
+    conditions = tuple(arms)
+    if secrets.randbelow(2):
+        conditions = conditions[::-1]
     trial_id = secrets.token_hex(16)
     key = {}
     with io.BytesIO() as packet:
         with ZipFile(packet, "w", compression=ZIP_STORED) as archive:
             archive.comment = trial_id.encode("ascii")
             for name, condition in zip(("A.png", "B.png"), conditions, strict=True):
-                brief = pair[condition]
+                brief, records = arms[condition]
                 settings = {"weights": brief["weights"], "seed": args.seed, "size": args.size}
                 if renderer is None:
-                    image, trace = render_visual(
-                        pair["records"], brief["evidence_ids"], **settings
-                    )
+                    image, trace = render_visual(records, brief["evidence_ids"], **settings)
                 else:
                     image, trace = renderer.generate(
-                        {**brief, "query": image_prompt(brief)}, pair["records"], **settings
+                        {**brief, "query": image_prompt(brief)}, records, **settings
                     )
                 try:
                     if image.size != (args.size, args.size):
@@ -132,10 +153,11 @@ def run(args, vault):
         packet_bytes = packet.getvalue()
     result = {
         "trial_id": trial_id,
+        **comparison,
         "revision": pair["revision"],
         "evaluated_at": pair["evaluated_at"],
         "query": query,
-        "context": pair["baseline"]["context"],
+        "context": context,
         "seed": args.seed,
         "size": args.size,
         "limit": args.limit,

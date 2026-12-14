@@ -78,6 +78,9 @@ jobs:
       - name: Verify the paired image study workflow
         if: runner.os == 'Linux'
         run: uv run --locked python scripts/verify_contrast.py "${{ runner.temp }}/feedback-contrast"
+      - name: Verify the matched gaze study workflow
+        if: runner.os == 'Linux'
+        run: uv run --locked python scripts/verify_gaze_contrast.py --check
       - name: Rehearse the item-level delayed recall analysis
         if: runner.os == 'Linux'
         env:

@@ -8,7 +8,13 @@ from .model import PersonalModel, grounded_brief
 from .preferences import activity_feedback, context_name, instant, rank, source_ref
 from .recall_groups import NearbyRepeats
 from .semantic import DocumentEmbeddings, MiniLMEncoder
-from .visual_memory import GAZE_VISUAL_MEMORY, appearance_from, describe_visual
+from .visual_memory import (
+    GAZE_VISUAL_MEMORY,
+    appearance_from,
+    creation_sources,
+    describe_visual,
+    descriptor_from,
+)
 
 _GAZE_SCOPE = "gaze-selected region"
 
@@ -224,6 +230,24 @@ class Twin:
         return {"appearance": description}
 
 
+def _creation_comparison_snapshot(vault, before, known_before, cue):
+    cutoff = instant(known_before) if known_before is not None else None
+    event_stop = instant(before) if before is not None else None
+    revision, rows = _knowledge_snapshot(vault, cutoff)
+    evaluated_at = (
+        min((bound for bound in (cutoff, event_stop) if bound is not None), default=None)
+        or instant()
+    )
+    details = {"revision": revision, "evaluated_at": evaluated_at.isoformat()}
+    if event_stop is not None:
+        details["before"] = event_stop.isoformat()
+    if cutoff is not None:
+        details["known_before"] = cutoff.isoformat()
+    if cue is not None:
+        details["cue_modalities"] = list(cue.modalities)
+    return rows, cutoff, evaluated_at, details
+
+
 def paired_creation(
     vault,
     query,
@@ -244,12 +268,8 @@ def paired_creation(
     The returned records are the union of their selected observations. Compare the
     revision with the current vault before exporting either arm.
     """
-    cutoff = instant(known_before) if known_before is not None else None
-    event_stop = instant(before) if before is not None else None
-    revision, rows = _knowledge_snapshot(vault, cutoff)
-    evaluated_at = (
-        min((bound for bound in (cutoff, event_stop) if bound is not None), default=None)
-        or instant()
+    rows, cutoff, evaluated_at, details = _creation_comparison_snapshot(
+        vault, before, known_before, cue
     )
     creation_rows = (
         row
@@ -260,10 +280,10 @@ def paired_creation(
     twin = Twin(
         creation_rows,
         semantic_model=semantic_model,
-        before=event_stop.isoformat() if event_stop is not None else None,
+        before=details.get("before"),
         _known_before=cutoff,
         _document_cache=DocumentEmbeddings(vault) if semantic_model is not None else None,
-        _revision=revision,
+        _revision=details["revision"],
     )
     options = dict(
         limit=limit,
@@ -275,20 +295,72 @@ def paired_creation(
     baseline = twin.assist(query, context, owner_feedback=False, **options)
     personal = twin.assist(query, context, **options)
     sources = dict.fromkeys([*baseline["evidence_ids"], *personal["evidence_ids"]])
-    result = {
-        "revision": revision,
-        "evaluated_at": evaluated_at.isoformat(),
+    return {
+        **details,
         "records": [twin.records[uid] for uid in sources],
         "baseline": baseline,
         "personal": personal,
     }
-    if event_stop is not None:
-        result["before"] = event_stop.isoformat()
-    if cutoff is not None:
-        result["known_before"] = cutoff.isoformat()
-    if cue is not None:
-        result["cue_modalities"] = list(cue.modalities)
-    return result
+
+
+def paired_gaze_creation(
+    vault,
+    query,
+    context,
+    *,
+    limit=3,
+    semantic_model=None,
+    before=None,
+    known_before=None,
+    cue=None,
+):
+    """Select once by whole-frame relevance, then vary only the rendering appearance.
+
+    Both arms share the brief, source order and weights. Only currently allowed observations
+    with both appearance summaries can enter. The vault revision guards later publication.
+    """
+    rows, cutoff, evaluated_at, details = _creation_comparison_snapshot(
+        vault, before, known_before, cue
+    )
+    whole, gaze = {}, {}
+    for row, _ in creation_sources(rows, [r["id"] for r in rows], None):
+        region = descriptor_from(row, key=GAZE_VISUAL_MEMORY)
+        if region is None or descriptor_from(row) is None:
+            continue
+        uid = row["id"]
+        features = dict(row["features"])
+        del features[GAZE_VISUAL_MEMORY]
+        whole[uid] = {**row, "features": features}
+        gaze[uid] = {**row, "features": {**features, "visual_memory": region}}
+    twin = Twin(
+        whole.values(),
+        semantic_model=semantic_model,
+        before=details.get("before"),
+        _known_before=cutoff,
+        _revision=details["revision"],
+    )
+    brief = twin.assist(
+        query,
+        context,
+        visual=True,
+        cue=cue,
+        limit=limit,
+        owner_feedback=False,
+        _evaluated_at=evaluated_at,
+    )
+    selected = brief["evidence_ids"]
+    if not selected:
+        raise ValueError(
+            "No matching creation-approved observation has both appearance summaries."
+        )
+    return {
+        **details,
+        "brief": brief,
+        "records": {
+            "whole_frame": [whole[uid] for uid in selected],
+            "gaze_region": [gaze[uid] for uid in selected],
+        },
+    }
 
 
 class LiveTwin:

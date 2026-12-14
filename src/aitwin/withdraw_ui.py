@@ -198,6 +198,8 @@ class WithdrawalPanel(ttk.Frame):
             f"Selected {len(targets)}  ·  Timing uncertain {len(uncertain)}  ·  "
             f"Comparisons to remove {len(plan['dependent_comparison_ids'])}"
         )
+        if "dependent_reminder_ids" in plan:
+            summary += f"  ·  Reminders to remove {len(plan['dependent_reminder_ids'])}"
         if plan["action"] == "forget and block replay":
             summary += f"\nReplay blocks planned {len(blocks)}  ·  No saved source range {len(unprotected)}"
         try:
@@ -306,6 +308,8 @@ class WithdrawalPanel(ttk.Frame):
         message = (
             f"Applied withdrawal to {count} observations. Removed {comparisons} comparisons."
         )
+        if "removed_reminder_ids" in receipt:
+            message += f" Removed {len(receipt['removed_reminder_ids'])} reminders."
         if "blocked_replay_ids" in receipt:
             blocks = len(receipt["blocked_replay_ids"])
             message += f" Replay blocks saved {blocks}."

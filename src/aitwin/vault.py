@@ -845,6 +845,25 @@ class Vault:
             catalog = self._inventory()
             return catalog.revision, self._snapshot_records(catalog, cutoff)
 
+    def _linked_events(self, event: str):
+        """Read linked events and their shared evidence in one authenticated snapshot."""
+        with self._transaction():
+            catalog = self._inventory()
+            events = []
+            evidence = {}
+            for uid, refs in catalog.parents.items():
+                record = self._read(uid, catalog)
+                if record.get("event") != event:
+                    continue
+                if _references(record) != refs:
+                    raise VaultError("Event sources disagree with the vault inventory.")
+                events.append(record)
+                for ref in refs:
+                    key = str(UUID(bytes=ref))
+                    if key not in evidence:
+                        evidence[key] = self._read(ref, catalog)
+            return catalog.revision, events, evidence
+
     def replay_block_ranges(self, stream_digest: str) -> tuple[tuple[int, int], ...]:
         """Read the current inclusive blocked ranges for one recording."""
         source = _replay_source_digest(stream_digest)
@@ -1288,7 +1307,10 @@ class Vault:
                     del record["id"]
                     self._replace_body(catalog, uid, _encode_record(record), (), dirty)
                 changed.append(identifier)
+            reminders = set()
             for child in removed:
+                if self._read(child, catalog).get("event") == "intention":
+                    reminders.add(child)
                 self._remove(catalog, child, dirty)
             if blocked:
                 self._write_replay_blocks(catalog)
@@ -1296,8 +1318,12 @@ class Vault:
                 self._write_inventory(dirty)
         receipt = {
             "changed_ids": changed,
-            "removed_comparison_ids": [str(UUID(bytes=uid)) for uid in sorted(removed)],
+            "removed_comparison_ids": [
+                str(UUID(bytes=uid)) for uid in sorted(removed - reminders)
+            ],
         }
+        if reminders:
+            receipt["removed_reminder_ids"] = [str(UUID(bytes=uid)) for uid in sorted(reminders)]
         if block_replay:
             receipt.update(blocked_replay_ids=blocked, unprotected_replay_ids=unprotected)
         return receipt

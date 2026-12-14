@@ -384,6 +384,7 @@ def _collect_attempt(
     stopped=None,
     capture_active=None,
     reaction_windows=None,
+    on_draft=None,
 ):
     offsets = plan.offsets()
     report = _capture_report(offsets)
@@ -449,6 +450,8 @@ def _collect_attempt(
                     report["slots"][index].update(timing)
                     drafts.extend(payload)
                     status = timing["status"]
+                    if on_draft is not None and kind == "draft" and status == "completed":
+                        on_draft(payload[0])
                     if window is not None:
                         if timing.get("device_lost"):
                             failure = "device unavailable"
@@ -525,10 +528,14 @@ def collect(
     stopped=None,
     capture_active=None,
     reaction_windows=None,
+    on_draft=None,
 ):
     """Collect drafts in memory, with owner-confirmed recovery on the original clock."""
     monitor = dict(
-        stopped=stopped, capture_active=capture_active, reaction_windows=reaction_windows
+        stopped=stopped,
+        capture_active=capture_active,
+        reaction_windows=reaction_windows,
+        on_draft=on_draft,
     )
     if not plan.recover:
         drafts, report, _ = _collect_attempt(plan, worker, progress, vetoed, **monitor)
@@ -636,6 +643,11 @@ def add_arguments(parser):
         help="encode image color and structure for personal synthesis",
     )
     parser.add_argument(
+        "--check-reminders",
+        action="store_true",
+        help="check selected sensory summaries against local reminders during this session",
+    )
+    parser.add_argument(
         "--episodes", action="store_true", help="group related samples into reviewable episodes"
     )
     parser.add_argument(
@@ -666,6 +678,15 @@ def session_plan(args):
         aria=field_aria.source_from_args(args),
     )
     plan.offsets()
+    if getattr(args, "check_reminders", False) and not (
+        plan.visual_memory
+        or (plan.audio_memory and plan.clip >= 0.1)
+        or (plan.aria and plan.aria.gaze_memory)
+    ):
+        raise ValueError(
+            "Choose --visual-memory, --audio-memory with clips of at least 0.1 s, "
+            "or --aria-gaze-memory for --check-reminders."
+        )
     return plan
 
 
@@ -699,6 +720,9 @@ def review_session(args, vault):
 
 
 def _run_session(args, vault, plan, count, control=None):
+    from .field_control import FieldVeto
+
+    check_reminders = getattr(args, "check_reminders", False)
     print(f"{plan.mode} session: up to {count} drafts over {plan.duration:g} seconds.")
     if plan.aria is not None:
         if plan.aria.replay is not None:
@@ -722,6 +746,13 @@ def _run_session(args, vault, plan, count, control=None):
         device = "system default" if plan.microphone is None else str(plan.microphone)
         print(f"Microphone ({device}) will acquire {plan.clip:g}-second clips.")
     print("Ctrl+C stops capture. You can review or discard completed drafts after capture ends.")
+    if check_reminders:
+        print("Check drafts against local reminders using the selected sensory summaries.")
+        print(
+            "A notice can reveal when a reminder matches. You choose whether to reveal text after capture."
+        )
+        if plan.aria:
+            print("Aria reminder checks wait for device shutdown and source verification.")
     if control is not None:
         print(
             "The bystander control can stop capture and discard all pending drafts through review."
@@ -732,6 +763,11 @@ def _run_session(args, vault, plan, count, control=None):
         control.check()
     if start != "START":
         return {"reason": "start declined", "saved_ids": []}
+    reminders = None
+    if check_reminders:
+        from .field_intentions import FieldReminders
+
+        reminders = FieldReminders(vault, control)
     replay_identity = field_aria.prepare_replay(plan.aria, vault) if plan.aria else None
     if replay_identity is not None:
         identity, _ = replay_identity
@@ -742,7 +778,10 @@ def _run_session(args, vault, plan, count, control=None):
     if control is not None:
         control.set_phase("capturing")
         options["vetoed"] = control.vetoed
-    drafts, report = collect(plan, progress=print, **options)
+    if reminders and plan.aria is None:
+        drafts, report = reminders.collect_local(collect, plan, **options)
+    else:
+        drafts, report = collect(plan, progress=print, **options)
     aria_status = report.get("aria_source_status")
     if aria_status in {"live_starting", "live_started", "live_stop_unconfirmed"}:
         print("Host capture ended. Check the glasses and stop any active stream.")
@@ -774,7 +813,6 @@ def _run_session(args, vault, plan, count, control=None):
 
     guard = None
     if control is not None:
-        from .field_control import FieldVeto
 
         def guard(action):
             try:
@@ -791,6 +829,20 @@ def _run_session(args, vault, plan, count, control=None):
             return {**report, "saved_ids": [], "slot_ids": {}, "quit": True}
     else:
         print_report()
+    if reminders:
+        try:
+            reminders.offer(drafts, plan.aria)
+            if plan.aria:
+                field_aria.require_replay_source(plan.aria)
+        except FieldVeto:
+            drafts.clear()
+            _retract(report)
+            return {**report, "saved_ids": [], "slot_ids": {}, "quit": True}
+        except (EOFError, KeyboardInterrupt):
+            drafts.clear()
+            if control is not None and control.vetoed():
+                _retract(report)
+            return {**report, "saved_ids": [], "slot_ids": {}, "quit": True}
     result = review(
         drafts,
         vault,

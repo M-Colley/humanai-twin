@@ -212,7 +212,7 @@ def _remap_group(features, alignment, first, last):
 
 
 def apply_alignment(args, vault):
-    from .vault import _references
+    from .withdraw import dependent_ids
 
     uid = UUID(args.id)
     revision, rows, spans = vault._withdrawal_snapshot()
@@ -236,16 +236,14 @@ def apply_alignment(args, vault):
     _remap_group(features, alignment, first, last)
     updated = {**original, "occurred_at": stamp.occurred_at.isoformat(), "features": features}
     changed = updated != original
-    dependents = (
-        sorted(row["id"] for row in rows if uid.bytes in _references(row)) if changed else []
-    )
+    dependents = dependent_ids(rows, {uid.bytes}) if changed else {"dependent_comparison_ids": []}
     description = {
         "id": str(uid),
         "previous_occurred_at": original["occurred_at"],
         "occurred_at": updated["occurred_at"],
         "last_sample_at": stamp.ended_at.isoformat(),
         "uncertainty_microseconds": stamp.uncertainty_us,
-        "dependent_comparison_ids": dependents,
+        **dependents,
     }
     token = (
         sha256(

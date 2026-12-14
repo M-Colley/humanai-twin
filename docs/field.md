@@ -1,5 +1,7 @@
 # Run a bounded wearable session
 
+The command line can check incoming sensory summaries against [private reminders](reminders.md#notice-a-match-during-a-session). Start this feature explicitly with `--check-reminders`. A notice can reveal when a match occurs. Local device sessions can show a notice during capture. Aria sessions defer notices until shutdown and source checks.
+
 ## Capture and review in the desktop
 
 Open **Field session** in an unlocked vault. Choose local sensors, an Aria recording, or paired Aria glasses. Set the session length, sample interval, and microphone clip length. Select any optional visual and sound summaries and enable grouping to review related samples together. Local camera and microphone capture require the `devices` extra. The Aria sources use the SDK and profile described below. The desktop can use the image and audio model directories already selected in **Capture and review**. [Local model setup](models.md)

@@ -73,6 +73,19 @@ def _with_legacy_aria_coverage(row, replay):
     }
 
 
+def dependent_ids(records, selected):
+    """Identify both kinds of feedback the owner would lose when a source changes."""
+    choices, reminders = [], []
+    for row in records:
+        if selected.intersection(_references(row)):
+            group = reminders if row.get("event") == "intention" else choices
+            group.append(row["id"])
+    result = {"dependent_comparison_ids": sorted(choices)}
+    if reminders:
+        result["dependent_reminder_ids"] = sorted(reminders)
+    return result
+
+
 def preview_withdrawal(vault, *, since, before, use=None, block_replay=False, include=()):
     """Prepare an exact interval selection from one authenticated vault revision."""
     if (use, block_replay) not in _ACTIONS:
@@ -107,9 +120,7 @@ def preview_withdrawal(vault, *, since, before, use=None, block_replay=False, in
         "revision": revision,
         "targets": targets,
         "uncertain": unresolved,
-        "dependent_comparison_ids": sorted(
-            record["id"] for record in records if selected.intersection(_references(record))
-        ),
+        **dependent_ids(records, selected),
     }
     if block_replay:
         preview["planned_replay_blocks"] = [

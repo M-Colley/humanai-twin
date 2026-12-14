@@ -164,6 +164,30 @@ class SensoryCue:
             )
         )
 
+    def requirements(self, example):
+        """Explain the contribution of each required summary for a private rehearsal."""
+        report = {}
+        for channel, query in example._vectors.items():
+            vector = self._vectors.get(channel)
+            similarity = None if vector is None else min(1.0, float(query @ vector))
+            floor = _MIN_SIMILARITY[channel]
+            report[channel] = {
+                "similarity": similarity,
+                "threshold": floor,
+                "passed": similarity is not None and similarity >= floor,
+            }
+        return report
+
+    def agreement(self, example):
+        """Score the weakest required channel in a reminder example, or abstain."""
+        scores = example._match(self._vectors.get)
+        if scores is None:
+            return None
+        return min(
+            (score - _MIN_SIMILARITY[channel]) / (1.0 - _MIN_SIMILARITY[channel])
+            for channel, score in scores.items()
+        )
+
     def _match(self, lookup):
         scores = {}
         for channel, query in self._vectors.items():

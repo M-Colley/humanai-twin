@@ -4,6 +4,12 @@ HumanAI Twin is a local research toolkit for testing whether a person's experien
 
 [Download the interactive walkthrough](https://github.com/M-Colley/humanai-coordination/releases/download/v0.9.0/humanai-walkthrough.html) and open it locally. Compare two owners' forest images, change a household's travel costs, check the signatures on an altered offer and decide whether an agent may reuse a previous outcome. The walkthrough includes synthetic data and works offline. The signature exercise needs a browser with Web Crypto Ed25519 support.
 
+## Remember an intention when a familiar situation returns
+
+A household member may want to return a library book the next time they recognize the entrance and its distinctive chime. The owner can teach the Twin a sight, a sound or a combination. They can also add examples of similar situations where the reminder should stay quiet. A cue check leaves the vault unchanged. The owner can test an example, inspect a missed reminder and revise it in place. Changing any linked observation removes the reminder.
+
+[Try the offline experiment](https://github.com/M-Colley/humanai-twin/releases/download/v0.27.0/reminder-lab.html) or [follow the owner workflow](docs/reminders.md). In the controlled exercise, one example produced 24 false alerts across 50 pairs. Two exceptions reduced that count to six and introduced six misses. Adding two variations recovered four of those misses and produced two additional false alerts. The synthetic exercise tests recognition. Measuring how often people complete intended tasks requires a field study.
+
 ## Follow one experience through the system
 
 A participant can sample a walk, group synchronized observations into episodes, correct a caption, report a reaction and approve specific uses. Later they can ask what happened around an event, compare two sources for a named activity, and generate a new image from the resulting mixture of memories. Changing a source removes the decisions that depended on it. An export checks consent again after inference. The desktop app and the `journey` command use the same activity model. [Walkthrough and example manifest](docs/journey.md)

@@ -1,0 +1,250 @@
+{
+  "protocol": "prospective-memory-v1",
+  "synthetic": true,
+  "reference_episodes": 5,
+  "probe_blocks": 2,
+  "classes_per_channel": [
+    "clear",
+    "changed_target",
+    "near_decoy",
+    "mimic",
+    "distant"
+  ],
+  "target_classes": [
+    "changed_target",
+    "clear"
+  ],
+  "image_target": "A marker on the left, regardless of stripe width.",
+  "audio_target": "A tone between 230 and 300 Hz, regardless of relative power.",
+  "paired_target_rule": "Both channels must be targets. Labels list image first.",
+  "counting": "Count each isolated cue once per block. Pair all images with all sounds within a block.",
+  "interpretation": "The same controlled cues recur across conditions. Counts describe this fixture. They cannot estimate field performance.",
+  "conditions": {
+    "image": {
+      "target_only": {
+        "true_alerts": 4,
+        "false_alerts": 4,
+        "missed_targets": 0,
+        "correct_silences": 2,
+        "alerts_per_block": [
+          [
+            "changed_target",
+            "clear",
+            "mimic",
+            "near_decoy"
+          ],
+          [
+            "changed_target",
+            "clear",
+            "mimic",
+            "near_decoy"
+          ]
+        ]
+      },
+      "with_counterexamples": {
+        "true_alerts": 2,
+        "false_alerts": 2,
+        "missed_targets": 2,
+        "correct_silences": 4,
+        "alerts_per_block": [
+          [
+            "clear",
+            "mimic"
+          ],
+          [
+            "clear",
+            "mimic"
+          ]
+        ]
+      },
+      "plus_variation": {
+        "true_alerts": 4,
+        "false_alerts": 2,
+        "missed_targets": 0,
+        "correct_silences": 4,
+        "alerts_per_block": [
+          [
+            "changed_target",
+            "clear",
+            "mimic"
+          ],
+          [
+            "changed_target",
+            "clear",
+            "mimic"
+          ]
+        ]
+      }
+    },
+    "audio": {
+      "target_only": {
+        "true_alerts": 4,
+        "false_alerts": 4,
+        "missed_targets": 0,
+        "correct_silences": 2,
+        "alerts_per_block": [
+          [
+            "changed_target",
+            "clear",
+            "mimic",
+            "near_decoy"
+          ],
+          [
+            "changed_target",
+            "clear",
+            "mimic",
+            "near_decoy"
+          ]
+        ]
+      },
+      "with_counterexamples": {
+        "true_alerts": 2,
+        "false_alerts": 2,
+        "missed_targets": 2,
+        "correct_silences": 4,
+        "alerts_per_block": [
+          [
+            "clear",
+            "mimic"
+          ],
+          [
+            "clear",
+            "mimic"
+          ]
+        ]
+      },
+      "plus_variation": {
+        "true_alerts": 4,
+        "false_alerts": 2,
+        "missed_targets": 0,
+        "correct_silences": 4,
+        "alerts_per_block": [
+          [
+            "changed_target",
+            "clear",
+            "mimic"
+          ],
+          [
+            "changed_target",
+            "clear",
+            "mimic"
+          ]
+        ]
+      }
+    },
+    "paired": {
+      "target_only": {
+        "true_alerts": 8,
+        "false_alerts": 24,
+        "missed_targets": 0,
+        "correct_silences": 18,
+        "alerts_per_block": [
+          [
+            "changed_target/changed_target",
+            "changed_target/clear",
+            "changed_target/mimic",
+            "changed_target/near_decoy",
+            "clear/changed_target",
+            "clear/clear",
+            "clear/mimic",
+            "clear/near_decoy",
+            "mimic/changed_target",
+            "mimic/clear",
+            "mimic/mimic",
+            "mimic/near_decoy",
+            "near_decoy/changed_target",
+            "near_decoy/clear",
+            "near_decoy/mimic",
+            "near_decoy/near_decoy"
+          ],
+          [
+            "changed_target/changed_target",
+            "changed_target/clear",
+            "changed_target/mimic",
+            "changed_target/near_decoy",
+            "clear/changed_target",
+            "clear/clear",
+            "clear/mimic",
+            "clear/near_decoy",
+            "mimic/changed_target",
+            "mimic/clear",
+            "mimic/mimic",
+            "mimic/near_decoy",
+            "near_decoy/changed_target",
+            "near_decoy/clear",
+            "near_decoy/mimic",
+            "near_decoy/near_decoy"
+          ]
+        ]
+      },
+      "with_counterexamples": {
+        "true_alerts": 2,
+        "false_alerts": 6,
+        "missed_targets": 6,
+        "correct_silences": 36,
+        "alerts_per_block": [
+          [
+            "clear/clear",
+            "clear/mimic",
+            "mimic/clear",
+            "mimic/mimic"
+          ],
+          [
+            "clear/clear",
+            "clear/mimic",
+            "mimic/clear",
+            "mimic/mimic"
+          ]
+        ]
+      },
+      "plus_variation": {
+        "true_alerts": 6,
+        "false_alerts": 8,
+        "missed_targets": 2,
+        "correct_silences": 34,
+        "alerts_per_block": [
+          [
+            "changed_target/clear",
+            "changed_target/mimic",
+            "clear/changed_target",
+            "clear/clear",
+            "clear/mimic",
+            "mimic/clear",
+            "mimic/mimic"
+          ],
+          [
+            "changed_target/clear",
+            "changed_target/mimic",
+            "clear/changed_target",
+            "clear/clear",
+            "clear/mimic",
+            "mimic/clear",
+            "mimic/mimic"
+          ]
+        ]
+      }
+    }
+  },
+  "post_test_correction_replay": {
+    "near_decoy_alert_before": true,
+    "near_decoy_alert_after": false,
+    "clear_target_after": true,
+    "mimic_decoy_alert_after": true,
+    "reminder_ids_unchanged": true
+  },
+  "completed_checks": {
+    "isolated_cue_checks": 20,
+    "paired_cue_checks": 50,
+    "distinct_audio_mimic_retains_target_bands": true,
+    "vault_revision_unchanged_for_all_probes": true,
+    "single_channel_decisions_stable_with_second_channel": true,
+    "missing_channel_suppressed_paired_reminders": true
+  },
+  "lifecycle_alert_counts": {
+    "before_expiry": 10,
+    "at_expiry": 9,
+    "after_completion": 8,
+    "after_counterexample_withdrawal": 4,
+    "after_target_withdrawal": 0
+  }
+}

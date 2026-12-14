@@ -50,7 +50,16 @@ def _metadata(p):
 
 
 def parser():
-    from . import aria_clock, contrast, field, journey, preference_reset, replay_blocks, withdraw
+    from . import (
+        aria_clock,
+        contrast,
+        field,
+        intention_cli,
+        journey,
+        preference_reset,
+        replay_blocks,
+        withdraw,
+    )
     from .aria import add_arguments
 
     p = argparse.ArgumentParser(prog="aitwin", description=__doc__)
@@ -61,6 +70,9 @@ def parser():
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("desktop", help="open the participant interface")
     sub.add_parser("init", help="create an encrypted vault")
+    intention_cli.add_arguments(
+        sub.add_parser("remind", help="remember an intention at an owner-selected sight or sound")
+    )
     journey.add_arguments(
         sub.add_parser("journey", help="review a stream, teach a preference and act on it")
     )
@@ -284,6 +296,10 @@ def _new_passphrase(from_stdin):
 
 def _unlocked(args, vault):
     cmd = args.command
+    if cmd == "remind":
+        from .intention_cli import run
+
+        return run(args, vault)
     if cmd == "replay-blocks":
         from .replay_blocks import run
 
@@ -336,7 +352,12 @@ def _unlocked(args, vault):
     if cmd == "show":
         return vault.get(args.id)
     if cmd == "list":
-        return vault.records()
+        return [
+            {k: v for k, v in row.items() if k != "text"}
+            if is_preference_event(row) and row.get("event") == "intention"
+            else row
+            for row in vault.records()
+        ]
     if cmd == "edit":
         original = vault.get(args.id)
         if is_preference_event(original):
@@ -435,6 +456,8 @@ def main(argv=None):
                 result = _unlocked(args, vault)
                 if args.command == "journey" and "assistance" in result:
                     revision = result["assistance"]["revision"]
+                if args.command == "remind":
+                    revision = result.get("revision")
                 if args.command == "contrast":
                     if args.key_file is not None:
                         _print({"trial_id": result["trial_id"], "status": "saved"})

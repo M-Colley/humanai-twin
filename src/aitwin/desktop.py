@@ -394,6 +394,7 @@ class Workspace(ttk.Frame):
         self._button(actions, "Discard draft", self.discard)
 
     def _build_library_views(self):
+        from .intention_ui import ReminderPanel
         from .replay_blocks_ui import ReplayBlocksPanel
         from .withdraw_ui import WithdrawalPanel
 
@@ -408,10 +409,12 @@ class Workspace(ttk.Frame):
         self.replay_blocks = ReplayBlocksPanel(
             self.library_views, self.vault, self.status, self.refresh
         )
+        self.reminders = ReminderPanel(self.library_views, self)
         for pane, label in (
             (self.experiences, "Experiences"),
             (self.withdrawal, "Withdraw interval"),
             (self.replay_blocks, "Replay protections"),
+            (self.reminders, "Reminders"),
         ):
             self.library_views.add(pane, text=label)
 
@@ -428,7 +431,7 @@ class Workspace(ttk.Frame):
         )
         for key, name, width in (
             ("time", "Recorded (UTC)", 142),
-            ("kind", "Type", 55),
+            ("kind", "Type", 76),
             ("description", "Description", 300),
             ("uses", "Allowed uses", 110),
         ):
@@ -697,6 +700,7 @@ class Workspace(ttk.Frame):
         revision_changed = revision != self.library_revision
         if revision_changed:
             self._close_preference_detail()
+            self.reminders.invalidate()
             self.field_session.revalidate()
         if offset is None or revision_changed:
             self.clear_results()
@@ -720,6 +724,9 @@ class Workspace(ttk.Frame):
             if is_preference_reset(record):
                 kind = "Reset"
                 description = f"Reset choices for {record['context']} ({record['purpose']})"
+            elif is_preference_event(record) and record.get("event") == "intention":
+                kind = "Reminder"
+                description = "Review privately in Reminders"
             elif is_preference_event(record):
                 description = f"Choice for {record['context']} ({record['purpose']})"
             else:
@@ -826,6 +833,11 @@ class Workspace(ttk.Frame):
         revision = self.vault.revision()
         selected = self.vault.get(identifier)
         try:
+            if is_preference_event(selected) and selected.get("event") == "intention":
+                self.reminders.show_saved(identifier, expected_revision=revision)
+                self.tabs.select(self.library)
+                self.library_views.select(self.reminders)
+                return
             if is_preference_event(selected):
                 with self.vault.guard_revision(revision):
                     self._show_preference_detail(selected)
@@ -849,13 +861,17 @@ class Workspace(ttk.Frame):
         uid = self._selected()
         revision = self.library_revision
         reset = self.tree.set(uid, "kind") == "Reset"
+        reminder = self.tree.set(uid, "kind") == "Reminder"
         if reset:
             title = "Forget preference reset"
             scope = self.tree.set(uid, "description")
             question = f"{scope}\n\nDelete {uid}? Earlier choices may apply again."
+        elif reminder:
+            title = "Forget reminder"
+            question = f"Delete reminder {uid}? Its source experiences stay in this vault."
         else:
             title = "Forget experience"
-            question = f"Delete {uid} from this vault?"
+            question = f"Delete {uid} and any linked choices and reminders from this vault?"
         if messagebox.askyesno(title, question, parent=self) and _exists(self):
             try:
                 self.vault.forget(uid, expected_revision=revision)
@@ -863,9 +879,8 @@ class Workspace(ttk.Frame):
                 self.refresh()
                 raise
             self.refresh()
-            self.status.set(
-                "Preference reset removed." if reset else "Experience removed from this vault."
-            )
+            kind = "Preference reset" if reset else "Reminder" if reminder else "Experience"
+            self.status.set(f"{kind} removed from this vault.")
 
     def forget_and_block(self):
         uid = self._selected()
@@ -883,7 +898,7 @@ class Workspace(ttk.Frame):
             )
         confirmed = messagebox.askyesno(
             "Forget and block replay",
-            "Delete the selected experience and its dependent choices? "
+            "Delete the selected experience and any linked choices and reminders? "
             "Matching recording material will be blocked in this vault.",
             parent=self,
         )
@@ -984,6 +999,7 @@ class Workspace(ttk.Frame):
         self._close_preference_detail()
         self.activity.close()
         self.withdrawal.invalidate()
+        self.reminders.close()
         self.replay_blocks.close()
         self.vault.close()
         self.query.trace_remove("write", self.trace)

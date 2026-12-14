@@ -1,10 +1,40 @@
 import io
 import json
+import subprocess
+import sys
 
 from PIL import Image
 
 from aitwin.capture import observation
 from aitwin.cli import main
+
+
+def test_notes_work_without_importing_scikit_learn(tmp_path):
+    path = tmp_path / "inventory.vault"
+    # A fresh interpreter also catches imports during command registration.
+    entry = (
+        "import sys; sys.modules['sklearn'] = None; from aitwin.cli import main; sys.exit(main())"
+    )
+
+    def run(*args):
+        result = subprocess.run(
+            [sys.executable, "-c", entry, "--vault", path, "--password-stdin", *args],
+            input="synthetic passphrase\n",
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert result.returncode == 0, result.stderr
+        return result.stdout
+
+    assert "aitwin note" in run("note", "--help")
+    run("init")
+    tally = "On hand 16 restocked 8"
+    saved = json.loads(run("note", tally, "--tag", "stock-count", "--use", "recall"))
+    row = json.loads(run("show", saved["id"]))
+    assert row["description"] == tally
+    assert row["tags"] == ["stock-count"]
+    assert row["uses"] == ["recall"]
 
 
 def test_owner_workflow(tmp_path, monkeypatch, capsys):

@@ -4,25 +4,16 @@ import hashlib
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import cache
 from heapq import heappop, heappush
 from itertools import chain, combinations, islice
 
 import numpy as np
 from scipy import sparse
 from scipy.special import expit
-from sklearn.feature_extraction.text import HashingVectorizer
-from sklearn.linear_model import LogisticRegression
-from sklearn.preprocessing import normalize
 
 from .history import is_preference_event, is_preference_reset
 
-_TEXT = HashingVectorizer(
-    n_features=512,
-    alternate_sign=False,
-    ngram_range=(1, 2),
-    stop_words="english",
-    dtype=np.float64,
-)
 HALF_LIFE_DAYS = 30.0
 _BATCH_SIZE = 64
 
@@ -47,12 +38,29 @@ def digest(record):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+@cache
+def _text_encoder():
+    from sklearn.feature_extraction.text import HashingVectorizer
+
+    return HashingVectorizer(
+        n_features=512,
+        alternate_sign=False,
+        ngram_range=(1, 2),
+        stop_words="english",
+        dtype=np.float64,
+    )
+
+
 def _vectors(rows):
+    from sklearn.preprocessing import normalize
+
     from . import audio_memory, visual_memory
 
-    text = _TEXT.transform(
-        [r["description"] + " " + " ".join(r.get("tags", ())) for r in rows]
-    ).toarray()
+    text = (
+        _text_encoder()
+        .transform([r["description"] + " " + " ".join(r.get("tags", ())) for r in rows])
+        .toarray()
+    )
     visual = np.zeros((len(rows), visual_memory.VECTOR_SIZE))
     acoustic = np.zeros((len(rows), audio_memory.VECTOR_SIZE))
     for i, r in enumerate(rows):
@@ -229,6 +237,8 @@ class _ChoiceFit:
 
 
 def _fit(valid, sources):
+    from sklearn.linear_model import LogisticRegression
+
     ids = list(dict.fromkeys(uid for _, winner, loser, _ in valid for uid in (winner, loser)))
     positions = {uid: i for i, uid in enumerate(ids)}
     blocks = []

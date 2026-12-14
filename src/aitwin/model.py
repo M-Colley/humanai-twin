@@ -6,19 +6,19 @@ import math
 import random
 import re
 from copy import deepcopy
+from functools import cache
 from heapq import nsmallest
 from itertools import chain, islice
 
 import numpy as np
 from PIL import Image, ImageColor, ImageDraw
-from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
 
 from .history import is_preference_event
 from .images import save_generated_png
 from .semantic import DocumentEmbeddings, MiniLMEncoder, document_text
 from .sensory_cue import SensoryCue, _snapshot_descriptors, _snapshot_vector, _strength
 
-_IGNORED = ENGLISH_STOP_WORDS | {
+_IGNORED = {
     "generate",
     "draw",
     "image",
@@ -49,9 +49,17 @@ _HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}\Z")
 _RATINGS = {"positive", "negative", "neutral", "unspecified"}
 
 
+@cache
+def _ignored_words():
+    from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
+
+    return ENGLISH_STOP_WORDS | _IGNORED
+
+
 def _tokens(text):
+    ignored = _ignored_words()
     words = re.findall(r"[^\W_]+", text.casefold(), re.UNICODE)
-    return [_ALIASES.get(w, w) for w in words if len(w) > 1 and w not in _IGNORED]
+    return [_ALIASES.get(w, w) for w in words if len(w) > 1 and w not in ignored]
 
 
 def _limit(query, limit, cue=None):
@@ -82,6 +90,8 @@ class _Index:
             self.dense = document_cache.matrix(documents)
         if not any(_tokens(d) for d in documents):
             return
+        from sklearn.feature_extraction.text import TfidfVectorizer
+
         self.encoder = TfidfVectorizer(analyzer=_tokens, sublinear_tf=True)
         self.matrix = self.encoder.fit_transform(documents)
         self.terms = self.encoder.get_feature_names_out()

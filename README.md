@@ -29,7 +29,19 @@ An owner can reset learned choices for one activity and purpose when their prefe
 
 ## Coordinate a household need
 
-An owner can select dated stock notes to estimate when supplies will run low. The [HumanAI Coordination companion](https://github.com/M-Colley/humanai-coordination) reads the selected notes locally and checks current recall permission before signing a request. The owner reviews the quantity and price limits, joins a buying group and decides whether to accept a supplier offer. The inventory history stays in the encrypted vault. [Set up the encrypted workflow](https://github.com/M-Colley/humanai-coordination/blob/v0.2.0/docs/twin.md) · [Try the practice window](https://github.com/M-Colley/humanai-coordination/blob/v0.2.0/docs/live.md#try-the-decision-first)
+An owner can select dated stock notes to estimate when supplies will run low. The [HumanAI Coordination companion](https://github.com/M-Colley/humanai-coordination) reads the selected notes locally and checks current recall permission before signing a request. The owner reviews the quantity and price limits, joins a buying group and decides whether to accept a supplier offer. The inventory history stays in the encrypted vault. [Use encrypted stock notes](https://github.com/M-Colley/humanai-coordination/blob/main/docs/twin.md)
+
+Run the following commands from this Twin checkout with Git, [uv](https://docs.astral.sh/uv/) and Python 3.12. They create a separate checkout with its own dependencies. The first exercise runs a local Django Oscar store. Three synthetic households negotiate a shared pickup, approve the proposed charges, collect 66 of 72 reserved units and save the actual outcomes in their vaults. The second exercise opens an interactive review window and requires Tk. Close the window when finished.
+
+```sh
+cd ..
+git clone --branch v0.7.0 --depth 1 https://github.com/M-Colley/humanai-coordination.git
+cd humanai-coordination
+uv run --python 3.12 --locked --all-groups python scripts/verify_oscar.py --pool --check
+uv run --python 3.12 --locked --group twin python -m humanai_coordination.practice --pickup --twin --pool
+```
+
+Equal pickup charges cost one household 6p more than buying alone. In this example, dividing the 90p expense into shares of 30p, 18p and 42p protects at least 6p of savings per household for any shortage up to six units. Try entering 6p in extra personal expenses during review. The projected saving can fall to zero and the agent will withhold approval. [Decision walkthrough and assumptions](https://github.com/M-Colley/humanai-coordination/blob/v0.7.0/docs/sharing.md) · [Rehearsal results](https://github.com/M-Colley/humanai-coordination/blob/v0.7.0/research/oscar-pool.json)
 
 ## One cue, two owners
 

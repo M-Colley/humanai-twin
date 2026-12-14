@@ -2,6 +2,7 @@
 
 HumanAI Twin is a local research toolkit for testing whether a person's experiences can improve memory retrieval and shape generated images. An owner reviews a sensory observation, records a reaction, and decides whether the observation can contribute to recall or creation. Each generated brief cites the observations it used. The owner can inspect, correct, restrict, back up or forget each experience.
 
+[Download the interactive walkthrough](https://github.com/M-Colley/humanai-coordination/releases/download/v0.9.0/humanai-walkthrough.html) and open it locally. Compare two owners' forest images, change a household's travel costs, check the signatures on an altered offer and decide whether an agent may reuse a previous outcome. The walkthrough includes synthetic data and works offline. The signature exercise needs a browser with Web Crypto Ed25519 support.
 
 ## Follow one experience through the system
 
@@ -29,19 +30,23 @@ An owner can reset learned choices for one activity and purpose when their prefe
 
 ## Coordinate a household need
 
-An owner can select dated stock notes to estimate when supplies will run low. The [HumanAI Coordination companion](https://github.com/M-Colley/humanai-coordination) reads the selected notes locally and checks current recall permission before signing a request. The owner reviews the quantity and price limits, joins a buying group and decides whether to accept a supplier offer. The inventory history stays in the encrypted vault. [Use encrypted stock notes](https://github.com/M-Colley/humanai-coordination/blob/main/docs/twin.md)
+An owner chooses which stock counts a household agent may use. [HumanAI Coordination](https://github.com/M-Colley/humanai-coordination) checks recall permissions and estimates when supplies will run low. The coordinator receives a signed quantity, reference price and spending limit. The stock notes stay in the local vault. [Select encrypted stock notes](https://github.com/M-Colley/humanai-coordination/blob/v0.9.0/docs/twin.md)
 
-Run the following commands from this Twin checkout with Git, [uv](https://docs.astral.sh/uv/) and Python 3.12. They create a separate checkout with its own dependencies. The first exercise runs a local Django Oscar store. Three synthetic households negotiate a shared pickup, approve the proposed charges, collect 66 of 72 reserved units and save the actual outcomes in their vaults. The second exercise opens an interactive review window and requires Tk. Close the window when finished.
+Run the commands from this Twin checkout with Git, [uv](https://docs.astral.sh/uv/) and Python 3.12. They create a separate checkout with its own dependencies. The first exercise runs a local Django Oscar store. Three synthetic households negotiate a shared pickup. Each agent checks its own charge, both group totals and every approval. The shop checks all three signatures before holding 72 units. It confirms collection of 66 and releases six. [Recorded results](https://github.com/M-Colley/humanai-coordination/blob/v0.9.0/research/oscar-consent.json)
 
 ```sh
 cd ..
-git clone --branch v0.7.0 --depth 1 https://github.com/M-Colley/humanai-coordination.git
+git clone --branch v0.9.0 --depth 1 https://github.com/M-Colley/humanai-coordination.git
 cd humanai-coordination
-uv run --python 3.12 --locked --all-groups python scripts/verify_oscar.py --pool --check
-uv run --python 3.12 --locked --group twin python -m humanai_coordination.practice --pickup --twin --pool
+uv run --python 3.12 --locked --all-groups python scripts/verify_oscar.py --unanimous --check
+uv run --python 3.12 --locked --group twin humanai-practice --pickup --twin --pool --choose-counts --unanimous
 ```
 
-Equal pickup charges cost one household 6p more than buying alone. In this example, dividing the 90p expense into shares of 30p, 18p and 42p protects at least 6p of savings per household for any shortage up to six units. Try entering 6p in extra personal expenses during review. The projected saving can fall to zero and the agent will withhold approval. [Decision walkthrough and assumptions](https://github.com/M-Colley/humanai-coordination/blob/v0.7.0/docs/sharing.md) · [Rehearsal results](https://github.com/M-Colley/humanai-coordination/blob/v0.7.0/research/oscar-pool.json)
+The second exercise opens a Tk window with a disposable vault. Choose **Scan counts**, **Select all** and **Use selected counts**. Join the group and review the alternative pickup. Set your additional expense to zero, refresh the forecast and join the revised round. The agents divide 90p into charges of 30p, 18p and 42p. With up to six missing units each household would save at least 6p before personal expenses. Try entering 6p in personal expenses. The projected minimum falls to zero and the agent withholds approval. Set the expense back to zero to approve. Check the receipt and record the outcome.
+
+The fixed invitation shares each participant's public key with the group and shop. Participants need to verify the invitation independently. A coordinator could still hide a later withdrawal or a better offer. [Approval checks and limitations](https://github.com/M-Colley/humanai-coordination/blob/v0.9.0/docs/consent.md)
+
+To test how a reported cost changes the next decision, run `uv run --python 3.12 --locked --group twin python scripts/verify_followup.py --check` in the Coordination checkout. In this separate scenario the trip cost 90p instead of the expected 30p. Using that outcome lowers one household's price limit from 27p to 25p. Withdrawing recall permission blocks reuse of the outcome. [Second order and measured limits](https://github.com/M-Colley/humanai-coordination/blob/v0.9.0/research/followup.json)
 
 ## One cue, two owners
 

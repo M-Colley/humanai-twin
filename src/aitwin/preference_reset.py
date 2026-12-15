@@ -19,9 +19,10 @@ def run(args, vault):
     context = preferences.context_name(args.context)
     purpose = args.purpose
     revision, rows = vault.records_with_revision()
-    choices, active_reset = preferences.activity_feedback(
-        rows, context, purpose, at=preferences.instant()
-    )
+    now = preferences.instant()
+    if preferences.future_feedback(rows, context, purpose, now):
+        raise ValueError(preferences.CLOCK_WARNING)
+    choices, active_reset = preferences.activity_feedback(rows, context, purpose, at=now)
     previous = active_reset["id"] if active_reset is not None else None
     token = preferences.digest(
         {

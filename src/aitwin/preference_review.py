@@ -55,6 +55,9 @@ def preview(vault, context, purpose):
         "reason": None,
         "confirmation": None,
     }
+    if preferences.future_feedback(rows, context, purpose, now):
+        result["reason"] = preferences.CLOCK_WARNING
+        return result
     if len(valid) < 2 * _WINDOW:
         return result
     index = {choice["id"]: choice for choice in choices}

@@ -10,6 +10,7 @@ from .preferences import (
     activity_feedback,
     context_name,
     instant,
+    latest_feedback_at,
     permits_choice,
     rank,
     source_ref,
@@ -172,6 +173,11 @@ class Twin:
             result["known_before"] = self.known_before.isoformat()
         if active_reset is not None:
             result["preference_reset"] = active_reset
+        if self.revision and self._feedback_before is None and alternatives:
+            # The offer and the write share a revision, even if the host clock moves back.
+            latest = latest_feedback_at(self._preference_events, context, purpose)
+            if latest is not None:
+                result["latest_feedback_at"] = latest.isoformat()
         sound = {
             uid: {"sound": audio_memory.describe_audio(descriptor)}
             for uid in dict.fromkeys(r["id"] for r in [*selected, *alternatives])

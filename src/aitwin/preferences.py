@@ -12,7 +12,7 @@ import numpy as np
 from scipy import sparse
 from scipy.special import expit
 
-from .history import is_preference_event, is_preference_reset
+from .history import _stored_instant, is_preference_event, is_preference_reset
 
 HALF_LIFE_DAYS = 30.0
 _BATCH_SIZE = 64
@@ -110,11 +110,14 @@ def comparison(vault, offer, winner):
     for ref, row in zip(refs, originals, strict=True):
         if not permits_choice(row, purpose) or source_ref(row) != ref:
             raise ValueError("The source or its permissions changed. Compare again.")
+    now = datetime.now(UTC)
+    if offer.get("latest_feedback_at") and instant(offer["latest_feedback_at"]) > now:
+        raise ValueError(CLOCK_WARNING)
     record = {
         "schema_version": 1,
         "kind": "comparison",
         "modality": "comparison",
-        "occurred_at": datetime.now(UTC).isoformat(),
+        "occurred_at": now.isoformat(),
         "purpose": purpose,
         "context": context_name(offer["context"]),
         "references": refs,
@@ -122,6 +125,30 @@ def comparison(vault, offer, winner):
         "uses": [],
     }
     return vault.add_checked(record, expected=originals, expected_revision=offer.get("revision"))
+
+
+CLOCK_WARNING = "A saved choice or reset is ahead of the clock. Check the time and review again."
+
+
+def latest_feedback_at(records, context, purpose):
+    """Include future timestamps so a clock regression cannot silently reorder feedback."""
+    return max(
+        (
+            when
+            for row in records
+            if is_preference_event(row)
+            and row.get("context") == context
+            and row.get("purpose") == purpose
+            and ("event" not in row or is_preference_reset(row))
+            and (when := _stored_instant(row.get("occurred_at"))) is not None
+        ),
+        default=None,
+    )
+
+
+def future_feedback(records, context, purpose, at):
+    latest = latest_feedback_at(records, context, purpose)
+    return latest is not None and latest > at
 
 
 def reset_preferences(vault, context, purpose, *, expected_revision):
@@ -144,9 +171,12 @@ def _save_reset(vault, context, purpose, *, expected_revision, retain_from=None)
         "context": context_name(context),
         "uses": [],
     }
+    at = instant(record["occurred_at"])
+    if future_feedback(vault.records(), record["context"], purpose, at):
+        raise ValueError(CLOCK_WARNING)
     if retain_from is not None:
-        if instant(retain_from) > instant(record["occurred_at"]):
-            raise ValueError("The clock changed. Review your choices again.")
+        if instant(retain_from) > at:
+            raise ValueError(CLOCK_WARNING)
         record["retain_from"] = retain_from
     return vault.add_checked(record, expected=[], expected_revision=expected_revision)
 

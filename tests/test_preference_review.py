@@ -132,15 +132,80 @@ def test_tied_boundary_prevents_retaining_earlier_unreviewed_choices(owner):
     assert result["reason"]
 
 
-def test_clock_moves_back_across_boundary_and_review_abstains(owner):
-    vault, _, teach, clock = owner
-    teach([0, 0, 0])
+@pytest.mark.parametrize("open_before_jump", [True, False])
+def test_teaching_cannot_silently_save_a_choice_before_the_reset(owner, open_before_jump):
+    vault, (pine, _), teach, clock = owner
+    teach([0] * 9 + [1] * 3)
+    apply(vault, review(vault)["confirmation"])
+    revision = vault.revision()
+    live = LiveTwin(vault)
+    if open_before_jump:
+        offer = live.current().assist("forest", "walk")
     clock.time -= timedelta(hours=4)
-    teach([1, 1, 1])
+    if not open_before_jump:
+        offer = live.current().assist("forest", "walk")
+    with pytest.raises(ValueError, match="clock"):
+        comparison(vault, offer, pine)
+    assert vault.revision() == revision
     clock.time += timedelta(hours=4)
+    teach([0])
+    assert review(vault)["eligible"] == 4
+
+
+def _legacy_choice(vault, sample, winner, at):
+    # Older writers could save a new choice during a clock regression.
+    choice = vault.get(sample)
+    del choice["id"]
+    vault.add({**choice, "winner": winner, "occurred_at": at.isoformat()})
+
+
+def test_clock_moves_back_across_boundary_and_review_abstains(owner):
+    vault, (_, birch), teach, clock = owner
+    sample = teach([0, 0, 0])[0]
+    for hours in (4, 3, 2):
+        _legacy_choice(vault, sample, birch, clock.time - timedelta(hours=hours))
     result = review(vault)
     assert result["eligible"] == 6 and result["recent"] == []
     assert "clock" in result["reason"] and result["confirmation"] is None
+
+
+@pytest.mark.parametrize("future_event", ["choices", "reset"])
+def test_future_records_cannot_reappear_after_review_or_full_reset(owner, future_event):
+    vault, (_, birch), teach, clock = owner
+    sample = teach([0] * 9)[0]
+    original = clock.time
+    clock.time += timedelta(hours=2)
+    if future_event == "choices":
+        teach([0] * 5, step=0)
+    else:
+        reset_preferences(vault, "walk", "create", expected_revision=vault.revision())
+    clock.time = original
+    for _ in range(3):
+        clock.time += timedelta(minutes=15)
+        _legacy_choice(vault, sample, birch, clock.time)
+    report = review(vault)
+    assert not report["confirmation"] and "clock" in report["reason"]
+    with pytest.raises(ValueError, match="clock"):
+        reset_preferences(vault, "walk", "create", expected_revision=vault.revision())
+    reset_preferences(vault, "walk", "recall", expected_revision=vault.revision())
+    clock.time += timedelta(hours=3)
+    assert review(vault)["eligible"] == (17 if future_event == "choices" else 0)
+
+
+def test_clock_regression_after_confirmation_does_not_split_the_recent_set(owner, monkeypatch):
+    vault, _, teach, clock = owner
+    teach([0] * 9 + [1] * 3)
+    report = review(vault)
+    save = preferences._save_reset
+
+    def regress(*args, **kwargs):
+        clock.time -= timedelta(hours=1)
+        return save(*args, **kwargs)
+
+    monkeypatch.setattr(preferences, "_save_reset", regress)
+    with pytest.raises(ValueError, match="clock"):
+        apply(vault, report["confirmation"])
+    assert vault.revision() == report["revision"]
 
 
 def test_next_review_uses_only_the_new_period_and_allows_a_return(owner):

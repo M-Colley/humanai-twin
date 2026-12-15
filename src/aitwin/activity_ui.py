@@ -11,9 +11,11 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
+from . import preference_review
 from .desktop import _action, _display, _exists, _prompt_known_before, _text
 from .images import save_generated_png
 from .journey import export, image_prompt
+from .preference_review_ui import ChoiceReview
 from .preferences import comparison, context_name, reset_preferences
 from .sensory_cue_ui import MediaCuePicker
 from .visual_memory import appearance_from, creation_sources, render_visual
@@ -161,7 +163,12 @@ class ActivityPanel(ttk.Frame):
             entry_row.grid(row=2 * row + 1, sticky="ew", pady=(2, 6))
             entry = ttk.Entry(entry_row, textvariable=variable, exportselection=False)
             entry.pack(side="left", fill="x", expand=True)
-            if variable is self.query:
+            if variable is self.context:
+                self.review_choices_button = ttk.Button(
+                    entry_row, text="Review choices", command=_action(self, self.review_choices)
+                )
+                self.review_choices_button.pack(side="left", padx=(6, 0))
+            else:
                 self.media_cue = MediaCuePicker(entry_row, self.reset)
                 self.media_cue.pack(side="left", padx=(6, 0))
             entry.bind("<Return>", lambda _: _action(self, self.run)())
@@ -210,7 +217,7 @@ class ActivityPanel(ttk.Frame):
         self.cutoff_label.grid_remove()
         self.output = _text(self, height=5, readonly=True)
         self.output.grid(row=6, sticky="nsew", pady=6)
-        pairs = ttk.Frame(self)
+        self.pairs = pairs = ttk.Frame(self)
         pairs.grid(row=7, sticky="ew")
         pairs.columnconfigure((0, 1), weight=1, uniform="sources")
         self.cards, self.buttons, self.images = [], [], []
@@ -233,6 +240,8 @@ class ActivityPanel(ttk.Frame):
         self.save.grid(row=8, sticky="w", pady=4)
         self.cancel = ttk.Button(self, text="Cancel generation", command=self.cancel_export)
         self.cancel.grid(row=8, sticky="e", pady=4)
+        self.review = ChoiceReview(self, self.keep_choices, self.restart_recent)
+        self.review.grid(row=6, rowspan=3, sticky="nsew", pady=6)
         self.traces = [
             (v, v.trace_add("write", lambda *_: self.reset()))
             for v in (self.query, self.context, self.purpose, self.neighbors, self.group_repeats)
@@ -283,7 +292,11 @@ class ActivityPanel(ttk.Frame):
             self.status.set("Generation cancelled.")
         self.cancel.grid_remove()
         self.brief = None
-        self.reset_choices_button.state(["disabled" if self.known_before else "!disabled"])
+        self.review.clear()
+        for widget in (self.output, self.pairs, self.save):
+            widget.grid()
+        for button in (self.reset_choices_button, self.review_choices_button):
+            button.state(["disabled" if self.known_before else "!disabled"])
         if self.known_before is None:
             self.cutoff_label.configure(text="")
             self.cutoff_label.grid_remove()
@@ -299,26 +312,34 @@ class ActivityPanel(ttk.Frame):
             button.state(["disabled"])
         self.images.clear()
 
+    def _matching_options(self):
+        create = self.purpose.get() == "create"
+        options = {
+            "visual": create and not self.neural_model,
+            "require_guide": create and bool(self.neural_model),
+            "repeat_within_seconds": 300 if not create and self.group_repeats.get() else None,
+        }
+        if self.media_cue.cue is not None:
+            options["cue"] = self.media_cue.cue
+        return options
+
     def run(self):
         self.reset()
         twin = self.live.current()
         create = self.purpose.get() == "create"
-        private_cue = self.media_cue.cue
         result = twin.assist(
             self.query.get(),
             self.context.get(),
             purpose=self.purpose.get(),
-            visual=create and not self.neural_model,
-            require_guide=create and bool(self.neural_model),
             around_seconds=600 if not create and self.neighbors.get() else None,
-            repeat_within_seconds=300 if not create and self.group_repeats.get() else None,
-            **({"cue": private_cue} if private_cue is not None else {}),
+            **self._matching_options(),
         )
         lines = [result["text"]]
         if preference_reset := result.get("preference_reset"):
+            start = preference_reset.get("retain_from", preference_reset["occurred_at"])
             lines.append(
                 f"Learned choices for this activity and purpose restart at "
-                f"{preference_reset['occurred_at']} [{preference_reset['id']}]."
+                f"{start} [{preference_reset['id']}]."
             )
         repeats = result.get("nearby_repeats")
         if repeats and repeats["suppressed_before_cutoff"]:
@@ -381,6 +402,55 @@ class ActivityPanel(ttk.Frame):
                 self.cards[i].configure(text=label)
                 self.buttons[i].state(["disabled" if self.known_before else "!disabled"])
 
+    def review_choices(self):
+        if self.known_before is not None:
+            raise ValueError("Use current evidence to review learned choices.")
+        self.reset()
+        context = context_name(self.context.get())
+        purpose = self.purpose.get()
+        self.review.show(
+            self.live,
+            context,
+            purpose,
+            _PURPOSE_LABELS[purpose],
+            self.query.get(),
+            self._matching_options(),
+        )
+        for widget in (self.output, self.pairs, self.save):
+            widget.grid_remove()
+
+    def keep_choices(self):
+        self.reset()
+        self.review_choices_button.focus_set()
+        self.status.set("Kept the current choice history.")
+
+    def restart_recent(self):
+        review = self.review.current
+        if review is None or not review["confirmation"] or self.known_before:
+            raise ValueError("Review the recent choices before restarting.")
+        context, purpose = review["context"], review["purpose"]
+        confirmed = messagebox.askyesno(
+            "Use recent choices",
+            f"Start with these three choices for “{context}” during {_PURPOSE_LABELS[purpose]}?\n\n"
+            f"The model will use choices from {review['retain_from']} onward. "
+            "The vault keeps your earlier choices, observations, reactions and permissions. "
+            "Forget the reset in the Library to restore the previous choice history.",
+            default=messagebox.NO,
+            parent=self,
+        )
+        if not confirmed or not _exists(self):
+            return
+        try:
+            if review is not self.review.current:
+                raise ValueError("The activity or vault changed. Review the choices again.")
+            preference_review.apply(self.live.vault, context, purpose, review["confirmation"])
+        except ValueError:
+            self.reset()
+            self.live.clear()
+            raise
+        self._after_reset("Using the three recent choices. Find evidence to see the effect.")
+        self.review_choices_button.focus_set()
+
     def request_preference_reset(self):
         if self.known_before is not None:
             raise ValueError("Use current evidence to reset learned choices.")
@@ -410,11 +480,14 @@ class ActivityPanel(ttk.Frame):
             self.reset()
             self.live.clear()
             raise
+        self._after_reset("Saved activity reset. Find evidence to teach a new choice.")
+
+    def _after_reset(self, message):
         self.reset()
         self.live.clear()
         if self.on_choice:
             self.on_choice()
-        self.status.set("Saved activity reset. Find evidence to teach a new choice.")
+        self.status.set(message)
 
     def choose(self, index):
         if self.known_before is not None:

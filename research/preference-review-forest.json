@@ -1,0 +1,34 @@
+{
+  "synthetic": true,
+  "activity": "illustrating my walks",
+  "query": "Generate a photograph of a stream in a forest.",
+  "seed": 23,
+  "renderer": "Klein",
+  "lesson_choices": [
+    "autumn",
+    "autumn",
+    "autumn",
+    "autumn",
+    "autumn",
+    "autumn",
+    "autumn",
+    "autumn",
+    "autumn",
+    "winter",
+    "winter",
+    "winter"
+  ],
+  "distinct_lesson_pairs": 1,
+  "signal": "reversal",
+  "earlier_probability_of_winter": 0.171331,
+  "predicted_and_observed_evidence": {
+    "current": "autumn",
+    "recent": "winter"
+  },
+  "sha256": {
+    "current": "c6bc98a8c7aa7fcc904610f94dd2c842ddde1c32c73106b32c3365fa3d1a6858",
+    "recent": "bb92f0f7172c4de43741b7c7e8b6fef59628ae6c40dcc079cee709a97be5d49a",
+    "undo": "c6bc98a8c7aa7fcc904610f94dd2c842ddde1c32c73106b32c3365fa3d1a6858"
+  },
+  "python_network_attempts": 0
+}

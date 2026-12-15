@@ -1,0 +1,28 @@
+{
+  "protocol": "preference-review-pickup-v1",
+  "synthetic": true,
+  "single_account_loopback": true,
+  "scripted_decisions": true,
+  "payments": 0,
+  "household_units": [
+    24,
+    18,
+    24
+  ],
+  "household_savings_pence": [
+    42,
+    30,
+    5
+  ],
+  "shop_gain_pence": 28,
+  "reference_shop_outcome_preserved": true,
+  "checked_private_markers_found": false,
+  "receipt_invalidated_pending_confirmation": true,
+  "receipt_preserved_current_pixels_at_fixed_feedback_time": true,
+  "new_preview_matched_outcome": {
+    "current": "autumn",
+    "recent": "winter"
+  },
+  "undo_recovered_current_pixels": true,
+  "receipt_unchanged_and_recall_only": true
+}

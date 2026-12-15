@@ -23,8 +23,8 @@ def _instant(value):
 
 def select_history(records, *, since=None, before=None, modality=None):
     """Select observations known to lie within the requested times before model fitting."""
-    start = _instant(since) if since else None
-    stop = _instant(before) if before else None
+    start = _instant(since) if since is not None else None
+    stop = _instant(before) if before is not None else None
     if start and stop and start >= stop:
         raise ValueError("The start of the interval must precede the end.")
     selected = []

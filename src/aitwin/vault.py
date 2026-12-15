@@ -429,6 +429,11 @@ class Vault:
         self._verified_version: int | None = None
         self._catalog: _Catalog | None = None
 
+    @property
+    def path(self) -> Path:
+        """Return the main file associated with this open vault, including after a backup."""
+        return Path(self._db.execute("PRAGMA database_list").fetchone()[2])
+
     @classmethod
     def create(cls, path: str | Path, password: str | bytes) -> Vault:
         """Create a segmented vault at an unused path in an existing directory."""

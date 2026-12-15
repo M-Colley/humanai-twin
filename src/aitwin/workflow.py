@@ -1,11 +1,19 @@
 """An activity links current permissions, approved memories, creation and owner feedback."""
 
+from copy import copy
 from math import exp
 
 from . import audio_memory
 from .history import is_preference_event, neighbors, select_history
 from .model import PersonalModel, grounded_brief
-from .preferences import activity_feedback, context_name, instant, rank, source_ref
+from .preferences import (
+    activity_feedback,
+    context_name,
+    instant,
+    permits_choice,
+    rank,
+    source_ref,
+)
 from .recall_groups import NearbyRepeats
 from .semantic import DocumentEmbeddings, MiniLMEncoder
 from .visual_memory import (
@@ -53,7 +61,7 @@ class Twin:
         self._gaze_ids = {
             uid for uid, (_, key) in self._appearances.items() if key == GAZE_VISUAL_MEMORY
         }
-        self.before = instant(before) if before else None
+        self.before = instant(before) if before is not None else None
         # Only an already filtered, authenticated snapshot may set this cutoff.
         self._known_before = _known_before
         self._feedback_before = min(
@@ -97,12 +105,7 @@ class Twin:
             raise ValueError("Temporal context requires recall permission.")
         if repeat_within_seconds is not None and purpose != "recall":
             raise ValueError("Grouping nearby repeats requires recall permission.")
-        sources = {
-            uid: r
-            for uid, r in self.records.items()
-            if purpose in r.get("uses", ())
-            and not (purpose == "create" and r.get("reaction") == "negative")
-        }
+        sources = {uid: r for uid, r in self.records.items() if permits_choice(r, purpose)}
         ids = {uid for uid, r in sources.items() if not visual or uid in self.visual_ids}
         grouping = (
             NearbyRepeats(sources, repeat_within_seconds)
@@ -163,6 +166,8 @@ class Twin:
         result["context"] = context
         if cue is not None:
             result["cue_modalities"] = list(cue.modalities)
+        if self.before is not None:
+            result["before"] = self.before.isoformat()
         if self.known_before is not None:
             result["known_before"] = self.known_before.isoformat()
         if active_reset is not None:
@@ -217,6 +222,15 @@ class Twin:
                 "suppressed_before_cutoff": grouping.suppressed_count,
             }
         return result
+
+    def _project_choices(self, ids):
+        """Share the current model with a read-only projection of the selected choices."""
+        projected = copy(self)
+        projected.revision = None
+        projected._preference_events = [
+            row for row in self._preference_events if row["id"] in ids and "event" not in row
+        ]
+        return projected
 
     def _appearance_details(self, uid):
         if uid not in self.visual_ids:

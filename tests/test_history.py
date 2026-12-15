@@ -4,6 +4,12 @@ from aitwin.history import select_history, timeline, withdrawal_scope
 from aitwin.model import PersonalModel
 
 
+@pytest.mark.parametrize("key", ["since", "before"])
+def test_blank_history_boundary_never_falls_back_to_full_history(key):
+    with pytest.raises(ValueError):
+        select_history([{"id": "unbounded"}], **{key: ""})
+
+
 def test_time_slicing_precedes_fit_and_respects_grants():
     rows = [
         {

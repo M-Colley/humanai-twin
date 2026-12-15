@@ -57,6 +57,7 @@ def parser():
         intention_cli,
         journey,
         preference_reset,
+        preference_review,
         replay_blocks,
         withdraw,
     )
@@ -95,6 +96,9 @@ def parser():
     demo = sub.add_parser("demo", help="render the same cue for two synthetic owners")
     demo.add_argument("directory", type=Path, help="new output directory")
     sub.add_parser("list", help="list approved experiences and activity feedback")
+    preference_review.add_arguments(
+        sub.add_parser("review-preferences", help="review recent choices against the earlier fit")
+    )
     preference_reset.add_arguments(
         sub.add_parser(
             "reset-preferences", help="preview or reset learned choices for one activity"
@@ -308,6 +312,10 @@ def _unlocked(args, vault):
         from .aria_clock import apply_alignment
 
         return apply_alignment(args, vault)
+    if cmd == "review-preferences":
+        from .preference_review import run
+
+        return run(args, vault)
     if cmd == "reset-preferences":
         from .preference_reset import run
 
@@ -465,7 +473,13 @@ def main(argv=None):
                     revision = result["revision"]
                 if (
                     args.command
-                    in {"withdraw", "reset-preferences", "aria-clock", "replay-blocks"}
+                    in {
+                        "withdraw",
+                        "reset-preferences",
+                        "review-preferences",
+                        "aria-clock",
+                        "replay-blocks",
+                    }
                     and result["status"] == "preview"
                 ):
                     revision = result["revision"]

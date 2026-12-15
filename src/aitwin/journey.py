@@ -195,11 +195,13 @@ def image_prompt(brief):
 def export(live, brief, path, *, seed=0, size=512, neural_model=None, device="cpu"):
     """Publish only if the vault revision still matches after the full inference time."""
     twin = live.current()
+    before = twin.before.isoformat() if twin.before is not None else None
     known_before = twin.known_before.isoformat() if twin.known_before is not None else None
     if (
         brief.get("purpose") != "create"
         or not brief["revision"]
         or brief["revision"] != twin.revision
+        or brief.get("before") != before
         or brief.get("known_before") != known_before
     ):
         raise ValueError("The vault or activity changed. Review a new creation brief.")
@@ -229,6 +231,8 @@ def export(live, brief, path, *, seed=0, size=512, neural_model=None, device="cp
         save_generated_png(image, path)
     if "preference_reset" in brief:
         trace["preference_reset"] = brief["preference_reset"]
+    if before is not None:
+        trace["before"] = before
     if known_before is not None:
         trace["known_before"] = known_before
     if "cue_modalities" in brief:
@@ -295,8 +299,9 @@ def run(args, vault):
         raise ValueError("--audio-memory requires a replay manifest with audio.")
     if args.output and args.purpose != "create":
         raise ValueError("Image export needs creation permission.")
-    if (args.before or known_before is not None) and args.teach:
+    if (args.before is not None or known_before is not None) and args.teach:
         raise ValueError("Use a current activity when recording feedback.")
+    before = instant(args.before).isoformat() if args.before is not None else None
     if known_before is not None:
         known_before = instant(known_before).isoformat()
     repeat_within = getattr(args, "group_repeats_within", None)
@@ -331,7 +336,7 @@ def run(args, vault):
             return report
     query = args.query or ("" if cue is not None else input("What would you like help with? "))
     live = LiveTwin(
-        vault, before=args.before, known_before=known_before, semantic_model=args.semantic_model
+        vault, before=before, known_before=known_before, semantic_model=args.semantic_model
     )
 
     def suggest():

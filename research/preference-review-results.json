@@ -1,0 +1,392 @@
+{
+  "protocol": "synthetic-visual-preference-review-v1",
+  "runtime": {
+    "python": "3.12.13",
+    "numpy": "2.5.5",
+    "Pillow": "13.0.0",
+    "scikit-learn": "1.9.1",
+    "scipy": "1.18.1"
+  },
+  "established_daily_choices": 12,
+  "recent_switch_from_established": {
+    "stable": [
+      0,
+      0,
+      0
+    ],
+    "one_exception": [
+      0,
+      1,
+      0
+    ],
+    "gradual_switch": [
+      0,
+      1,
+      1
+    ],
+    "reversal": [
+      1,
+      1,
+      1
+    ]
+  },
+  "render_seeds": [
+    773,
+    774,
+    775
+  ],
+  "checks_passed": 66,
+  "failures": [],
+  "trials": [
+    {
+      "established": "vertical",
+      "trajectory": "stable",
+      "signal": "consistent",
+      "earlier_model_probability_of_recent_choices": [
+        0.908832,
+        0.908994,
+        0.90901
+      ],
+      "next_day": {
+        "neutral": {
+          "vertical_choice_probability": 0.5,
+          "vertical_gradient_balance": [
+            -0.007951,
+            -0.004323,
+            -0.02642
+          ]
+        },
+        "pooled": {
+          "vertical_choice_probability": 0.920044,
+          "vertical_gradient_balance": [
+            0.522489,
+            0.524848,
+            0.518165
+          ]
+        }
+      },
+      "checks": {
+        "preview_preserves_vault": true,
+        "last_three_pairs_excluded_from_earlier_fit": true,
+        "appearance_labels_distinguish_identically_captioned_alternatives": true,
+        "only_unanimous_reversals_offer_adoption": true,
+        "distinct_daily_sources_and_probe": true,
+        "feedback_free_utility_tie": true,
+        "pooled_prediction_and_pixels_favor_established": true
+      }
+    },
+    {
+      "established": "vertical",
+      "trajectory": "one_exception",
+      "signal": "mixed",
+      "earlier_model_probability_of_recent_choices": [
+        0.908832,
+        0.091006,
+        0.90901
+      ],
+      "next_day": {
+        "neutral": {
+          "vertical_choice_probability": 0.5,
+          "vertical_gradient_balance": [
+            -0.007951,
+            -0.004323,
+            -0.02642
+          ]
+        },
+        "pooled": {
+          "vertical_choice_probability": 0.863389,
+          "vertical_gradient_balance": [
+            0.419817,
+            0.429801,
+            0.405749
+          ]
+        }
+      },
+      "checks": {
+        "preview_preserves_vault": true,
+        "last_three_pairs_excluded_from_earlier_fit": true,
+        "appearance_labels_distinguish_identically_captioned_alternatives": true,
+        "only_unanimous_reversals_offer_adoption": true,
+        "distinct_daily_sources_and_probe": true,
+        "feedback_free_utility_tie": true,
+        "pooled_prediction_and_pixels_favor_established": true
+      }
+    },
+    {
+      "established": "vertical",
+      "trajectory": "gradual_switch",
+      "signal": "mixed",
+      "earlier_model_probability_of_recent_choices": [
+        0.908832,
+        0.091006,
+        0.09099
+      ],
+      "next_day": {
+        "neutral": {
+          "vertical_choice_probability": 0.5,
+          "vertical_gradient_balance": [
+            -0.007951,
+            -0.004323,
+            -0.02642
+          ]
+        },
+        "pooled": {
+          "vertical_choice_probability": 0.799809,
+          "vertical_gradient_balance": [
+            0.326899,
+            0.332171,
+            0.308985
+          ]
+        }
+      },
+      "checks": {
+        "preview_preserves_vault": true,
+        "last_three_pairs_excluded_from_earlier_fit": true,
+        "appearance_labels_distinguish_identically_captioned_alternatives": true,
+        "only_unanimous_reversals_offer_adoption": true,
+        "distinct_daily_sources_and_probe": true,
+        "feedback_free_utility_tie": true,
+        "pooled_prediction_and_pixels_favor_established": true
+      }
+    },
+    {
+      "established": "vertical",
+      "trajectory": "reversal",
+      "signal": "reversal",
+      "earlier_model_probability_of_recent_choices": [
+        0.091168,
+        0.091006,
+        0.09099
+      ],
+      "next_day": {
+        "neutral": {
+          "vertical_choice_probability": 0.5,
+          "vertical_gradient_balance": [
+            -0.007951,
+            -0.004323,
+            -0.02642
+          ]
+        },
+        "adopted": {
+          "vertical_choice_probability": 0.19923,
+          "vertical_gradient_balance": [
+            -0.342054,
+            -0.342365,
+            -0.340743
+          ]
+        },
+        "pooled": {
+          "vertical_choice_probability": 0.737404,
+          "vertical_gradient_balance": [
+            0.25056,
+            0.256201,
+            0.224441
+          ]
+        }
+      },
+      "counterfactual_squared_error": {
+        "neutral": {
+          "persistent_switch": 0.25,
+          "return_to_established": 0.25
+        },
+        "adopted": {
+          "persistent_switch": 0.039693,
+          "return_to_established": 0.641233
+        },
+        "pooled": {
+          "persistent_switch": 0.543765,
+          "return_to_established": 0.068957
+        }
+      },
+      "checks": {
+        "preview_preserves_vault": true,
+        "last_three_pairs_excluded_from_earlier_fit": true,
+        "appearance_labels_distinguish_identically_captioned_alternatives": true,
+        "only_unanimous_reversals_offer_adoption": true,
+        "distinct_daily_sources_and_probe": true,
+        "feedback_free_utility_tie": true,
+        "adoption_uses_only_recent_evidence": true,
+        "adopted_prediction_and_pixels_switch": true,
+        "pooled_prediction_and_pixels_favor_established": true,
+        "adopting_helps_a_persistent_change_and_hurts_a_return": true,
+        "reapplying_after_undo_restores_pixels_and_prediction": true,
+        "withdrawing_recent_sources_restores_neutral_without_reactivating_old_choices": true
+      }
+    },
+    {
+      "established": "horizontal",
+      "trajectory": "stable",
+      "signal": "consistent",
+      "earlier_model_probability_of_recent_choices": [
+        0.908832,
+        0.908994,
+        0.90901
+      ],
+      "next_day": {
+        "neutral": {
+          "vertical_choice_probability": 0.5,
+          "vertical_gradient_balance": [
+            -0.007951,
+            -0.004323,
+            -0.02642
+          ]
+        },
+        "pooled": {
+          "vertical_choice_probability": 0.079956,
+          "vertical_gradient_balance": [
+            -0.533094,
+            -0.53059,
+            -0.510405
+          ]
+        }
+      },
+      "checks": {
+        "preview_preserves_vault": true,
+        "last_three_pairs_excluded_from_earlier_fit": true,
+        "appearance_labels_distinguish_identically_captioned_alternatives": true,
+        "only_unanimous_reversals_offer_adoption": true,
+        "distinct_daily_sources_and_probe": true,
+        "feedback_free_utility_tie": true,
+        "pooled_prediction_and_pixels_favor_established": true
+      }
+    },
+    {
+      "established": "horizontal",
+      "trajectory": "one_exception",
+      "signal": "mixed",
+      "earlier_model_probability_of_recent_choices": [
+        0.908832,
+        0.091006,
+        0.90901
+      ],
+      "next_day": {
+        "neutral": {
+          "vertical_choice_probability": 0.5,
+          "vertical_gradient_balance": [
+            -0.007951,
+            -0.004323,
+            -0.02642
+          ]
+        },
+        "pooled": {
+          "vertical_choice_probability": 0.136611,
+          "vertical_gradient_balance": [
+            -0.423384,
+            -0.431127,
+            -0.426704
+          ]
+        }
+      },
+      "checks": {
+        "preview_preserves_vault": true,
+        "last_three_pairs_excluded_from_earlier_fit": true,
+        "appearance_labels_distinguish_identically_captioned_alternatives": true,
+        "only_unanimous_reversals_offer_adoption": true,
+        "distinct_daily_sources_and_probe": true,
+        "feedback_free_utility_tie": true,
+        "pooled_prediction_and_pixels_favor_established": true
+      }
+    },
+    {
+      "established": "horizontal",
+      "trajectory": "gradual_switch",
+      "signal": "mixed",
+      "earlier_model_probability_of_recent_choices": [
+        0.908832,
+        0.091006,
+        0.09099
+      ],
+      "next_day": {
+        "neutral": {
+          "vertical_choice_probability": 0.5,
+          "vertical_gradient_balance": [
+            -0.007951,
+            -0.004323,
+            -0.02642
+          ]
+        },
+        "pooled": {
+          "vertical_choice_probability": 0.200191,
+          "vertical_gradient_balance": [
+            -0.341106,
+            -0.341189,
+            -0.340743
+          ]
+        }
+      },
+      "checks": {
+        "preview_preserves_vault": true,
+        "last_three_pairs_excluded_from_earlier_fit": true,
+        "appearance_labels_distinguish_identically_captioned_alternatives": true,
+        "only_unanimous_reversals_offer_adoption": true,
+        "distinct_daily_sources_and_probe": true,
+        "feedback_free_utility_tie": true,
+        "pooled_prediction_and_pixels_favor_established": true
+      }
+    },
+    {
+      "established": "horizontal",
+      "trajectory": "reversal",
+      "signal": "reversal",
+      "earlier_model_probability_of_recent_choices": [
+        0.091168,
+        0.091006,
+        0.09099
+      ],
+      "next_day": {
+        "neutral": {
+          "vertical_choice_probability": 0.5,
+          "vertical_gradient_balance": [
+            -0.007951,
+            -0.004323,
+            -0.02642
+          ]
+        },
+        "adopted": {
+          "vertical_choice_probability": 0.80077,
+          "vertical_gradient_balance": [
+            0.327365,
+            0.332636,
+            0.310806
+          ]
+        },
+        "pooled": {
+          "vertical_choice_probability": 0.262596,
+          "vertical_gradient_balance": [
+            -0.254922,
+            -0.259221,
+            -0.253199
+          ]
+        }
+      },
+      "counterfactual_squared_error": {
+        "neutral": {
+          "persistent_switch": 0.25,
+          "return_to_established": 0.25
+        },
+        "adopted": {
+          "persistent_switch": 0.039693,
+          "return_to_established": 0.641233
+        },
+        "pooled": {
+          "persistent_switch": 0.543765,
+          "return_to_established": 0.068957
+        }
+      },
+      "checks": {
+        "preview_preserves_vault": true,
+        "last_three_pairs_excluded_from_earlier_fit": true,
+        "appearance_labels_distinguish_identically_captioned_alternatives": true,
+        "only_unanimous_reversals_offer_adoption": true,
+        "distinct_daily_sources_and_probe": true,
+        "feedback_free_utility_tie": true,
+        "adoption_uses_only_recent_evidence": true,
+        "adopted_prediction_and_pixels_switch": true,
+        "pooled_prediction_and_pixels_favor_established": true,
+        "adopting_helps_a_persistent_change_and_hurts_a_return": true,
+        "reapplying_after_undo_restores_pixels_and_prediction": true,
+        "withdrawing_recent_sources_restores_neutral_without_reactivating_old_choices": true
+      }
+    }
+  ]
+}

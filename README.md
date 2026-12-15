@@ -4,6 +4,12 @@ HumanAI Twin is a local research toolkit for testing whether a person's experien
 
 [Download the interactive walkthrough](https://github.com/M-Colley/humanai-coordination/releases/download/v0.9.0/humanai-walkthrough.html) and open it locally. Compare two owners' forest images, change a household's travel costs, check the signatures on an altered offer and decide whether an agent may reuse a previous outcome. The walkthrough includes synthetic data and works offline. The signature exercise needs a browser with Web Crypto Ed25519 support.
 
+## What should the Twin learn when your preferences change?
+
+[Try the forest exercise](docs/preference-review.md) with `uv run --locked python scripts/review_forest.py --desktop` from this checkout. One synthetic owner chose autumn nine times and then winter three times. Compare what the Twin would select for the same forest stream. Keep the full history or start from the last three choices. Undo the decision in **Library**. The example uses a disposable vault.
+
+[Run the group purchase in the same vault](docs/preference-review.md#what-happens-when-a-receipt-arrives-during-review). Three households negotiate a diaper pickup with two shops. The receipt invalidates a pending confirmation. The owner can review the change again. The purchase stays out of creative learning.
+
 ## Remember an intention when a familiar situation returns
 
 A household member may want to return a library book the next time they recognize the entrance and its distinctive chime. The owner can teach the Twin a sight, a sound or a combination. They can also add examples of similar situations where the reminder should stay quiet. A cue check leaves the vault unchanged. The owner can test an example, inspect a missed reminder and revise it in place. Changing any linked observation removes the reminder.

@@ -16,6 +16,8 @@ The **Library** lists resets alongside the record history. Select a reset, choos
 
 Version 0.12 can open the vault and shows a reset as an activity choice. Use version 0.13 or later to fit choices within the new period and review the record as a reset.
 
+A [choice review](preference-review.md) can also offer to retain the latest three eligible comparisons after three disagreements. This option records the reset now and stores a separate `retain_from` timestamp. Clients from 0.13 through 0.27 interpret this marker as a full reset. Use 0.28 or later to preserve the three choices in the fit.
+
 ## Why the owner records a reset
 
 Preferences can change over time. Recency weighting continues to combine older and newer choices as the new feedback accumulates. This project gives owners a direct way to mark a change for an activity, and lets them undo the marker. The reset is an owner action with an auditable timestamp. [Temporal preference modeling](https://doi.org/10.1145/1557019.1557072) · [Human-AI interaction guidelines](https://www.microsoft.com/en-us/research/project/guidelines-for-human-ai-interaction/)

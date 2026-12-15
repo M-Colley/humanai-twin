@@ -25,7 +25,9 @@ The `session` command samples a selected camera or microphone for a bounded inte
 
 The comparison prompt shows two relevant observations with their capture times and any available appearance and sound summaries. The desktop creation view also shows a synthesized pattern for each visual alternative. Selecting one records an activity preference. Skipping leaves the model untouched. Comparing the same sources for a different activity can yield a different recommendation.
 
-Choose **Reset learned choices** when an activity's preference changes. The reset starts a new period for the selected use and keeps the prior choices available for inspection. [Reset and undo controls](preference-reset.md)
+Choose **Review choices** to compare the last three decisions with the earlier model. Enter a cue before opening the review to inspect the effect on the ranking. [Compare two possible histories](preference-review.md)
+
+Choose **Reset learned choices** to start with an empty choice history. The reset starts a new period for the selected use and keeps the prior choices available for inspection. [Reset and undo controls](preference-reset.md)
 
 ```sh
 uv run aitwin journey "forest stream" --context "planning a quiet walk" --teach
@@ -37,6 +39,8 @@ uv run aitwin journey "bridge" --purpose recall --context "remembering my route"
 Import a later walk before the third command to test transfer to new sources. Choose a new output filename for every export. The recall command quotes matching memories and looks for the closest permitted observations on each side. A neighbor qualifies when its direction is certain and its entire possible gap lies within ten minutes. The result gives a range when a gap has uncertainty and includes each candidate whose timing still permits it to be the closest. Observations with unbounded timing stay available to ordinary recall. The current vault supplies the corrected descriptions and permissions.
 
 ### Set a cutoff for a prospective study
+
+Historical activity views reject new comparisons. Image export verifies that the activity and the brief use the same event and approval cutoffs. Enter a complete timestamp with a UTC offset for each supplied boundary.
 
 Use `--before` to fit on observations whose latest possible end precedes the cutoff. The same cutoff excludes choices made at or after it. When a history command also accepts `--since`, an observation qualifies when its earliest possible start falls on or after that boundary. For a recording with calibrated timing, these comparisons use the full saved uncertainty bound, including the final microphone sample.
 

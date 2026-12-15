@@ -12,7 +12,7 @@ import numpy as np
 from scipy import sparse
 from scipy.special import expit
 
-from .history import is_preference_event, is_preference_reset
+from .history import _stored_instant, is_preference_event, is_preference_reset
 
 HALF_LIFE_DAYS = 30.0
 _BATCH_SIZE = 64
@@ -79,10 +79,21 @@ def source_ref(record):
     return {"id": record["id"], "digest": digest(record)}
 
 
+def permits_choice(row, purpose):
+    """Use the same current grants for a lesson, a review and a fit."""
+    grants = row.get("uses", ())
+    return (
+        not is_preference_event(row)
+        and isinstance(grants, (list, tuple))
+        and purpose in grants
+        and not (purpose == "create" and row.get("reaction") == "negative")
+    )
+
+
 def comparison(vault, offer, winner):
     """Save a displayed choice only if both source experiences are still eligible and unchanged."""
     purpose = offer["purpose"]
-    if offer.get("known_before") is not None:
+    if offer.get("before") is not None or offer.get("known_before") is not None:
         raise ValueError("Use a current activity when recording feedback.")
     if not offer.get("revision"):
         raise ValueError("Review a current vault activity with LiveTwin before saving a choice.")
@@ -97,18 +108,16 @@ def comparison(vault, offer, winner):
         raise ValueError("Choose one of two distinct displayed experiences.")
     originals = [vault.get(ref["id"]) for ref in refs]
     for ref, row in zip(refs, originals, strict=True):
-        if (
-            purpose not in row.get("uses", ())
-            or source_ref(row) != ref
-            or is_preference_event(row)
-            or (purpose == "create" and row.get("reaction") == "negative")
-        ):
+        if not permits_choice(row, purpose) or source_ref(row) != ref:
             raise ValueError("The source or its permissions changed. Compare again.")
+    now = datetime.now(UTC)
+    if offer.get("latest_feedback_at") and instant(offer["latest_feedback_at"]) > now:
+        raise ValueError(CLOCK_WARNING)
     record = {
         "schema_version": 1,
         "kind": "comparison",
         "modality": "comparison",
-        "occurred_at": datetime.now(UTC).isoformat(),
+        "occurred_at": now.isoformat(),
         "purpose": purpose,
         "context": context_name(offer["context"]),
         "references": refs,
@@ -118,8 +127,36 @@ def comparison(vault, offer, winner):
     return vault.add_checked(record, expected=originals, expected_revision=offer.get("revision"))
 
 
+CLOCK_WARNING = "A saved choice or reset is ahead of the clock. Check the time and review again."
+
+
+def latest_feedback_at(records, context, purpose):
+    """Include future timestamps so a clock regression cannot silently reorder feedback."""
+    return max(
+        (
+            when
+            for row in records
+            if is_preference_event(row)
+            and row.get("context") == context
+            and row.get("purpose") == purpose
+            and ("event" not in row or is_preference_reset(row))
+            and (when := _stored_instant(row.get("occurred_at"))) is not None
+        ),
+        default=None,
+    )
+
+
+def future_feedback(records, context, purpose, at):
+    latest = latest_feedback_at(records, context, purpose)
+    return latest is not None and latest > at
+
+
 def reset_preferences(vault, context, purpose, *, expected_revision):
     """Save an activity's preference boundary at the reviewed vault revision."""
+    return _save_reset(vault, context, purpose, expected_revision=expected_revision)
+
+
+def _save_reset(vault, context, purpose, *, expected_revision, retain_from=None):
     if not isinstance(expected_revision, str) or not expected_revision.strip():
         raise ValueError("Review the current vault revision before resetting preferences.")
     if purpose not in ("recall", "create"):
@@ -134,6 +171,13 @@ def reset_preferences(vault, context, purpose, *, expected_revision):
         "context": context_name(context),
         "uses": [],
     }
+    at = instant(record["occurred_at"])
+    if future_feedback(vault.records(), record["context"], purpose, at):
+        raise ValueError(CLOCK_WARNING)
+    if retain_from is not None:
+        if instant(retain_from) > at:
+            raise ValueError(CLOCK_WARNING)
+        record["retain_from"] = retain_from
     return vault.add_checked(record, expected=[], expected_revision=expected_revision)
 
 
@@ -147,7 +191,7 @@ def activity_feedback(records, context, purpose, *, at, before=None):
     if purpose not in ("recall", "create"):
         raise ValueError("Choose recall or create for activity feedback.")
     choices = []
-    latest = active = None
+    latest = active = boundary = None
     for position, row in enumerate(records):
         if row.get("context") != context or row.get("purpose") != purpose:
             continue
@@ -177,9 +221,20 @@ def activity_feedback(records, context, purpose, *, at, before=None):
             and row["id"].strip()
             and (latest is None or order > latest)
         ):
-            latest = order
+            latest = boundary = order
             active = {"id": row["id"], "occurred_at": timestamp}
-    return [row for order, row in choices if latest is None or order > latest], active
+            # A review starts at a timestamp already observed when the reset was recorded.
+            # An invalid boundary leaves a full reset in force.
+            start = row.get("retain_from")
+            if isinstance(start, str):
+                try:
+                    retained = instant(start)
+                except (OverflowError, ValueError):
+                    continue
+                if retained <= recorded:
+                    boundary = (retained, -1)
+                    active["retain_from"] = start
+    return [row for order, row in choices if boundary is None or order > boundary], active
 
 
 def _valid_choices(choices, sources, context, purpose, at):
@@ -266,6 +321,14 @@ def _fit(valid, sources):
     coefficients = learner.coef_[0]
     contributions = 4 * weights * expit(-(delta @ coefficients))[pair_index]
     return _ChoiceFit(coefficients, delta, pair_index, contributions)
+
+
+def predict_choices(earlier, pairs, sources):
+    """Score every held-out pair with the same earlier model."""
+    fit = _fit(earlier, sources)
+    winners = _vectors([sources[winner] for winner, _ in pairs])
+    others = _vectors([sources[other] for _, other in pairs])
+    return expit((winners - others) @ fit.coefficients)
 
 
 def _alternatives(hits, vectors, valid):
